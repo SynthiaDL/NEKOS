@@ -38,7 +38,11 @@ fn identifies_cli_backends_and_parses_factual_version_status() {
     let unparseable = CliVersionStatus::from_raw("codex dev build");
     assert!(!unparseable.is_detected());
     assert_eq!(unparseable.version_string(), None);
-    assert!(unparseable.summary().contains("无法解析"));
+    assert_eq!(unparseable.summary(), "CLI 版本=无法解析");
+    let failed = CliVersionStatus::ProbeFailed {
+        error: "private stderr".into(),
+    };
+    assert_eq!(failed.summary(), "CLI 版本=探测失败");
 }
 
 #[cfg(unix)]

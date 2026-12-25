@@ -4,16 +4,16 @@ import { Icon, Logo, type Glyph } from './icons.tsx'
 import { Confirm, type Dispatch } from './confirm.tsx'
 import { atelier } from './atelier.tsx'
 import { Review } from './review.tsx'
+import { Access, boardFetch, hasPage } from './access.tsx'
 import { deletions } from './removal.tsx'
 import { Rename } from './rename.tsx'
 import { decisions, matchesSheet, sheetName, sheetTitle } from './protocol.ts'
-import type { Work } from './protocol.ts'
+import type { Work, BoardInfo as Info } from './protocol.ts'
 import { Stage, clamp, fit, type Tool } from './stage.tsx'
-import { modes, papers, type Board, type Paper, type Mark, type Question, type Sheet, type Thread } from './protocol.ts'
+import { modes, papers, type Paper, type Mark, type Question, type Sheet, type Thread } from './protocol.ts'
 import './style.css'
 import './atelier.css'
 
-type Info = Board & Work & { path: string }
 const base = (key: string) => key.split('-')[0]
 const modeOf = (key: string) => Number(key.split('-')[1] ?? 0)
 const tools: [Tool, string][] = [['pin','点选提问'],['rect','框选提问'],['hand','移动画面']]
@@ -21,12 +21,12 @@ const views: [Glyph, string][] = [['photo','原画'],['desktop','桌面'],['mobi
 const localTime = (ms: number) => new Date(ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
 
 async function request(url: string, init?: RequestInit) {
-  const res = await fetch(url, init)
+  const res = await boardFetch(url, init)
   if (!res.ok) throw Error((await res.json().catch(() => null))?.error ?? '工作台连接中断')
   return res.json()
 }
 
-function Workbench({ library }: { library: Info }) {
+function Workbench({ library, resume }: { library: Info; resume:(apply:(next:Info)=>void)=>void }) {
   const [work,setWork] = createSignal<Work>(library)
   const linked=new URLSearchParams(location.hash.slice(1)).get('review')?.split(',')??[]
   const candidates=new Set(library.sheets.filter(s=>!s.reference).map(s=>s.id))
@@ -57,7 +57,7 @@ function Workbench({ library }: { library: Info }) {
     if(changed){
       const available=new Set(next.sheets.map(s=>s.id))
       if(prev.sheets.some(s=>!available.has(s.id))){
-        if(reviewing())closeReview()
+        reconcileReview?.(available)
         setConfirmation(null)
         const fallback=next.sheets.find(s=>s.id===next.adoptions.at(-1)?.sheet)??next.sheets.find(s=>!s.reference)!
         art.reconcile(available,fallback)
@@ -123,7 +123,16 @@ function Workbench({ library }: { library: Info }) {
   const filtered = createMemo(() => notes().filter(n => !waitingOnly() || !n.answer).slice().reverse())
   let composer!: HTMLTextAreaElement, help!: HTMLDialogElement
   let serial = 0, lastResponse = ''
+  let reconcileReview: ((available:Set<string>)=>void)|undefined
+  resume(next=>{
+    if(library.id!==next.id){location.reload();return}
+    // Restore notes and sheets together. A paused page may still have notes
+    // pointing at versions that were removed during a takeover.
+    setOnline(false)
+    void refresh()
+  })
   async function refresh() {
+    if(!hasPage())return
     const token = ++serial
     try {
       const opts = { headers: { 'x-board': library.id } }
@@ -158,7 +167,7 @@ function Workbench({ library }: { library: Info }) {
     void refresh()
     const timer = setInterval(refresh, 1800)
     const keys = (event: KeyboardEvent) => {
-      if (help.open || confirmation() || art.modal() || reviewing() || deletion.opened() || renaming() || event.isComposing) return
+      if (!hasPage() || help.open || confirmation() || art.modal() || reviewing() || deletion.opened() || renaming() || event.isComposing) return
       if (event.key === 'Escape') {
         if (smallPanel()) setSmallPanel(null)
         else if (talking()) setDraft(null)
@@ -322,7 +331,7 @@ function Workbench({ library }: { library: Info }) {
     }
   }
   async function copy(n: Thread) {
-    const link = '请在 NEKOS 仓库读取这条立绘提问，查看相关图片，用同一工具的 reply 命令把判断和标注写回工作台。仅讨论，不修图。\n' +
+    const link = '请在 NEKOS 仓库读取这条立绘提问，查看相关图片。仅讨论，不修图。工作台停服后可用同一工具的 reply 命令写回判断和标注。\n' +
       "node tools/character/workbench.ts read '" + library.path.replaceAll("'", "''") + "' " + n.id
     try {
       await navigator.clipboard.writeText(link)
@@ -536,7 +545,13 @@ function Workbench({ library }: { library: Info }) {
     <Show when={reviewing()}>
       <Review board={library.id} work={work()} active={active().id} pair={pair()&&base(pair()!)} initial={initialReview}
         paper={paper()} online={online()&&!pending()} close={closeReview} saveDirect={saveDirect}
-        save={async record=>{const next=await post('/record',record);serial++;updateWork(next)}}
+        reconcile={apply=>{reconcileReview=apply}}
+        save={async record=>{
+          const next:Work=await post('/record',record)
+          serial++
+          updateWork(next)
+          return next.records[record.sheet].id
+        }}
         open={(sheet,next)=>{change(sheet.id,null);art.enter(next,sheet)}}
         explore={art.explore}
         blindRead={(sheet,area,background)=>{
@@ -565,7 +580,17 @@ function Workbench({ library }: { library: Info }) {
   </main>
 }
 
-request('/board').then((library: Info) => {
-  document.title = library.name + ' · NEKOS'
-  render(() => <Workbench library={library}/>, document.getElementById('app')!)
-}).catch(() => { document.getElementById('app')!.textContent = '无法连接本地工作台，请检查服务后刷新。' })
+function BoardApp(){
+  const [library,setLibrary]=createSignal<Info>()
+  let resume:((next:Info)=>void)|undefined
+  function ready(next:Info){
+    document.title=next.name+' · NEKOS'
+    if(resume)resume(next)
+    else setLibrary(next)
+  }
+  return <>
+    <Show when={library()} keyed>{info=><Workbench library={info} resume={apply=>{resume=apply}}/>}</Show>
+    <Access ready={ready}/>
+  </>
+}
+render(BoardApp,document.getElementById('app')!)

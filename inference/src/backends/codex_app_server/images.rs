@@ -4,11 +4,7 @@ use super::{
     Process, Rpc, USAGE_GRACE, event_matches_thread, event_matches_turn, find_string, parse_usage,
     push_zero_tool_cli_overrides, zero_tool_config,
 };
-use crate::{
-    Error, Result,
-    backends::environment::{CheckedCliEnvironment, PreparedEnvironment},
-    types::ModelMetrics,
-};
+use crate::{Error, Result, backends::environment::PreparedEnvironment, types::ModelMetrics};
 use nekos_contracts::Usage;
 use serde_json::{Value, json};
 use std::{
@@ -92,26 +88,45 @@ fn read_image(root: &Path, path: &Path, limit: u64) -> Result<Vec<u8>> {
 
 impl ImageClient {
     pub fn prepare(
-        environment: &CheckedCliEnvironment,
-        bin: &str,
+        binary: PreparedEnvironment,
         model: String,
         effort: String,
         policy: crate::ContextLimitPolicy,
     ) -> Result<Self> {
+        if binary.backend_name() != "codex-app-server" {
+            return Err(Error::InvalidConfiguration(
+                "image generation requires a Codex environment".into(),
+            ));
+        }
+        binary.check_identity()?;
         if model.trim().is_empty() || effort.trim().is_empty() {
             return Err(Error::InvalidConfiguration(
                 "missing image model or effort".into(),
             ));
         }
         Ok(Self {
-            binary: environment.prepare(bin, "codex-app-server")?,
-            output: environment
-                .profile_dir()
-                .join("home/.codex/generated_images"),
+            output: binary.profile_dir().join("home/.codex/generated_images"),
+            binary,
             model,
             effort,
             policy,
         })
+    }
+
+    pub fn model_name(&self) -> &str {
+        &self.model
+    }
+
+    pub fn context_limit(&self) -> crate::ContextLimitPolicy {
+        self.policy
+    }
+
+    pub fn configuration_summary(&self) -> String {
+        super::environment_summary(&self.binary)
+    }
+
+    pub async fn check_cli_version(&self) {
+        self.binary.version.probe_or_refresh(&self.binary).await;
     }
 
     pub async fn generate(

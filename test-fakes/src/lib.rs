@@ -304,6 +304,12 @@ pub fn assert_isolated_environment() {
 /// Handle `--version` uniformly across all fake CLIs.
 pub fn handle_version_flag(args: &[String], control: &ControlSpec, backend: FakeBackend) -> bool {
     if args.iter().skip(1).any(|arg| arg == "--version") {
+        // Tests can seed this counter to verify coalescing across CLI bindings.
+        if let Some(bin) = args.first()
+            && sidecar_path(Path::new(bin), "version-count").is_file()
+        {
+            next_counter(Path::new(bin), "version-count");
+        }
         let sidecar = args
             .first()
             .map(|bin| Path::new(bin).with_extension("version"))

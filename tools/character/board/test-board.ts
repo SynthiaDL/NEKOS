@@ -1,13 +1,15 @@
 import test, { type TestContext } from 'node:test'
 import type { RoleRunnerOptions } from '../agent/runner.ts'
 import type { ViewInput } from '../design/adv.ts'
-import type { Scope } from './protocol.ts'
+import type { PageEntry, Scope } from './protocol.ts'
 import { downloadName, sheetName } from './protocol.ts'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import fs from 'node:fs'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import type { Page } from 'playwright-core'
 import { withBrowser } from '../../../scripts/browser.ts'
 import { createLibrary, openLibrary, picture } from './library.ts'
 import { addQuestion, context, locate, respond, threads } from './notes.ts'
@@ -32,7 +34,16 @@ function checkJob(job: RoleRunnerOptions): asserts job is StudioJob {
 
 async function fixture(t: TestContext,background?:number[]) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(),'nekos-board-'))
-  t.after(() => fs.rmSync(base,{recursive:true,force:true}))
+  const services:Awaited<ReturnType<typeof serveBoard>>[]=[]
+  async function serve(runner:Parameters<typeof serveBoard>[2],options?:Parameters<typeof serveBoard>[3]){
+    const service=await serveBoard(root,0,runner,options)
+    services.push(service)
+    return service
+  }
+  t.after(async()=>{
+    for(const service of services)await service.shutdown()
+    fs.rmSync(base,{recursive:true,force:true})
+  })
   const root = path.join(base,'session')
   const save = (name: string, obj: unknown) => fs.writeFileSync(path.join(base,name),JSON.stringify(obj))
   const image = makeRectPng(120,160,[20,20,100,130],undefined,background)
@@ -52,10 +63,123 @@ async function fixture(t: TestContext,background?:number[]) {
         actorLeft:60, actorTop:0, actorWidth:120, actorHeight:160, boxTop:111 })) }
   }
   const lib=await createLibrary(path.join(base,'set.json'),root,views)
-  return {root, lib, base, views}
+  return {root, lib, base, views,serve}
 }
 
 const pin = (image: string,left: number,top: number) => ({image,left,top,width:1,height:1})
+
+async function screenshot(page:Page,name:string) {
+  const dir=process.env.NEKOS_TEST_SCREENSHOTS
+  if(dir)await page.screenshot({path:path.join(dir,'board-'+name+'.png')})
+}
+
+test('工作台独占实际目录，CLI 读取不写入，退出后可再次写入',async t=>{
+  const f=await fixture(t),stub=fakeStudio(f)
+  const id=addQuestion(f.root,f.lib,{text:'问',mark:pin('v2',4,5),paper:'gray',beside:null})
+  const alias=path.join(f.base,'alias')
+  fs.symlinkSync(f.root,alias,process.platform==='win32'?'junction':'dir')
+  const cli=(cmd:string,...args:string[])=>spawnSync(process.execPath,
+    [path.resolve(import.meta.dirname,'../workbench.ts'),cmd,alias,...args],{encoding:'utf8',windowsHide:true,timeout:15000})
+  const service=await f.serve(stub.runner,stub)
+  await assert.rejects(serveBoard(alias,0,stub.runner,stub),/目录正在使用/)
+  for(const cmd of ['reply','bind-preview','import-trial','serve']){
+    const result=cli(cmd,...(cmd==='serve'?[]:[id,'answer']))
+    assert.equal(result.status,1,result.stderr)
+    assert.match(result.stderr,/目录正在使用/)
+  }
+  assert.equal(threads(f.root,f.lib)[0].answer,null)
+  const files=fs.readdirSync(path.join(f.root,'notes'))
+  const read=cli('read',id)
+  assert.equal(read.status,0,read.stderr)
+  assert.equal(JSON.parse(read.stdout).thread.id,id)
+  assert.deepEqual(fs.readdirSync(path.join(f.root,'notes')),files)
+  await service.shutdown()
+  const answer=cli('reply',id,'done')
+  assert.equal(answer.status,0,answer.stderr)
+  assert.equal(threads(f.root,f.lib)[0].answer?.text,'done')
+  const again=await serveBoard(alias,0,stub.runner,stub)
+  await again.shutdown()
+})
+
+function pageRequests(url:string){
+  const headers={origin:new URL(url).origin,'x-workbench':'page'}
+  const enter=async(replace=''):Promise<PageEntry>=>{
+    const res=await fetch(url+'enter',{method:'POST',headers:{...headers,'x-replace':replace}})
+    assert.equal(res.status,200)
+    return await res.json()
+  }
+  return {headers,enter}
+}
+
+test('接管只替换已确认的页面，旧凭据与迟到的退出无效',async t=>{
+  const f=await fixture(t),stub=fakeStudio(f)
+  const {url}=await f.serve(stub.runner,stub)
+  const {headers,enter}=pageRequests(url)
+  const first=await enter(),pending=await enter()
+  assert('token' in first&&'challenge' in pending)
+  assert(!('token' in pending))
+  const next=await enter(pending.challenge)
+  assert('token' in next&&next.token!==first.token)
+  const late=await enter(pending.challenge)
+  assert('challenge' in late&&late.challenge!==pending.challenge)
+  await fetch(url+'leave',{method:'POST',headers:{...headers,'x-page':first.token}})
+  const save=(page:string)=>fetch(url+'ask',{method:'POST',
+    headers:{...headers,'content-type':'application/json','x-board':f.lib.id,'x-page':page},
+    body:JSON.stringify({text:'only once',mark:pin('v1',40,40),paper:'white',beside:null})})
+  assert.equal((await save('')).status,409)
+  assert.equal((await save(first.token)).status,409)
+  assert.equal((await save(next.token)).status,201)
+  assert.equal(threads(f.root,f.lib).length,1)
+  await fetch(url+'leave',{method:'POST',headers:{...headers,'x-page':next.token}})
+  assert('token' in await enter())
+  assert.equal(stub.calls.length,0)
+})
+
+test('切换操作页不会重派或取消制作，停服收尾期间仍独占目录',async t=>{
+  const f=await fixture(t),stub=fakeStudio(f)
+  const started=Promise.withResolvers<AbortSignal>()
+  const finish=Promise.withResolvers<void>()
+  let calls=0
+  const service=await f.serve(async job=>{
+    checkJob(job)
+    calls++
+    started.resolve(job.signal)
+    await finish.promise
+    job.signal.throwIfAborted()
+    return stub.runner(job)
+  },stub)
+  const {url}=service
+  const {headers,enter}=pageRequests(url)
+  try {
+    const first=await enter()
+    assert('token' in first)
+    const task=trialRequest(first.library.revision)
+    const response=await fetch(url+'create',{method:'POST',body:JSON.stringify(task),
+      headers:{...headers,'x-page':first.token,'x-board':f.lib.id,'content-type':'application/json'}})
+    assert.equal(response.status,202)
+    const signal=await started.promise
+    const second=await enter()
+    assert('challenge' in second)
+    const next=await enter(second.challenge)
+    assert('token' in next)
+    const snapshot=await fetch(url+'snapshot',{headers:{'x-board':f.lib.id,'x-page':next.token}})
+    const {work}=await snapshot.json()
+    assert.equal(work.tasks.length,1)
+    assert.equal(work.tasks[0].id,task.request)
+    assert.equal(work.tasks[0].status,'working')
+    assert(!signal.aborted)
+    assert.equal(calls,1)
+    const stopping=service.shutdown()
+    assert(signal.aborted)
+    await assert.rejects(serveBoard(f.root,0,stub.runner,stub),/目录正在使用/)
+    finish.resolve()
+    await stopping
+    const after=await f.serve(stub.runner,stub)
+    await after.shutdown()
+    assert.equal(calls,1)
+    assert.equal(openLibrary(f.root).sheets.length,3)
+  }finally{finish.resolve()}
+})
 
 test('serve --from 可以逐次新建，指定目录时复用已有稿件和讨论',async t=>{
   const {base,views}=await fixture(t)
@@ -155,13 +279,15 @@ function fakeStudio(f: Fixture,source='v1') {
       assert(fs.existsSync(xcf))
       fs.writeFileSync(path.join(dir,'base.png'),setup.under)
       fs.writeFileSync(path.join(dir,'result.png'),levels ? setup.mixed : setup.paint)
+      if(!levels)fs.writeFileSync(path.join(dir,'checks','0.png'),setup.paint)
       return [{name:'ink',mode:'normal',opacity:77}]
     },
     calls,original,image,paint:image(193),under:original,mixed:image(140)
   }
   return setup
 }
-const newTask=(room: Room,overrides: object={})=>({request:randomUUID(),revision:room.status().revision,confirmed:true,
+const newTask=(room: Room,overrides: object={})=>trialRequest(room.status().revision,overrides)
+const trialRequest=(revision:string,overrides: object={})=>({request:randomUUID(),revision,confirmed:true,
   source:'v1',mode:'trial',goal:'make a local change',refs:['r1'],
   scope:{kind:'local',regions:[{left:38,top:47,width:20,height:30}]},...overrides})
 async function resultOf(room: Room,id=room.status().tasks.at(-1)!.id){
@@ -224,13 +350,12 @@ test('版本改名只写所属清单，保留讨论、来源、采用和回收�
   await again.close()
 })
 
-test('网页改名支持双击、键盘和触控，跨页签防覆盖，名称用于筛选和下载',async t=>{
+test('网页改名支持双击、键盘和触控，接管后拒绝过期改名，名称用于筛选和下载',async t=>{
   const f=await fixture(t),stub=fakeStudio(f),room=workroom(f.root,f.lib,stub)
   room.start(newTask(room))
   assert.equal((await resultOf(room)).result,'v3')
   await room.close()
-  const {url,shutdown}=await serveBoard(f.root,0,stub.runner,stub)
-  t.after(shutdown)
+  const {url}=await f.serve(stub.runner,stub)
   await withBrowser(async({page,errors,setViewport})=>{
     page.setDefaultTimeout(8000)
     const button=(name:string)=>page.getByRole('button',{name,exact:true})
@@ -240,9 +365,16 @@ test('网页改名支持双击、键盘和触控，跨页签防覆盖，名称�
     const second=await browser.newPage()
     second.setDefaultTimeout(8000)
     await page.goto(url)
+    await pencil.waitFor()
     await second.goto(url)
+    const take=second.getByRole('button',{name:'接管工作台'})
+    await take.waitFor()
+    assert.equal(await second.locator('main').count(),0)
+    await screenshot(second,'occupied')
+    await take.click()
     await second.getByRole('button',{name:'重命名立绘 V3'}).click()
     await second.getByLabel('版本名称').fill('未提交')
+    await button('接管工作台').click()
     await page.locator('.sheet').getByText('分层试画 3').dblclick()
     await field.fill('不能/下载')
     await page.getByRole('alert').waitFor()
@@ -255,9 +387,13 @@ test('网页改名支持双击、键盘和触控，跨页签防覆盖，名称�
     await field.fill(name)
     await field.press('Enter')
     await row.getByText(name).waitFor()
-    await second.getByText(/名称已在其他页面更改/).waitFor()
+    await take.click()
+    await second.getByText(/名称已更改/).waitFor()
     assert.equal(await second.getByLabel('版本名称').inputValue(),'未提交')
     assert(await second.getByRole('button',{name:'保存名称'}).isDisabled())
+    await button('接管工作台').click()
+    await page.locator('.page-access').waitFor({state:'hidden'})
+    await page.locator('.status[data-online=true]').waitFor()
     await second.close()
     await page.reload()
     await button('双图对照').click()
@@ -318,6 +454,7 @@ test('删除和恢复讨论分支保留编号，重启和永久清除不串入�
   respond(f.root,f.lib,child,{text:'new answer',marks:[]})
   const last=ask('grandchild',child)
   const crop=context(f.root,f.lib,last).detail.path
+  assert(crop)
   const log=path.join(f.root,'codex',randomUUID())
   fs.mkdirSync(log,{recursive:true})
   fs.writeFileSync(path.join(log,'request.json'),JSON.stringify({id:child}))
@@ -468,11 +605,10 @@ test('回收站保护最后一版、拒绝越界目标和进行中的讨论，�
   await again.close()
 })
 
-test('网页删除前可取消，跨页签同步立绘与讨论，回收站可恢复和永久清除',async t=>{
+test('网页删除前可取消，接管后刷新立绘与讨论，回收站可恢复和永久清除',async t=>{
   const f=await fixture(t),stub=fakeStudio(f)
   const id=addQuestion(f.root,f.lib,{text:'root',mark:pin('v2',35,50),beside:null,paper:'gray'})
-  const {url,shutdown}=await serveBoard(f.root,0,stub.runner,stub)
-  t.after(shutdown)
+  const {url}=await f.serve(stub.runner,stub)
   await withBrowser(async({page,errors,setViewport})=>{
     page.setDefaultTimeout(8000)
     const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
@@ -481,12 +617,16 @@ test('网页删除前可取消，跨页签同步立绘与讨论，回收站可�
     const second=await browser.newPage()
     second.setDefaultTimeout(8000)
     const secondErrors:string[]=[]
-    second.on('pageerror',e=>secondErrors.push(e.message))
+    second.on('pageerror',e=>secondErrors.push(e.stack??e.message))
     await page.goto(url)
+    await page.locator('.question').waitFor()
     await second.goto(url)
+    const take=second.getByRole('button',{name:'接管工作台'})
+    await take.click()
     await second.locator('.sheet img[src="/image/v2"]').click()
     await second.getByRole('button',{name:'生成',exact:true}).click()
     await second.getByLabel('创作目标').fill('unsubmitted')
+    await click('接管工作台')
     await click('删除立绘 V2')
     await page.getByText(/涉及 1 条讨论/).waitFor()
     await click('取消')
@@ -494,7 +634,12 @@ test('网页删除前可取消，跨页签同步立绘与讨论，回收站可�
     await click('删除立绘 V2')
     await click('移入回收站')
     await page.locator('.question').waitFor({state:'detached'})
+    await take.click()
+    await second.locator('.page-access').waitFor({state:'hidden'})
+    await screenshot(second,'resumed')
+    assert.deepEqual(secondErrors,[])
     await second.locator('.raster img[src="/image/v1"]').waitFor()
+    await click('接管工作台')
     assert.equal((await fetch(url+'image/v2')).status,404)
     assert.equal((await fetch(url+'image/v2-1')).status,404)
     await click('打开回收站')
@@ -516,6 +661,70 @@ test('网页删除前可取消，跨页签同步立绘与讨论，回收站可�
     assert.deepEqual(secondErrors,[])
     assert.deepEqual(errors,{pageErrors:[],consoleErrors:[]})
     await second.close()
+  })
+})
+
+test('接管后保留其他版本的评看草稿，保存时继续输入可以再存一次',async t=>{
+  const f=await fixture(t),stub=fakeStudio(f)
+  const {url}=await f.serve(stub.runner,stub)
+  await withBrowser(async({page,errors,setViewport,cdp})=>{
+    page.setDefaultTimeout(9000)
+    const btn=(name:string)=>page.getByRole('button',{name,exact:true})
+    await page.goto(url+'#review=v1,v2')
+    const note=page.getByLabel('整体观感与适用对白')
+    await note.fill('保留第一版的标注')
+    const [other]=await Promise.all([page.waitForEvent('popup'),page.evaluate(url=>{window.open(url)},url)])
+    other.setDefaultTimeout(9000)
+    const action=(name:string)=>other.getByRole('button',{name,exact:true})
+    await action('接管工作台').click()
+    await action('删除立绘 V2').click()
+    await action('移入回收站').click()
+    await other.locator('.sheet img[src="/image/v2"]').waitFor({state:'detached'})
+    await btn('接管工作台').waitFor()
+    await page.emulateMedia({colorScheme:'dark'})
+    for (const [w,h] of [[390,844],[568,320],[768,1024]]){
+      await setViewport(w,h,{mobile:true})
+      const dialog=page.locator('.page-access')
+      assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth))
+      await btn('接管工作台').scrollIntoViewIfNeeded()
+      const box=await btn('接管工作台').boundingBox()
+      assert(box&&box.x>=0&&box.x+box.width<=w&&box.y>=0&&box.y+box.height<=h)
+      await screenshot(page,'paused-'+w)
+    }
+    const box=await btn('接管工作台').boundingBox()
+    assert(box)
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{
+      x:box.x+box.width/2,y:box.y+box.height/2,
+    }]})
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    await page.locator('.page-access').waitFor({state:'hidden'})
+    await setViewport(1366,820)
+    await page.emulateMedia({colorScheme:'light'})
+    await page.locator('.review-card').waitFor()
+    assert.equal(await note.inputValue(),'保留第一版的标注')
+    const started=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>()
+    await page.route('**/record',async route=>{
+      const response=await route.fetch()
+      started.resolve()
+      await resume.promise
+      await route.fulfill({response})
+    },{times:1})
+    await btn('保存标注').click()
+    await started.promise
+    try {await note.fill('保存期间继续写下的意见')} finally {resume.resolve()}
+    await page.getByText('已保存上一稿，后续修改还未保存。').waitFor()
+    assert.equal(await note.inputValue(),'保存期间继续写下的意见')
+    assert.equal(await btn('保存标注').evaluate(el=>getComputedStyle(el).color),'rgb(255, 255, 255)')
+    await screenshot(page,'review-draft')
+    await btn('保存标注').click()
+    await page.getByText('已保存这版的实际观感').waitFor()
+    await page.goto(url+'#review=v1')
+    await page.reload()
+    await note.waitFor()
+    assert.equal(await note.inputValue(),'保存期间继续写下的意见')
+    await other.close()
+    assert.equal(stub.calls.length,0)
+    assert.deepEqual(errors,{pageErrors:[],consoleErrors:[]})
   })
 })
 
@@ -541,6 +750,47 @@ test('实际观感按版本存放，允许重分类，过期写入、参考图�
   assert.equal(again.status().records.v2.decision,'reject')
   assert.throws(()=>again.record({...reading,previous:first.id}),/已更新/)
   await again.close()
+})
+
+test('删除计划只因目标版本的评看标注变化而失效',async t=>{
+  const f=await fixture(t),room=workroom(f.root,f.lib,fakeStudio(f))
+  const reading={sheet:'v2',previous:null,pose:'',expression:'',impression:'初稿',decision:'keep'}
+  const plan=previewRemoval(room,'sheet','v2')
+  const first=room.record(reading).records.v2
+  assert.throws(()=>room.remove({plan,confirmed:true}),/范围已变化/)
+  const next=previewRemoval(room,'sheet','v2')
+  room.record({...reading,previous:first.id,impression:'更新'})
+  assert.throws(()=>room.remove({plan:next,confirmed:true}),/范围已变化/)
+  const valid=previewRemoval(room,'sheet','v2')
+  room.record({...reading,sheet:'v1'})
+  room.remove({plan:valid,confirmed:true})
+  remove(room,'sheet','v2','restore')
+  assert.equal(room.status().records.v2.impression,'更新')
+  await room.close()
+})
+
+test('试画逐层验收，拒收全开时被遮住的越界图层、组内越界和缺失的核验图',async t=>{
+  const f=await fixture(t),studio=fakeStudio(f)
+  let check='0.png'
+  const room=workroom(f.root,f.lib,{
+    ...studio,
+    async render(xcf,dir,levels){
+      const layers=await studio.render(xcf,dir,levels)
+      const proofs=path.join(dir,'checks')
+      if(check!=='missing')fs.writeFileSync(path.join(proofs,'1.png'),studio.original)
+      if(check.endsWith('.png'))fs.writeFileSync(path.join(proofs,check),studio.image(134,30,50))
+      return [...layers,{name:'cover',mode:'normal',opacity:100}]
+    }
+  })
+  for(check of ['0.png','0-1.png','missing','valid']){
+    const task=newTask(room)
+    room.start(task)
+    assert.equal((await resultOf(room)).status,check==='valid'?'ready':'failed')
+    assert(!fs.existsSync(path.join(f.root,'work',task.request,'checks')))
+  }
+  assert.equal(openLibrary(f.root).sheets.length,4)
+  assert.deepEqual(fs.readFileSync(picture(f.root,f.lib,'v1')),studio.original)
+  await room.close()
 })
 
 test('生成、分层试画和组合恢复 GIMP 清零的透明 RGB，严格核验保留区且不覆盖交稿',async t=>{
@@ -730,8 +980,7 @@ test('另存直出拒绝替换、触边、尺寸不符和中途变化，停服�
 
 test('评看直出可选帧另存、继续试画或直接进入生成，保持成稿和未提交的标注',async t=>{
   const {f,frames,studio}=await captured(t)
-  const {url,shutdown}=await serveBoard(f.root,0,studio.runner,studio)
-  t.after(shutdown)
+  const {url}=await f.serve(studio.runner,studio)
   await withBrowser(async({page,setViewport,errors})=>{
     page.setDefaultTimeout(8500)
     const btn=(name:string)=>page.getByRole('button',{name,exact:true})
@@ -979,8 +1228,9 @@ test('同一底稿同时派发所有任务，失败和取消互不影响，预�
   }
 })
 
-test('多页签调层时预览互不作废，保存组合可与创作同时进行，停服收齐在途任务',async t=>{
+test('并发调层时预览互不作废，保存组合可与创作同时进行，停服收齐在途任务',async t=>{
   const f=await fixture(t),studio=fakeStudio(f)
+  const renderDirs:string[]=[]
   const held: (Gate & {signal: AbortSignal})[]=[],mixes: typeof held=[]
   const room=workroom(f.root,f.lib,{
     ...studio,
@@ -995,6 +1245,8 @@ test('多页签调层时预览互不作废，保存组合可与创作同时进�
     },
     async render(xcf,dir,levels,signal){
       if(levels){
+        renderDirs.push(dir)
+        fs.copyFileSync(xcf,path.join(dir,'render.xcf'))
         const gate=Promise.withResolvers<void>()
         mixes.push({...gate,signal})
         await gate.promise
@@ -1039,6 +1291,8 @@ test('多页签调层时预览互不作废，保存组合可与创作同时进�
   held.forEach(j=>j.resolve())
   mixes[4].resolve()
   await Promise.all([closing,last])
+  assert.equal(renderDirs.length,5)
+  assert(renderDirs.every(dir=>!fs.existsSync(dir)))
   assert.deepEqual(room.status().tasks.map(t=>t.status),['ready','cancelled','cancelled','ready','ready'])
   assert.equal(openLibrary(f.root).sheets.length,6)
 })
@@ -1065,6 +1319,7 @@ test('试画独立调层、实机证据、确认采用、回到旧稿及重启�
   const valid=studio.mixed
   studio.mixed=studio.image(190,0,0)
   await assert.rejects(preview([50]),/保护区/)
+  assert(!fs.readdirSync(f.root).some(file=>file.startsWith('.art-mix-')))
   studio.mixed=valid
   const shown=await preview([50])
   assert(shown.bytes.equals(valid))
@@ -1100,8 +1355,7 @@ test('试画独立调层、实机证据、确认采用、回到旧稿及重启�
 test('四种模式在浏览器中共用版本，分层组合可查看、保存和明确采用',async t=>{
   const f=await fixture(t)
   const stub=fakeStudio(f)
-  const {url,shutdown}=await serveBoard(f.root,0,stub.runner,stub)
-  t.after(shutdown)
+  const {url}=await f.serve(stub.runner,stub)
   await withBrowser(async ({page,errors,setViewport})=>{
     page.setDefaultTimeout(10000)
     const btn=(name: string)=>page.getByRole('button',{name,exact:true})
@@ -1160,7 +1414,7 @@ test('四种模式在浏览器中共用版本，分层组合可查看、保存�
 test('网页连续提交试画与生成，窄屏可单独取消、筛选和查看另一任务的结果',async t=>{
   const f=await fixture(t),studio=fakeStudio(f)
   const jobs: (Gate & {job: StudioJob})[]=[]
-  const {url,shutdown}=await serveBoard(f.root,0,async job=>{
+  const {url}=await f.serve(async job=>{
     const gate=Promise.withResolvers<void>()
     checkJob(job)
     jobs.push({...gate,job})
@@ -1168,7 +1422,6 @@ test('网页连续提交试画与生成，窄屏可单独取消、筛选和查�
     await gate.promise
     return studio.runner(job)
   },studio)
-  t.after(shutdown)
   await withBrowser(async({page,setViewport,errors})=>{
     page.setDefaultTimeout(10000)
     const btn=(name: string)=>page.getByRole('button',{name,exact:true})
@@ -1218,8 +1471,7 @@ test('网页连续提交试画与生成，窄屏可单独取消、筛选和查�
 
 test('评看可匿名记录、筛选和组合，固定表情的保留区随委托确认，取消预览不会调用模型',async t=>{
   const f=await fixture(t),stub=fakeStudio(f)
-  const {url,shutdown}=await serveBoard(f.root,0,stub.runner,stub)
-  t.after(shutdown)
+  const {url}=await f.serve(stub.runner,stub)
   await withBrowser(async({page,setViewport,errors})=>{
     page.setDefaultTimeout(9000)
     const btn=(name: string)=>page.getByRole('button',{name,exact:true})
@@ -1402,6 +1654,7 @@ test('实机标注保留截图，透明处、对白区和界面控件均不推�
   assert.deepEqual(read.original,pin('v2',60,80))
   assert(read.images.some(v=>v.key==='v2-4'))
   assert(read.images.some(v=>v.reference && fs.readFileSync(v.path).length>30))
+  assert(read.detail.path)
   assert.equal(decodePng(fs.readFileSync(read.detail.path)).width,161)
   assert.throws(()=>respond(root,lib,id,{text:'test',marks:[pin('r1',120,1)]}),/超出/)
   assert.throws(()=>respond(root,lib,'foreign',{text:'test',marks:[]}),/没有/)
@@ -1413,9 +1666,8 @@ test('实机标注保留截图，透明处、对白区和界面控件均不推�
 })
 
 test('Solid 工作台可在双图框选、换稿后提问、刷新并定位 Agent 跨图回复', async t=>{
-  const {root,lib}=await fixture(t)
-  const {server,url}=await serveBoard(root,0,async()=>assert.fail('仅记录不能调用 Codex'))
-  t.after(()=>server.close())
+  const {root,lib,serve}=await fixture(t)
+  const {url}=await serve(async()=>assert.fail('仅记录不能调用 Codex'))
   for (const route of ['library.json','notes/1.json','image/secret','api/state','image/v1?x','notes'])
     assert.equal((await fetch(url+route)).status,404)
   assert.equal((await fetch(url+'ask',{method:'POST',headers:{origin:'https://invalid.example'}})).status,403)
@@ -1506,7 +1758,7 @@ test('Solid 工作台可在双图框选、换稿后提问、刷新并定位 Agen
 })
 
 test('网页明确确认后才发送，进行中可取消，重试和追问不依赖原会话',async t=>{
-  const {root,lib}=await fixture(t)
+  const {root,lib,serve}=await fixture(t)
   const calls: StudioJob[]=[]
   const runner=async (job: RoleRunnerOptions)=>{
     checkJob(job)
@@ -1514,8 +1766,7 @@ test('网页明确确认后才发送，进行中可取消，重试和追问不�
     if(calls.length===1) await new Promise(resolve=>job.signal.addEventListener('abort',resolve,{once:true}))
     return {response:JSON.stringify({text:'answer '+calls.length,marks:[pin('v1',65,85)]})}
   }
-  const {server,url,shutdown}=await serveBoard(root,0,runner)
-  t.after(()=>server.listening && shutdown())
+  const {url}=await serve(runner)
   const rejected = await fetch(url+'codex',{method:'POST',headers:{origin:'https://not-the-board.example',
     'content-type':'application/json','x-board':lib.id},body:'{}'})
   assert.equal(rejected.status,403)

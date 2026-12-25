@@ -15,7 +15,7 @@ export function Rename(p:{
     catch(e) { return {error:(e as Error).message} }
   })
   const problem=()=>!p.current?'这个版本已移到回收站':
-    sheetName(p.current)!==original?'名称已在其他页面更改，请关闭后重新打开。':
+    sheetName(p.current)!==original?'名称已更改，请关闭后重新打开。':
     !p.online?'等待工作台重新连接…':candidate().error
   const disabled=()=>p.saving||!!problem()||candidate().sheet?.customName===p.sheet.customName
   function edit(next:string){

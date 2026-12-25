@@ -578,6 +578,14 @@ fn parse_usage(value: &Value) -> Usage {
     }
 }
 
+fn environment_summary(binary: &PreparedEnvironment) -> String {
+    format!(
+        "{}；{}",
+        binary.summary(),
+        super::version::configuration_version_summary(binary.version.cached_status().as_ref()),
+    )
+}
+
 impl CodexTransport {
     pub fn new_rpc(binary: PreparedEnvironment) -> CodexRpc {
         CodexRpc(Arc::new(Rpc::new(binary)))
@@ -1270,11 +1278,8 @@ impl crate::Backend for CodexTransport {
     }
     fn configuration_summary(&self) -> Option<String> {
         Some(format!(
-            "{}；{}；超时 {}s",
-            self.rpc.binary.summary(),
-            super::version::configuration_version_summary(
-                self.rpc.binary.version.cached_status().as_ref(),
-            ),
+            "{}；超时 {}s",
+            environment_summary(&self.rpc.binary),
             self.turn_timeout.as_secs()
         ))
     }

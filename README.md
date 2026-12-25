@@ -56,7 +56,7 @@ cargo clippy --workspace --all-targets
 
 ## 打包与分发
 
-在 Windows 或 Linux 准备 Python 3.11 及以上版本。两个平台分别产出引擎包和通用的作品 ZIP。引擎只包含程序、迁移工具、启动和证书脚本、通用提示词与许可证。作品包包含启动配置、离线游玩文档、角色与场景、[背景素材](content/nekopara/assets/backgrounds/review.md)和立绘清单。内部立绘 PNG、参考图、评测和制作资料不发布。两套打包脚本都可加 `--engine-only` 在没有作品目录时单独构建引擎。
+在 Windows 或 Linux 准备 Python 3.11 及以上版本。两个平台分别产出引擎包和通用的作品 ZIP。引擎只包含程序、迁移工具、启动和证书脚本、通用提示词与许可证。作品包包含启动配置、离线游玩文档、角色与场景、[背景素材](content/nekopara/assets/backgrounds/review.md)和[立绘清单](content/nekopara/assets/characters/v1/manifest.json)列出的八张 PNG。旧内部版立绘、参考图、评测和制作资料不发布。两套打包脚本都可加 `--engine-only` 在没有作品目录时单独构建引擎。
 
 ```sh
 bash scripts/package-linux-gnu.sh

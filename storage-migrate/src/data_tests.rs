@@ -41,6 +41,25 @@ fn branch_times_only_resolves_ancestors_of_the_document() {
 }
 
 #[test]
+fn stored_background_ids_match_the_catalog_or_the_neutral_sentinel() {
+    let cases: Vec<(String, bool)> =
+        serde_json::from_str(include_str!("../../tests/fixtures/adv-background-ids.json")).unwrap();
+    for (id, accepted) in cases {
+        let data = json!({"status":"selected","start":id,"pages":1,"input_pages":0,"changes":[]});
+        let result = inspect_backgrounds(&data, false);
+        if accepted || id == "unlisted" {
+            result.unwrap();
+        } else {
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "invalid ADV start",
+                "{id:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn adv_inspection_accepts_only_current_commit_records() {
     let inspect = |v, payload: &str| {
         document_payload(

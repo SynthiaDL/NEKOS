@@ -1039,6 +1039,108 @@ async fn changing_credentials_discards_inflight_picture_without_losing_usage() {
 }
 
 #[tokio::test]
+async fn invalid_and_equivalent_player_changes_preserve_inflight_pictures() {
+    use nekos_test_fakes::{ControlSpec, TurnControl, sidecar_path};
+    let (dir, storage) = database().await;
+    let id = create(&storage).await;
+    let ready = dir.path().join("submitted");
+    let spec = ControlSpec {
+        default_turn: TurnControl {
+            ready_file: Some(ready.clone()),
+            start_reply_gate: Some(dir.path().join("never")),
+            ..TurnControl::default()
+        },
+        ..ControlSpec::default()
+    };
+    let (fake, binding) = images::binding(
+        dir.path(),
+        &fixture_png(),
+        selector(vec![visit("local-lake")]),
+        &spec,
+        images::policy(),
+    );
+    let runtime = fixture_runtime_with_adv(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeReviewClient::passing(1),
+        isolated_turn_prompts(),
+        Some(binding),
+    )
+    .unwrap();
+    let mut session = runtime.open_foreground(&id).unwrap();
+    let execution = runtime
+        .run_turn_in(&mut session, "", "lake", &|_| {}, None)
+        .await
+        .unwrap();
+    let before = runtime.foreground_snapshot(&mut session).await.unwrap();
+    let asset = before
+        .adv
+        .get(&execution.turn.turn_id)
+        .unwrap()
+        .jobs()
+        .next()
+        .unwrap()
+        .id();
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        while !ready.exists() {
+            tokio::task::yield_now().await;
+        }
+        let error = runtime
+            .set_foreground_player(&mut session, " \t")
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<nekos_storage::Error>(),
+            Some(nekos_storage::Error::InvalidPlayerCharacter)
+        ));
+        assert_eq!(
+            runtime.image_access().state(asset).await,
+            ImageState::Generating
+        );
+        runtime
+            .set_foreground_player(&mut session, " 嘉祥 ")
+            .await
+            .unwrap();
+        assert_eq!(
+            runtime.image_access().state(asset).await,
+            ImageState::Generating
+        );
+        let preserved = runtime.foreground_snapshot(&mut session).await.unwrap();
+        assert!(Arc::ptr_eq(&before.story, &preserved.story));
+        assert_eq!(
+            storage.boundary(&id).await.unwrap(),
+            before.story.session.boundary()
+        );
+        runtime
+            .set_foreground_player(&mut session, " 香草 ")
+            .await
+            .unwrap();
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        runtime.image_access().state(asset).await,
+        ImageState::Cancelled
+    );
+    let after = runtime.foreground_snapshot(&mut session).await.unwrap();
+    assert_eq!(after.story.session.player_character, "香草");
+    assert_eq!(
+        after.story.session.context_revision,
+        before.story.session.context_revision + 1
+    );
+    assert_eq!(
+        after.story.session.last_turn_id,
+        before.story.session.last_turn_id
+    );
+    assert_eq!(
+        std::fs::read_to_string(sidecar_path(fake.binary_path(), "turn-count")).unwrap(),
+        "1"
+    );
+    session.close().await;
+    runtime.shutdown().await;
+}
+
+#[tokio::test]
 async fn reused_locations_respect_the_current_player_on_selection_and_manual_retry() {
     let (dir, storage) = database().await;
     let id = create(&storage).await;

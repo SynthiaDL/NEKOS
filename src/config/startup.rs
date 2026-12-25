@@ -104,6 +104,8 @@ impl<State> StartupConfig<State> {
             &self.revision_writer,
             &self.review,
             &self.options,
+            &self.catalog,
+            self.adv.as_ref(),
             self.draft.model(),
             |task| self.planning.contains_key(&task),
             self.audits.keys(),
@@ -516,8 +518,9 @@ impl StartupConfig<StartupChecked> {
                     .llm_backends
                     .codex_app_server()
                     .expect("validated image binding");
-                prepared
-                    .prepare_images(backend.environment(), backend.bin(), policy)
+                backends
+                    .codex_environment(backend)
+                    .and_then(|env| prepared.prepare_images(env, policy))
                     .map_err(|e| e.at_field("adv.images"))?
             } else {
                 prepared

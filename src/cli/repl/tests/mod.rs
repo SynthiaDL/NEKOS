@@ -80,6 +80,54 @@ fn command_parser_parses_core_repl_commands() {
 }
 
 #[test]
+fn command_parser_treats_hash_as_argument_text_without_changing_shell_quoting() {
+    for input in [
+        ":adv-retry #1",
+        ":adv-retry\t'#1'",
+        r##":adv-retry "#1""##,
+        r":adv-retry \#1",
+    ] {
+        assert_eq!(
+            Command::parse(input).unwrap(),
+            Command::AdvRetry(Some("#1".into()))
+        );
+    }
+    assert_eq!(
+        Command::parse(":fork --before #2").unwrap(),
+        Command::Fork {
+            turn: None,
+            before: Some("#2".into())
+        }
+    );
+    assert_eq!(
+        Command::parse(":debug history --turn #3").unwrap(),
+        Command::DebugHistory {
+            all: false,
+            limit: None,
+            turn: Some("#3".into())
+        }
+    );
+    assert_eq!(
+        Command::parse(":debug attempt --turn #3 --input").unwrap(),
+        Command::DebugAttempt {
+            selector: None,
+            turn: Some("#3".into()),
+            kind: None,
+            stage: None,
+            input: true
+        }
+    );
+    assert_eq!(
+        Command::parse(r#":options #中文 '间隔  #2' "\#3" \#4 ÿ"#).unwrap(),
+        Command::Options(Some(r"#中文 间隔  #2 \#3 #4 ÿ".into()))
+    );
+    assert_eq!(Command::parse("#1").unwrap(), Command::Turn("#1".into()));
+    for input in [":adv-retry #1 #2", ":adv-retry #1'", ":fork #1 --before #2"] {
+        assert!(Command::parse(input).is_err(), "{input}");
+    }
+}
+
+#[test]
 fn command_parser_parses_debug_commands() {
     for (input, expected) in [
         (":debug state", Command::DebugState),
@@ -3876,6 +3924,77 @@ impl nekos_inference::types::StructuredClient for WebModel {
 }
 
 #[tokio::test]
+async fn adv_retry_explicit_turn_never_defaults_to_the_latest_turn() {
+    use super::{
+        execute::Executor,
+        result::{Event, Failure},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (_fake, binding) = adv_images::binding(
+        dir.path(),
+        b"fixture: no usable picture",
+        WebModel,
+        &nekos_test_fakes::ControlSpec::default(),
+        adv_images::policy(),
+    );
+    let runtime = fixture_runtime(
+        &dir.path().join("db"),
+        None,
+        WebModel,
+        crate::catalog_fixture::catalog(),
+        Some(binding),
+    )
+    .await;
+    let scene = SceneFile::new(
+        2,
+        "la-soleil-friday".into(),
+        "测试".into(),
+        "2026-09-03T12:00:00+09:00".into(),
+        "开场".into(),
+    )
+    .check()
+    .unwrap();
+    sessions::create_session_from_scene(runtime.storage(), &scene, "嘉祥")
+        .await
+        .unwrap();
+    let mut executor = Executor::new(&runtime, "嘉祥", SCENE_FIXTURES.into())
+        .await
+        .unwrap();
+    // The fixture only predicts the new location on turn 1. Turn 2 visits it.
+    for input in ["出发", "到达"] {
+        assert!(
+            executor
+                .execute(Command::parse(input).unwrap())
+                .await
+                .failure
+                .is_none()
+        );
+    }
+    for (selector, reason) in [
+        ("0", "开场不需要出图"),
+        ("#0", "开场不需要出图"),
+        ("1", "没有已到达的自定义背景"),
+        ("#1", "没有已到达的自定义背景"),
+        ("#3", "回合序号超出范围"),
+        ("#bad", "回合序号无效"),
+        ("+0", "未找到匹配项"),
+    ] {
+        let input = format!(":adv-retry {selector}");
+        let outcome = executor.execute(Command::parse(&input).unwrap()).await;
+        assert!(
+            matches!(outcome.failure, Some(Failure::Command(error)) if error.to_string().contains(reason)),
+            "{input}"
+        );
+    }
+    for input in [":adv-retry #2", ":adv-retry"] {
+        let outcome = executor.execute(Command::parse(input).unwrap()).await;
+        assert!(outcome.failure.is_none(), "{input}");
+        assert!(matches!(outcome.events.as_slice(), [Event::AdvRetry]));
+    }
+    runtime.shutdown().await;
+}
+
+#[tokio::test]
 async fn web_model_continuous_play() {
     let dir = tempfile::tempdir().unwrap();
     let runtime = fixture_runtime(
@@ -3937,7 +4056,7 @@ async fn web_browser_fixture() {
     let dir = tempfile::tempdir().unwrap();
     let catalog = nekos::components::adv::Catalog::load(
         Path::new("content/nekopara/assets/backgrounds/manifest.json"),
-        Path::new("content/nekopara/assets/characters/v1-internal/manifest.json"),
+        Path::new("content/nekopara/assets/characters/v1/manifest.json"),
         "nekopara",
         include_str!("../../../../content/nekopara/NOTICE.md"),
     )

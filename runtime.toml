@@ -156,7 +156,7 @@ client = { backend = "antigravity", model = "gemini-4-hydrogen-low", reasoning_e
 # A second, parallel model call for the full local cast only. No PNGs are sent.
 # if_installed skips an absent set. required rejects absence. disabled skips loading.
 [adv.direction]
-mode = "if_installed"
+mode = "disabled"
 on_failure = "neutral"
 client = { backend = "antigravity", model = "gemini-4-hydrogen-low", reasoning_effort = "low" }
 

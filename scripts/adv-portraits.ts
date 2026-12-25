@@ -21,7 +21,7 @@ const lens = object({ ...crop, maxHeightCqw: positive, headroom: label, glanceCq
 const actor = object({
   id: { type: 'string', pattern: '^[a-z]+$' }, name: label,
   aliases: { type: 'array', items: label }, groupLayer: integer,
-  pairFrame: object(crop), pairLeftPositions: positions, pairMaxHeightCqw: positive
+  pairFrame: object(crop), nearFrame: object(crop), pairLeftPositions: positions, pairMaxHeightCqw: positive
 }, ['id', 'name', 'aliases', 'groupLayer'])
 const ajv = new Ajv({ strict: true })
 const valid = ajv.compile<PortraitCatalog>(object({
@@ -73,6 +73,7 @@ export function checkPortraitCatalog(input: unknown) {
     }
     if (a.pairLeftPositions) checkPositions(a.pairLeftPositions, 2, a.id + '.pairLeftPositions')
     if (a.pairMaxHeightCqw !== undefined) require(a.pairMaxHeightCqw <= base.maxHeightCqw, a.id + '.pairMaxHeightCqw')
+    if (a.nearFrame) require(a.nearFrame.anchorY + a.nearFrame.crop <= canvas.height, a.id + '.nearFrame')
     if (a.pairFrame) {
       const { anchorY, crop } = a.pairFrame
       require(anchorY < base.anchorY && anchorY + crop > pair.chinY &&

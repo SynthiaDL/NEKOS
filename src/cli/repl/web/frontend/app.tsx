@@ -14,7 +14,7 @@ import { ConfirmationView, type Confirmation } from './ui/Confirmation.tsx'
 import type { Result } from './boundary.ts'
 import { Menus } from './menus.tsx'
 
-function App(notice: string) {
+function App(notice: string, host: string) {
   let draft!: HTMLTextAreaElement
   const panel = createDialog()
   const [page, setPage] = createSignal<Menu>()
@@ -31,7 +31,7 @@ function App(notice: string) {
     close()
     announce('')
     reset(n => n + 1)
-  })
+  }, host)
   const { session, active, busy, locked, state, warn, hint, setHint } = client
   const reader = createReader(client, () => draft.focus({preventScroll:true}),
     turn => openPage('saves', undefined, turn), () => openPage('ideas'))
@@ -277,7 +277,10 @@ function App(notice: string) {
   </>
 }
 
-void loadContent().then(notice => render(() => App(notice), document.body), () => {
+void loadContent().then(({notice, host}) => {
+  if (!host) throw Error('缺少主机标识')
+  render(() => App(notice, host), document.body)
+}).catch(() => {
   document.getElementById('startup')!.textContent = '无法载入作品信息，请检查主机连接并刷新。'
 })
 if ('serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js')

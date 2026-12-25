@@ -35,7 +35,7 @@ fn wire(headers: HeaderMap, method: Method, path: &str, body: &[u8]) -> WireRequ
 
 #[test]
 fn portrait_paths_are_paired_and_restrict_the_edition_and_actor_key() {
-    let path = "/api/adv/actors/v1-internal/vanilla.png";
+    let path = "/api/adv/actors/v1/vanilla.png";
     let request = wire(headers(), Method::GET, path, &[]);
     assert_eq!(
         decode(&request, "localhost", |_| false)
@@ -237,6 +237,36 @@ fn quoted_fork_numbers_reach_the_selector_as_explicit_turns() {
     assert!(matches!(decoded.into_action(), Action::Execute {
         command: Command::Fork { turn: Some(n), before: None }, ..
     } if n == "#1"));
+}
+
+#[test]
+fn unquoted_turn_numbers_survive_web_command_parsing() {
+    for (input, expected) in [
+        (":adv-retry #1", Command::AdvRetry(Some("#1".into()))),
+        (
+            ":fork #0",
+            Command::Fork {
+                turn: Some("#0".into()),
+                before: None,
+            },
+        ),
+    ] {
+        let body = json!({"version": Uuid::now_v7(), "id": Uuid::now_v7(), "input": input});
+        let decoded = decode(
+            &wire(
+                headers(),
+                Method::POST,
+                "/api/command",
+                body.to_string().as_bytes(),
+            ),
+            "localhost",
+            |_| true,
+        )
+        .unwrap();
+        assert!(
+            matches!(decoded.into_action(), Action::Execute { command, .. } if command == expected)
+        );
+    }
 }
 
 #[test]

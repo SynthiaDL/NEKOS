@@ -185,6 +185,19 @@ dialog::backdrop{background:#18172e55}
 }
 @media(max-height:350px) and (max-width:510px){.confirm[open]{overflow:auto}.materials{overflow:visible}.confirm:not(.rename) footer{display:block}}
 dialog p{margin:14px 19px;line-height:1.8}
+dialog.page-access{width:min(410px,calc(100vw - 28px));max-height:calc(100dvh - 28px);padding:clamp(18px,4vw,28px);overflow:auto}
+.page-access::backdrop{background:color-mix(in srgb,var(--soft) 86%,transparent)}
+.page-access .brand{color:var(--muted);font-size:13px;font-weight:600;letter-spacing:.4px}
+.page-access h2{margin:20px 0 8px;font-size:20px;line-height:1.4}
+.page-access p{margin:0;color:var(--muted);font-size:14px}
+.page-access p[role=status]{color:var(--violet);margin-top:8px}
+.page-access footer{margin-top:20px;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.page-access button{min-height:42px;padding-inline:14px;font-size:14px}
+@media(max-height:360px){
+  dialog.page-access{padding:14px 20px}
+  .page-access .brand svg{width:23px;height:23px}
+  .page-access h2,.page-access footer{margin-top:10px}
+}
 .keys{font-size:13px;background:var(--soft);padding:12px;border-radius:8px}
 .narrow,.drawerTitle,.scrim{display:none}
 @media(max-width:1150px){.hint{display:none}.base{padding:0 10px 0 16px}.bar{padding:0 10px;gap:6px}.tabs button,.compare{padding:0 8px}}

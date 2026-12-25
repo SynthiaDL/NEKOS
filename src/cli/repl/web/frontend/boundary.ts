@@ -1,4 +1,5 @@
 import { paragraphs } from './adv/paragraphs.ts'
+import { catalogId } from './adv/background.ts'
 import { framing } from './adv/direction.ts'
 
 // Decode Web service responses before publishing anything to subscribers.
@@ -41,14 +42,20 @@ function receipt(value: unknown, requestId?: string) {
   const row = record(value)
   const id = text(row.id)
   if (id !== requestId) invalid()
-  return {id, status: row.status === 'active' ? 'active' as const : outcome(row.status)}
+  const status = row.status === 'active' ? 'active' as const : outcome(row.status)
+  if ('retryOf' in row) {
+    const retryOf = label(row.retryOf)
+    if (status !== 'completed' || retryOf === id) invalid()
+    return {id, status, retryOf}
+  }
+  return {id, status}
 }
 function retry(value: unknown) {
   if (value === null) return null
   const row = record(value)
   const kind = row.kind
   if (kind !== 'turn' && kind !== 'options') invalid()
-  return {kind, input: text(row.input)} as const
+  return {kind, input: text(row.input), origin: row.origin === null ? null : label(row.origin)} as const
 }
 export function snapshot(value: unknown, requestId?: string) {
   const data = record(value)
@@ -77,7 +84,7 @@ export type Snapshot = ReturnType<typeof snapshot>
 function background(value: unknown, privateAllowed: boolean) {
   if (value === null) return null
   const url = text(value)
-  if (/^\/adv\/[a-z0-9-]+\.png$/.test(url)) return url
+  if (catalogId(/^\/adv\/(.+)\.png$/.exec(url)?.[1])) return url
   if (privateAllowed && /^\/api\/adv\/[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(url)) return url
   return invalid()
 }

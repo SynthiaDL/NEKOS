@@ -94,11 +94,29 @@ pub fn prepare_client(
 pub(super) struct PreparedBackends {
     claude_code: Option<nekos_inference::backends::environment::PreparedEnvironment>,
     antigravity_pool: Option<nekos_inference::backends::antigravity::AntigravityPool>,
+    codex_environment: Option<nekos_inference::backends::environment::PreparedEnvironment>,
     codex_rpc: Option<nekos_inference::backends::codex_app_server::CodexRpc>,
     transports: std::collections::HashMap<(BackendSettings, String), Arc<dyn Backend>>,
 }
 
 impl PreparedBackends {
+    // Image calls share the managed environment and version probe, never the
+    // structured transport's RPC peer or its connection pool.
+    pub(super) fn codex_environment(
+        &mut self,
+        backend: &super::CheckedCodexAppServerConfig,
+    ) -> Result<nekos_inference::backends::environment::PreparedEnvironment> {
+        let env = match &self.codex_environment {
+            Some(env) => env,
+            None => self.codex_environment.insert(
+                backend
+                    .environment()
+                    .prepare(backend.bin(), BackendKind::CodexAppServer.wire_id())?,
+            ),
+        };
+        Ok(env.clone())
+    }
+
     pub(super) fn prepare_validated(
         &mut self,
         config: ClientConfig,
@@ -114,8 +132,7 @@ impl PreparedBackends {
         backends: &CheckedLlmBackendsConfig,
     ) -> Result<Arc<dyn Backend>> {
         use nekos_inference::backends::{
-            antigravity::AntigravityTransport,
-            claude_code::ClaudeTransport,
+            antigravity::AntigravityTransport, claude_code::ClaudeTransport,
             codex_app_server::CodexTransport,
         };
         let key = (config.backend.clone(), config.model.clone());
@@ -129,7 +146,9 @@ impl PreparedBackends {
                 let env = match &self.claude_code {
                     Some(env) => env,
                     None => self.claude_code.insert(
-                        backend.environment().prepare(backend.bin(), "claude-code")?,
+                        backend
+                            .environment()
+                            .prepare(backend.bin(), "claude-code")?,
                     ),
                 };
                 Arc::new(
@@ -165,13 +184,11 @@ impl PreparedBackends {
             }
             BackendSettings::CodexAppServer(options) => {
                 let backend = backends.codex_app_server().expect("validated backend");
-                let rpc = match &self.codex_rpc {
-                    Some(rpc) => rpc,
-                    None => self.codex_rpc.insert(CodexTransport::new_rpc(
-                        backend
-                            .environment()
-                            .prepare(backend.bin(), "codex-app-server")?,
-                    )),
+                let rpc = if let Some(rpc) = &self.codex_rpc {
+                    rpc
+                } else {
+                    let env = self.codex_environment(backend)?;
+                    self.codex_rpc.insert(CodexTransport::new_rpc(env))
                 };
                 Arc::new(
                     CodexTransport::with_shared_rpc(

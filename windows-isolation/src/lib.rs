@@ -549,6 +549,32 @@ mod windows {
         Err(win32_error(err))
     }
 
+    fn file_information(handle: HANDLE) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
+        // SAFETY: `BY_HANDLE_FILE_INFORMATION` is a plain C struct where zero is valid.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { mem::zeroed() };
+        // SAFETY: Callers keep their handle alive and `info` is valid out storage.
+        if unsafe { GetFileInformationByHandle(handle, &raw mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(info)
+    }
+
+    /// Returns the volume and file index of an existing file or directory, following links.
+    ///
+    /// # Errors
+    /// Returns an OS error if the object's attributes cannot be read.
+    pub fn file_identity(path: &Path) -> io::Result<(u64, u64)> {
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+
+        let file = std::fs::File::options()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?;
+        let info = file_information(file.as_raw_handle())?;
+        let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+        Ok((u64::from(info.dwVolumeSerialNumber), index))
+    }
+
     fn open_non_reparse_directory(path: &Path) -> io::Result<OwnedHandle> {
         let wide_path = path_to_wide_null(path)?;
         // Open the directory itself without following reparse points so metadata and security
@@ -570,12 +596,7 @@ mod windows {
         }
         let handle = OwnedHandle(raw_handle);
 
-        // SAFETY: `BY_HANDLE_FILE_INFORMATION` is a plain C struct where zero is valid.
-        let mut file_info: BY_HANDLE_FILE_INFORMATION = unsafe { mem::zeroed() };
-        // SAFETY: `handle.0` is a valid file handle and `file_info` is valid out storage.
-        if unsafe { GetFileInformationByHandle(handle.0, &raw mut file_info) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
+        let file_info = file_information(handle.0)?;
         if (file_info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,

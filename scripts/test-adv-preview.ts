@@ -6,6 +6,7 @@ import { preview, tour } from './adv-preview.ts'
 import { bundle as buildWeb } from './build-web.ts'
 import { checkPortraitCatalog } from './adv-portraits.ts'
 import { portraitPack } from '../src/cli/repl/web/frontend/adv/portraits.ts'
+import { historyPage } from '../src/cli/repl/web/frontend/boundary.ts'
 
 function portraitFixture() {
   const lens = { anchorY:40, crop:450, maxHeightCqw:120, headroom:'standard', glanceCqw:1.1 }
@@ -17,7 +18,7 @@ function portraitFixture() {
     lenses: { single:{...lens}, together:{...lens,anchorY:100}, near:{...lens,crop:375} },
     layouts: [{ positions:[50], lens:'single' }, { positions:[27,71], lens:'together' }],
     actors: [
-      { id:'east', name:'东', aliases:['东边'], groupLayer:3, pairFrame:{anchorY:55,crop:410} },
+      { id:'east', name:'东', aliases:['东边'], groupLayer:3, pairFrame:{anchorY:55,crop:410}, nearFrame:{anchorY:45,crop:325} },
       { id:'west', name:'西', aliases:[], groupLayer:1, pairFrame:{anchorY:70,crop:400},
         pairMaxHeightCqw:105, pairLeftPositions:[36,78] }
     ]
@@ -34,7 +35,9 @@ test('取景由立绘元数据决定，双人共用较高取景和较小宽度�
   assert.deepEqual(pair,pack.shot('normal',catalog.actors.toReversed()))
   assert.deepEqual([pair.anchorY,pair.crop,pair.maxHeightCqw,pair.glance],[55,410,105,1.1])
   assert.equal(pack.shot('normal',[catalog.actors[0]])!.anchorY,40)
-  assert.equal(pack.shot('near',[catalog.actors[0]])!.crop,375)
+  const close = pack.shot('near',[catalog.actors[0]])!
+  assert.deepEqual([close.anchorY,close.crop],[45,325])
+  assert.equal(pack.shot('near',[catalog.actors[1]])!.crop,375)
   assert.equal(pack.shot(undefined,[{id:'guest'}]),undefined)
 })
 
@@ -44,6 +47,8 @@ test('清单拒绝越界取景、重复身份、错配的站位和未经声明�
     [p=>p.canvas.width=500000,/canvas/],
     [p=>p.actors[0].id='west',/actors.west/],
     [p=>p.actors[1].aliases=['东边'],/west.name/],
+    [p=>p.actors[0].nearFrame!.crop=900,/east.nearFrame/],
+    [p=>p.actors[0].nearFrame!.crop=0,/crop/],
     [p=>p.actors[1].pairFrame.anchorY=119,/west.pairFrame/],
     [p=>p.actors[1].pairMaxHeightCqw=125,/west.pairMaxHeightCqw/],
     [p=>p.actors[1].pairLeftPositions=[48,38],/west.pairLeftPositions/],
@@ -94,6 +99,24 @@ test('拒绝未知背景、无效或重复切换和倒序', () => {
   for (const page of [1,2]) assert.throws(()=>apply([{page:2,background:'b'},{page,background:'c'}]), /页码/)
   for (const background of ['a','d']) assert.throws(()=>apply([{page:2,background}]), /目标背景/)
   assert.throws(()=>bindBackgrounds(['b'],'c',['x'],[]),/起始/)
+})
+
+test('背景清单、预览与历史地址使用相同的内置编号边界', async () => {
+  const samples = new URL('../tests/fixtures/adv-background-ids.json', import.meta.url)
+  const cases: [string, boolean][] = JSON.parse(await readFile(samples, 'utf8'))
+  for (const [id, accepted] of cases) {
+    const entry = {id, title:'测试', place:'room', caption:'空镜', condition:'日间', reference:null}
+    const preview = () => tour({scenes:{demo:id}, backgrounds:[entry]}, 'demo')
+    const openingBackground = '/adv/' + id + '.png'
+    const history = () => historyPage({before:0, opening:'开场', openingTime:'09:00', openingBackground, turns:[]}, 0)
+    if (accepted) {
+      assert.equal(preview().pages[0].background, './assets/' + id + '.png')
+      assert.equal(history().openingBackground, openingBackground)
+    } else {
+      assert.throws(preview, /背景条目无效/, id)
+      assert.throws(history, TypeError, id)
+    }
+  }
 })
 
 test('背景包拒绝未绑定场景、重复条目和跨地点差分', () => {

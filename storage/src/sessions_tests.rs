@@ -38,6 +38,49 @@ async fn commit_turn(
 }
 
 #[tokio::test]
+async fn player_change_checks_normalized_names_and_rejects_stale_revisions() {
+    let storage = Storage::open_in_memory().await.unwrap();
+    let session = storage
+        .create_session_with_documents("2026-09-03T12:00:00Z", " 嘉祥 ", vec![])
+        .await
+        .unwrap();
+    assert_eq!(session.player_character, "嘉祥");
+    assert!(matches!(
+        storage.prepare_player_change(&session.id, " \t").await,
+        Err(Error::InvalidPlayerCharacter)
+    ));
+    assert!(
+        storage
+            .prepare_player_change(&session.id, " 嘉祥 ")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let first = storage
+        .prepare_player_change(&session.id, " 巧克力 ")
+        .await
+        .unwrap()
+        .unwrap();
+    let stale = storage
+        .prepare_player_change(&session.id, "时雨")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        storage.boundary(&session.id).await.unwrap(),
+        session.boundary()
+    );
+    first.apply().await.unwrap();
+    assert!(matches!(
+        stale.apply().await,
+        Err(Error::ConcurrentTurnConflict)
+    ));
+    let changed = storage.get_session(&session.id).await.unwrap();
+    assert_eq!(changed.player_character, "巧克力");
+    assert_eq!(changed.context_revision, session.context_revision + 1);
+}
+
+#[tokio::test]
 async fn summaries_use_stored_titles_and_distinguish_current_and_fork_heads() {
     let storage = Storage::open_in_memory().await.unwrap();
     let (root, _owner) = storage

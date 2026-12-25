@@ -1,6 +1,9 @@
 //! Explicit per-function clients. Similar defaults never imply a runtime fallback.
 use crate::components::planning::PlanningTask;
 use crate::components::review::AuditId;
+use crate::config::BackendKind;
+use nekos_inference::ContextLimitPolicy;
+use nekos_inference::backends::codex_app_server::images::ImageClient;
 use nekos_inference::types::StructuredClient;
 use std::collections::BTreeMap;
 
@@ -18,6 +21,28 @@ pub struct Clients<W, R, P> {
     pub planning: BTreeMap<PlanningTask, P>,
 }
 impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Clients<W, R, P> {
+    pub(super) fn image_client(&self) -> Option<&ImageClient> {
+        self.adv.as_ref()?.image_client()
+    }
+
+    pub(super) fn context_policies(&self) -> BTreeMap<(&str, &str), ContextLimitPolicy> {
+        let mut policies = BTreeMap::new();
+        for runtime in self.runtimes() {
+            let backend = runtime.backend();
+            policies.insert(
+                (backend.name(), backend.model()),
+                runtime.policy().context_limit,
+            );
+        }
+        if let Some(image) = self.image_client() {
+            policies.insert(
+                (BackendKind::CodexAppServer.wire_id(), image.model_name()),
+                image.context_limit(),
+            );
+        }
+        policies
+    }
+
     pub(crate) fn runtimes(&self) -> Vec<&nekos_inference::Runtime> {
         let mut runtimes = Vec::new();
         for c in [&self.draft, &self.revision] {

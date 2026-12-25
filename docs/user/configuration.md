@@ -54,7 +54,7 @@ Antigravity 在首次生成前完成工具握手，每次请求按该功能的�
 如果手头只有其中一个 CLI 工具，可以将默认双后端收束为单后端运行（属于受限环境下的兼容取舍，角色口吻、审校尺度与多路并发缓存效率可能不如默认双后端）：
 1. 在 `[llm_backends.*]` 中只保留目标后端为 `enabled = true`（补全该后端的 `bin`、超时、`model_context_windows` 与 `environment`），其余后端全部改为仅保留一行 `enabled = false`。
 2. 把各启用功能槽位的 `backend` 改为对应名称（`"antigravity"` / `"codex-app-server"` / `"claude-code"`），对照上表的任务性质挑选合适模型，并确保全部槽位显式填写 `reasoning_effort`（若漏写或填写不支持的字段，启动前会立即报错定位）。
-   随附配置已开启 ADV 判景，请一并更换判景模型或关闭自动换景。已安装本地立绘时还要检查分镜模型是否可用。只使用非 Codex 后端时要关闭独立出图。
+   随附配置已开启 ADV 判景，请一并更换判景模型或关闭自动换景。如果另行启用[自动立绘](web.md#自动立绘)，还要检查分镜模型是否可用。只使用非 Codex 后端时要关闭独立出图。
 3. 确保该后端的 `model_context_windows` 覆盖了所有启用槽位用到的模型名；若更换了 `[draft].model` 且启用了表达控制任务，请按下方提醒同步处理 [review.toml](../../content/nekopara/review.toml) 中的 `[[expression_tasks]]`。
 
 ### 更换写手模型时的联动提醒

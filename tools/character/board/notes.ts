@@ -113,21 +113,29 @@ export function discussion(root: string, lib: Library, id: string) {
   return { thread, history, original: locate(root, lib, pin) }
 }
 
-export function detailOf(root: string, lib: Library, thread: Thread) {
-  const { id, mark: pin } = thread
+function detail(root: string, lib: Library, thread: Thread, create: boolean) {
+  const { mark: pin } = thread
   const current = decodePng(fs.readFileSync(picture(root, lib, pin.image)))
   const box = detailBounds(pin, current)
   // Opaque context avoids exposing hidden RGB as visible content to image readers.
   const background = thread.paper === 'black' ? 'black' : 'white'
-  const detail = path.join(root, 'notes', id + '-' + background + '.png')
+  const file = path.join(root, 'notes', thread.id + '-' + background + '.png')
+  const exists=fs.existsSync(file)
+  if (!exists && !create) return {path:null,background,...box} as const
   const area = { width: box.width, height: box.height, rgba: crop(current, box) }
   const bytes = encodePng(box.width, box.height, composite(area, background).rgba)
-  if (!fs.existsSync(detail)) fs.writeFileSync(detail, bytes, { flag: 'wx' })
-  else if (!fs.readFileSync(detail).equals(bytes)) throw Error('局部图已变化')
-  return { path: detail, background, ...box } as const
+  if (!exists) fs.writeFileSync(file, bytes, { flag: 'wx' })
+  else if (!fs.readFileSync(file).equals(bytes)) throw Error('局部图已变化')
+  return { path: file, background, ...box } as const
 }
 
-export function context(root: string, lib: Library, id: string) {
+export function detailOf(root:string,lib:Library,thread:Thread) {
+  const result=detail(root,lib,thread,true)
+  if(!result.path)throw Error('无法准备局部图')
+  return result
+}
+
+export function context(root: string, lib: Library, id: string, createDetail = true) {
   const data = discussion(root, lib, id)
   const { thread } = data
   const pin = thread.mark
@@ -140,5 +148,7 @@ export function context(root: string, lib: Library, id: string) {
         onBlack: path.join(editionRoot(root,lib,key), 'preview', key, 'black', key + '.png'),
       }),
     })))
-  return { title: lib.name, ...data, detail: detailOf(root, lib, thread), images }
+  // The serving process alone may create a crop. A concurrent CLI reader
+  // can still inspect the full picture and the exact selection coordinates.
+  return { title: lib.name, ...data, detail:detail(root,lib,thread,createDetail), images }
 }

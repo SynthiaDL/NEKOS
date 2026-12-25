@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js'
 import { Icon } from './icons.tsx'
+import { boardFetch,hasPage } from './access.tsx'
 import { Stage, clamp, fit, type Lens } from './stage.tsx'
 import { decisions, matchesSheet, modes, papers, purposes, savedDirect, sheetTitle as title, studies,
   type Mark, type PaintMode, type Paper, type Reading, type Sheet, type Study, type Work } from './protocol.ts'
@@ -7,7 +8,8 @@ import './review.css'
 
 type ReviewProps = {
   board:string; work:Work; active:string; pair:string|null; paper:Paper; online:boolean; initial:string[]
-  close:()=>void; save:(record:unknown)=>Promise<void>
+  close:()=>void; save:(record:Reading & {sheet:string;previous:string|null})=>Promise<string>
+  reconcile:(apply:((available:Set<string>)=>void)|undefined)=>void
   open:(sheet:Sheet,mode:'talk'|'adopt'|PaintMode)=>void
   saveDirect:(source:string,index:number,preview:string)=>Promise<Sheet>
   explore:(sheet:Sheet,study:Study,example?:Sheet)=>void
@@ -64,7 +66,7 @@ export function Review(p:ReviewProps){
     let url=''
     async function load(){
       try {
-        const res=await fetch(key,{headers:{'x-board':p.board},signal:request.signal})
+        const res=await boardFetch(key,{headers:{'x-board':p.board},signal:request.signal})
         const token=res.headers.get('X-Preview')
         if(!res.ok||!token)throw Error()
         const image=await res.blob()
@@ -146,9 +148,15 @@ export function Review(p:ReviewProps){
     if(!edit||busy())return
     setBusy(true)
     try{
-      await p.save({...edit.value,previous:edit.previous,sheet:id})
-      discard(id)
-      if(id===current())setNotice('已保存这版的实际观感')
+      const previous=await p.save({...edit.value,previous:edit.previous,sheet:id})
+      const latest=edits()[id]
+      if(latest===edit){
+        discard(id)
+        if(id===current())setNotice('已保存这版的实际观感')
+      }else if(latest){
+        setEdits({...edits(),[id]:{...latest,previous}})
+        if(id===current())setNotice('已保存上一稿，后续修改还未保存。')
+      }
     }catch(e){setError((e as Error).message)}
     finally{setBusy(false)}
   }
@@ -161,17 +169,29 @@ export function Review(p:ReviewProps){
   }
   const sourceOff=()=>setSource(false)
   onSettled(()=>{
+    p.reconcile(available=>{
+      const keep=ids().filter(id=>available.has(id))
+      if(keep.length===ids().length)return
+      // Keep drafts by version, even when another owner removed one while
+      // this page was paused. A restored version keeps its immutable ID.
+      const fallback=[...available].find(id=>id.startsWith('v'))!
+      const remaining=keep.length?keep:[fallback]
+      setIds(remaining)
+      if(!available.has(current()))choose(remaining[0])
+      setView(0);setRaw(0);setSource(false);setArea(null);setSample('')
+      setNotice('有版本已移到回收站。未保存的标注仍留在此页。')
+    })
     dialog.showModal()
     dialog.focus()
     const down=(e:KeyboardEvent)=>{
-      if(e.code!=='Space'||blind()||e.isComposing||(e.target as Element)?.closest('input,select,textarea,button,summary'))return
+      if(!hasPage()||e.code!=='Space'||blind()||e.isComposing||(e.target as Element)?.closest('input,select,textarea,button,summary'))return
       e.preventDefault();setSource(true)
     }
     const up=(e:KeyboardEvent)=>{if(e.code==='Space')sourceOff()}
     window.addEventListener('keydown',down)
     window.addEventListener('keyup',up)
     window.addEventListener('blur',sourceOff)
-    return ()=>{dialog.close();window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',sourceOff)}
+    return ()=>{p.reconcile(undefined);dialog.close();window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',sourceOff)}
   })
   function card(id:string){
     const s=()=>get(id)
@@ -213,7 +233,7 @@ export function Review(p:ReviewProps){
       <p>从原始 PNG 另存，未经过 GIMP 合成。该版本没有独立母版。</p>
     </details>
     const record=async()=>{
-      const resp=await fetch('/commission/'+s.id,{headers:{'x-board':p.board}})
+      const resp=await boardFetch('/commission/'+s.id,{headers:{'x-board':p.board}})
       if(s.id===current()&&!blind())setPrompt(resp.ok?await resp.text():'没有保存工作室原文')
     }
     return <details class="evidence">

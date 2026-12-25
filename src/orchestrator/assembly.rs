@@ -2,6 +2,7 @@
 use crate::{
     Result,
     components::{
+        adv::{Binding, Catalog},
         options::CheckedOptionsConfig,
         planning::{PlanningTask, config::CheckedPlanningConfig},
         review::{AuditId, config::CheckedReviewConfig},
@@ -25,12 +26,14 @@ pub(crate) enum ExpressionClientPolicy {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn check_component_bindings<'a>(
+pub(crate) fn check_component_bindings<'a, C>(
     planner: Option<&CheckedPlanningConfig>,
     writer: &CheckedWritingConfig,
     revision_writer: &CheckedWritingConfig,
     review: &CheckedReviewConfig,
     options: &CheckedOptionsConfig,
+    catalog: &Catalog,
+    adv: Option<&Binding<C>>,
     draft_model: &str,
     has_planning_client: impl Fn(PlanningTask) -> bool,
     audit_client_ids: impl IntoIterator<Item = &'a AuditId>,
@@ -41,6 +44,14 @@ pub(crate) fn check_component_bindings<'a>(
     has_repetition_client: bool,
     has_options_client: bool,
 ) -> crate::config::Result<()> {
+    if let Some(director) = adv.and_then(|binding| binding.director.as_ref())
+        && !director.portraits.matches_catalog(catalog)
+    {
+        return Err(ConfigError::InvalidConfiguration(format!(
+            "adv.direction: 立绘与作品 {} 的标识或立绘清单不匹配",
+            catalog.id()
+        )));
+    }
     if writer.draft_task().is_none() {
         return Err(ConfigError::InvalidConfiguration(
             "writer config must provide draft stage prompts".into(),
@@ -198,6 +209,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient>
             &self.revision_writer,
             &self.review,
             &self.options,
+            &self.clients.catalog,
+            self.clients.adv.as_ref(),
             self.clients.draft.model_name(),
             |task| self.clients.planning.contains_key(&task),
             self.clients.audits.keys(),

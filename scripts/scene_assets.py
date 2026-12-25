@@ -1,4 +1,4 @@
-"""Read a background catalog and collect release assets."""
+"""Collect the background and portrait assets declared for the content release."""
 import json
 from pathlib import Path
 import re
@@ -11,6 +11,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 PACK = Path("content/nekopara")
 BUNDLE = PACK / "assets/backgrounds"
+PORTRAITS = PACK / "assets/characters/v1"
 ART_FILES = {"style": "md", "background": "md", "places": "json",
              "environments": "json", "review": "md"}
 
@@ -57,7 +58,7 @@ def read_catalog(manifest):
     entries = {}
     for entry in doc["backgrounds"]:
         key = entry["id"]
-        if (not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9-]+", key)
+        if (not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,127}", key)
                 or key in entries or key == "unlisted" or key.startswith("local-")):
             raise ValueError(f"Invalid background id: {key}")
         if not isinstance(entry.get("place"), str) or not entry["place"].strip():
@@ -104,6 +105,41 @@ def scene_assets(root):
     return [file.relative_to(root).as_posix() for file in files]
 
 
+def portrait_assets(root, pack):
+    """Only the approved edition and the exact filenames in its manifest."""
+    folder = PORTRAITS.relative_to(PACK).as_posix()
+    if pack["portrait_directory"] != folder or pack["portraits"] != folder + "/manifest.json":
+        raise ValueError("Invalid release portrait edition")
+    manifest = PORTRAITS / "manifest.json"
+    file = root / manifest
+    if not file.is_file() or file.resolve() != root.resolve() / manifest:
+        raise ValueError("Missing or unsafe portrait manifest")
+    catalog = json.loads(file.read_text(encoding="utf-8"))
+    canvas = catalog["canvas"]
+    files = [manifest.as_posix()]
+    seen = set()
+    for actor in catalog["actors"]:
+        key = actor["id"]
+        if not isinstance(key, str) or not re.fullmatch(r"[a-z]+", key) or key in seen:
+            raise ValueError(f"Invalid portrait id: {key}")
+        seen.add(key)
+        path = PORTRAITS / f"{key}.png"
+        image = root / path
+        if not image.is_file() or image.resolve() != root.resolve() / path:
+            raise ValueError(f"Missing or unsafe portrait: {key}")
+        with image.open("rb") as stream:
+            header = stream.read(26)
+        if (header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+                or int.from_bytes(header[16:20], "big") != canvas["width"]
+                or int.from_bytes(header[20:24], "big") != canvas["height"]
+                or header[24:] != b"\x08\x06"):
+            raise ValueError(f"Invalid RGBA portrait: {key}")
+        files.append(path.as_posix())
+    if not seen:
+        raise ValueError("Missing release portraits")
+    return files
+
+
 def content_files(root):
     """Only the declared public edition. Private artwork stays in its workspace."""
     pack = tomllib.loads((root / PACK / "pack.toml").read_text(encoding="utf-8"))
@@ -115,16 +151,18 @@ def content_files(root):
     files = [f for f in tracked if f]
     files += [(PACK / name).as_posix() for name in [
         "pack.toml", "NOTICE.md", "LICENSE.md", "README.md", "planning.toml", "writing.toml",
-        "review.toml", "options.toml", "assets/characters/v1-internal/manifest.json",
+        "review.toml", "options.toml",
     ]]
     files += scene_assets(root)
+    portraits = portrait_assets(root, pack)
+    files += portraits
     if pack["id"] != "nekopara" or pack["scenes"] != "scenes":
         raise ValueError("Invalid release content or scene directory")
     for name in files:
         file = root / name
         if (not file.is_file() or file.resolve() != root.resolve() / name
                 or file.name.startswith("eval-")
-                or (BUNDLE not in file.relative_to(root).parents and
+                or (name not in portraits and BUNDLE not in file.relative_to(root).parents and
                     file.suffix not in {".md", ".toml", ".json", ".txt"})):
             raise ValueError(f"Invalid release file: {name}")
     return files

@@ -860,6 +860,9 @@ impl PreparedEnvironment {
     pub(super) fn backend_name(&self) -> &str {
         &self.backend
     }
+    pub(super) fn profile_dir(&self) -> &Path {
+        self.settings.profile_dir()
+    }
     pub fn check_identity(&self) -> Result<()> {
         let authentication = self.settings.profile_dir.join("authentication");
         let _lock = authentication_lock(&authentication, false)?;

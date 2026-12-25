@@ -97,9 +97,12 @@ export async function finishArt(root:string,lib:Library,dir:string,plan:PaintReq
 export async function importTrial(root:string,lib:Library,raw:unknown,art:Artwork,signal:AbortSignal) {
   const plan=paintRequest(lib,raw)
   if(plan.mode!=='trial') throw Error('只可导入分层试画')
-  const dir=path.join(root,'work',randomUUID())
-  fs.mkdirSync(dir,{recursive:true})
-  return finishArt(root,lib,dir,plan,art,signal,local)
+  const dir=fs.mkdtempSync(path.join(root,'.art-import-'))
+  try {
+    return await finishArt(root,lib,dir,plan,art,signal,local)
+  } finally {
+    fs.rmSync(dir,{recursive:true,force:true,maxRetries:3})
+  }
 }
 
 function combination(root:string, lib:Library, raw:unknown) {
@@ -145,7 +148,7 @@ export function workroom(root:string,lib:Library,overrides:Partial<Dependencies>
     stillCurrent()
     const state=status()
     return removalPlan(input,{lib,revision:state.revision,adopted:history.at(-1)?.sheet,
-      notes:threads(root,lib),tasks:[...state.past,...state.tasks],
+      notes:threads(root,lib),tasks:[...state.past,...state.tasks],records:state.records,
       busy:id=>!!replies?.busy(id),
       uses:id=>!!replies?.uses(id)||[...active.values()].some(v=>v.task.source===id||v.refs.includes(id))||
         [...rendering.values()].some(v=>v.source===id)})
@@ -267,17 +270,19 @@ export function workroom(root:string,lib:Library,overrides:Partial<Dependencies>
     const {sheet,trial,levels,file}=combination(root,lib,raw)
     if (!fs.existsSync(file)) {
       await renderFor(sheet.id,signal,async stop=>{
-        const dir=path.join(root,'work',randomUUID())
-        fs.mkdirSync(dir,{recursive:true})
-        const layers=await deps.render(master(root,lib,sheet.id),dir,levels,stop)
-        stop.throwIfAborted()
-        assertLayers(trial.layers,layers)
-        const base=picture(root,lib,trial.source)
-        const result=gimpExports(base,dir)(path.join(dir,'result.png'),'result')
-        limitsFor(base,trial.scope)(result)
-        fs.mkdirSync(path.dirname(file),{recursive:true})
-        // Another tab rendering the same mix may have published it first.
-        if (!fs.existsSync(file)) fs.renameSync(result,file)
+        const dir=fs.mkdtempSync(path.join(root,'.art-mix-'))
+        try {
+          const layers=await deps.render(master(root,lib,sheet.id),dir,levels,stop)
+          stop.throwIfAborted()
+          assertLayers(trial.layers,layers)
+          const base=picture(root,lib,trial.source)
+          const result=gimpExports(base,dir)(path.join(dir,'result.png'),'result')
+          limitsFor(base,trial.scope)(result)
+          fs.mkdirSync(path.dirname(file),{recursive:true})
+          if (!fs.existsSync(file)) fs.renameSync(result,file)
+        } finally {
+          fs.rmSync(dir,{recursive:true,force:true,maxRetries:3})
+        }
       })
     }
     signal.throwIfAborted()
@@ -287,7 +292,7 @@ export function workroom(root:string,lib:Library,overrides:Partial<Dependencies>
   }
   function show(source:string,file:string){
     if(closed)throw Error('服务正在关闭')
-    // Tabs can keep different previews open. Bind each receipt to the exact
+    // Overlapping requests can finish out of order. Bind each receipt to the exact
     // displayed bytes without keeping full-resolution PNGs in server memory.
     let shown=previews.get(file)
     if (!shown || !sameFile(file,shown.snapshot)) {
@@ -366,4 +371,3 @@ export function workroom(root:string,lib:Library,overrides:Partial<Dependencies>
     },
   }
 }
-

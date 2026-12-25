@@ -100,7 +100,7 @@ fn invite(host: &str) -> Access {
 #[strum(serialize_all = "lowercase")]
 enum Receipt {
     Active,
-    Completed,
+    Completed { retry_of: Option<Uuid> },
     Failed,
     Cancelled,
 }
@@ -187,8 +187,16 @@ impl Controller {
             }
             Action::State(request_id) => {
                 let receipt = request_id.and_then(|id| {
-                    let status: &'static str = (*self.receipts.get(&id)?).into();
-                    Some(json!({"id": id, "status": status}))
+                    let receipt = *self.receipts.get(&id)?;
+                    let status: &'static str = receipt.into();
+                    Some(match receipt {
+                        Receipt::Completed {
+                            retry_of: Some(origin),
+                        } => {
+                            json!({"id": id, "status": status, "retryOf": origin})
+                        }
+                        _ => json!({"id": id, "status": status}),
+                    })
                 });
                 let active = match &self.busy {
                     Some(Busy::Active(a)) => Some(json!({
@@ -310,7 +318,7 @@ impl Service {
             roster: executor.player_choices(),
             updates: watch::channel("sync").0,
             busy: None,
-            published: view::Published::read(executor).await?,
+            published: view::Published::read(executor, None).await?,
             image_scope: tokio_util::sync::CancellationToken::new(),
             last: json!({"notice": executor.initial_warning.take().map(|_| view::BUSY_SAVE)}),
         };
@@ -348,6 +356,7 @@ impl Service {
                 ExecutionMode::Mutating { generates } => (true, generates),
             };
             let previous = executor.foreground().cloned();
+            let retry_of = controller.published.retry_origin(&command);
             let failure_hint = view::failure_hint(&command);
             let (cancel, stop) = oneshot::channel();
             let response = if mutating {
@@ -454,7 +463,7 @@ impl Service {
                 {
                     Receipt::Cancelled
                 } else {
-                    Receipt::Completed
+                    Receipt::Completed { retry_of }
                 };
                 controller.receipts.insert(id, outcome);
                 let status: &'static str = outcome.into();
@@ -462,7 +471,8 @@ impl Service {
                     controller.image_scope.cancel();
                     controller.image_scope = tokio_util::sync::CancellationToken::new();
                 }
-                controller.published = view::Published::read(executor).await?;
+                controller.published =
+                    view::Published::read(executor, Some((&controller.published, id))).await?;
                 controller.last = json!({"id": id, "status": status, "notice": result["notice"]});
                 controller.updates.send_replace(status);
             }

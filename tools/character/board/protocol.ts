@@ -38,7 +38,7 @@ export type Removal=RemovalTarget & {
   requires:string[]
 }
 export type Recycled=Removal & {time:number; erasing?:true}
-export type RemovalPlan=Removal & {revision:string; action:'delete'|'restore'|'purge'}
+export type RemovalPlan=Removal & {revision:string; action:'delete'|'restore'|'purge'; reading?:string | null}
 export type Work = { revision: string; sheets: Sheet[]; adoptions: Adoption[]; tasks: WorkTask[]; records:Records; recordRevision:number }
   & { past:WorkTask[]; trash:Recycled[] }
 export type Sheet = {
@@ -99,6 +99,8 @@ export type Thread = Question & {
   job?: Job
 }
 export type Board = { id: string; name: string; sheets: Sheet[] }
+export type BoardInfo = Board & Work & { path:string }
+export type PageEntry = { token:string; library:BoardInfo } | { challenge:string }
 export const modes = ['原画', '桌面短句', '桌面长句', '手机短句', '手机长句']
 export const papers: Record<Paper, string> = { gray: '浅灰', white: '白色', black: '黑色', grid: '透明网格' }
 

@@ -10,7 +10,8 @@ header .status{margin-left:0}
 .art-row,.source,.ref-choice,.layer-actions,.past,.scope{display:flex;align-items:center;gap:8px}
 .art-row,.source,.past{justify-content:space-between}
 .art-row button,.source small,.layer-actions a,.making .minor,.origin p,.making .callout{font-size:13px}
-.art-row button{color:var(--violet);flex-shrink:0;min-height:30px}
+.art-row button{flex-shrink:0;min-height:30px}
+.art-row button:not(.primary){color:var(--violet)}
 .task-toggle{flex:none;color:var(--violet);background:var(--tint);font-size:13px;gap:6px;white-space:nowrap}
 .task-toggle span{font-variant-numeric:tabular-nums;font-weight:600}
 .discussion-toggle:has(.task-toggle){margin-left:auto;gap:6px}
@@ -107,7 +108,7 @@ input[type=checkbox],input[type=range]{accent-color:var(--violet)}
  .art-modes button svg{display:none}
  main{grid-template-rows:42px minmax(0,1fr)}
  header{flex-wrap:nowrap;padding:0 5px;gap:5px}
- header h1,.brand{display:none}
+ header h1,header .brand{display:none}
  .art-modes{order:0}
 }
 @media(max-height:570px) and (min-width:761px){

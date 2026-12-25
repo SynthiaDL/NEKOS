@@ -75,35 +75,34 @@ pub fn resolve_turn<'a, T>(
     id_fn: impl Fn(&'a T) -> &'a str,
 ) -> Result<TurnSelection<'a, T>, anyhow::Error> {
     let trimmed = selector.trim();
-    if trimmed == "0" || trimmed == "#0" {
+    let explicit = trimmed.strip_prefix('#');
+    let number = explicit.unwrap_or(trimmed);
+    // A leading zero may be part of a short ID. An explicit #N never falls
+    // back to ID matching, even when a suffix happens to match N.
+    let decimal = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    if explicit.is_none() && (!decimal || (number.starts_with('0') && number.len() > 1)) {
+        return Ok(TurnSelection::Turn(resolve_identifier(
+            turns, trimmed, id_fn,
+        )?));
+    }
+    anyhow::ensure!(decimal, "回合序号无效: {trimmed}");
+    let seq = number
+        .parse::<usize>()
+        .map_err(|_| anyhow::anyhow!("回合序号过大: {trimmed}"))?;
+    if seq == 0 {
         return Ok(TurnSelection::Empty);
     }
-    if let Some(num_str) = trimmed.strip_prefix('#') {
-        let seq = num_str.parse::<usize>()?;
-        if seq == 0 {
-            return Ok(TurnSelection::Empty);
-        }
-        if seq <= turns.len() {
-            return Ok(TurnSelection::Turn(&turns[seq - 1]));
-        }
-        anyhow::bail!("回合序号超出范围: {seq}（有效范围: 1..={}）", turns.len());
+    if let Some(turn) = turns.get(seq - 1) {
+        return Ok(TurnSelection::Turn(turn));
     }
-    if !trimmed.starts_with('0')
-        && let Ok(seq) = trimmed.parse::<usize>()
-    {
-        if seq <= turns.len() {
-            return Ok(TurnSelection::Turn(&turns[seq - 1]));
-        }
-        match resolve_identifier(turns, trimmed, &id_fn) {
+    if explicit.is_none() {
+        match resolve_identifier(turns, trimmed, id_fn) {
             Ok(matched) => return Ok(TurnSelection::Turn(matched)),
             Err(err @ ResolveError::Ambiguous { .. }) => return Err(err.into()),
-            Err(ResolveError::NotFound(_)) => {
-                anyhow::bail!("回合序号超出范围: {seq}（有效范围: 1..={}）", turns.len());
-            }
+            Err(ResolveError::NotFound(_)) => {}
         }
     }
-    let matched = resolve_identifier(turns, trimmed, id_fn)?;
-    Ok(TurnSelection::Turn(matched))
+    anyhow::bail!("回合序号超出范围: {seq}（有效范围: 1..={}）", turns.len())
 }
 
 #[cfg(test)]

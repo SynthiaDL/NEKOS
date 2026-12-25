@@ -1,0 +1,14 @@
+[
+  ["",false],
+  ["a",true],
+  ["b2",true],
+  ["shop-day",true],
+  ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],
+  ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",false],
+  ["9day",false],
+  ["Upper",false],
+  ["day_",false],
+  ["day\n",false],
+  ["unlisted",false],
+  ["local-extra",false]
+]

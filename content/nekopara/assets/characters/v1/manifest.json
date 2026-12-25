@@ -1,0 +1,261 @@
+{
+  "canvas": {
+    "width": 2400,
+    "height": 3600
+  },
+  "motion": {
+    "enterCqw": 4.6,
+    "exitCqw": 5.4,
+    "liftCqh": 0.82
+  },
+  "pair": {
+    "chinY": 1168,
+    "clearancePx": 114
+  },
+  "headroom": {
+    "single": {
+      "minPx": 48,
+      "heightPct": 6,
+      "addPx": 0
+    },
+    "standard": {
+      "minPx": 60,
+      "heightPct": 4,
+      "addPx": 45
+    },
+    "wide": {
+      "minPx": 60,
+      "heightPct": 13,
+      "addPx": 0,
+      "balance": {
+        "heightPct": 102,
+        "widthPct": 55
+      }
+    },
+    "close": {
+      "minPx": 18,
+      "heightPct": 4,
+      "addPx": 0
+    }
+  },
+  "lenses": {
+    "solo": {
+      "anchorY": 176,
+      "crop": 1670,
+      "maxHeightCqw": 140,
+      "headroom": "single",
+      "glanceCqw": 0.9
+    },
+    "pair": {
+      "anchorY": 368,
+      "crop": 1320,
+      "maxHeightCqw": 149,
+      "headroom": "standard",
+      "glanceCqw": 0.9
+    },
+    "group": {
+      "anchorY": 148,
+      "crop": 1816,
+      "maxHeightCqw": 118,
+      "headroom": "standard",
+      "glanceCqw": 0.9
+    },
+    "five": {
+      "anchorY": 148,
+      "crop": 1840,
+      "maxHeightCqw": 104,
+      "headroom": "standard",
+      "glanceCqw": 0.5
+    },
+    "six": {
+      "anchorY": 148,
+      "crop": 1992,
+      "maxHeightCqw": 83,
+      "headroom": "standard",
+      "glanceCqw": 0.5
+    },
+    "seven": {
+      "anchorY": 148,
+      "crop": 2100,
+      "maxHeightCqw": 72,
+      "headroom": "wide",
+      "glanceCqw": 0.5
+    },
+    "eight": {
+      "anchorY": 148,
+      "crop": 2280,
+      "maxHeightCqw": 61,
+      "headroom": "wide",
+      "glanceCqw": 0.5
+    },
+    "near": {
+      "anchorY": 370,
+      "crop": 1172,
+      "maxHeightCqw": 178,
+      "headroom": "close",
+      "glanceCqw": 0.9
+    }
+  },
+  "layouts": [
+    {
+      "positions": [
+        50
+      ],
+      "lens": "solo"
+    },
+    {
+      "positions": [
+        31,
+        69
+      ],
+      "lens": "pair"
+    },
+    {
+      "positions": [
+        22,
+        50,
+        78
+      ],
+      "lens": "group"
+    },
+    {
+      "positions": [
+        15,
+        38,
+        62,
+        85
+      ],
+      "lens": "group"
+    },
+    {
+      "positions": [
+        10,
+        30,
+        50,
+        70,
+        90
+      ],
+      "lens": "five"
+    },
+    {
+      "positions": [
+        9,
+        25,
+        42,
+        58,
+        75,
+        91
+      ],
+      "lens": "six"
+    },
+    {
+      "positions": [
+        8,
+        22,
+        36,
+        50,
+        64,
+        78,
+        92
+      ],
+      "lens": "seven"
+    },
+    {
+      "positions": [
+        7,
+        19,
+        31,
+        44,
+        56,
+        69,
+        81,
+        93
+      ],
+      "lens": "eight"
+    }
+  ],
+  "actors": [
+    {
+      "id": "chocola",
+      "name": "巧克力",
+      "aliases": [],
+      "groupLayer": 2
+    },
+    {
+      "id": "vanilla",
+      "name": "香草",
+      "aliases": [],
+      "groupLayer": 5,
+      "nearFrame": {
+        "anchorY": 412,
+        "crop": 1140
+      }
+    },
+    {
+      "id": "azuki",
+      "name": "红豆",
+      "aliases": [],
+      "groupLayer": 4,
+      "nearFrame": {
+        "anchorY": 460,
+        "crop": 1156
+      }
+    },
+    {
+      "id": "coconut",
+      "name": "椰子",
+      "aliases": [],
+      "groupLayer": 0,
+      "pairFrame": {
+        "anchorY": 146,
+        "crop": 1488
+      },
+      "nearFrame": {
+        "anchorY": 144,
+        "crop": 1130
+      }
+    },
+    {
+      "id": "maple",
+      "name": "枫",
+      "aliases": [],
+      "groupLayer": 3,
+      "pairFrame": {
+        "anchorY": 246,
+        "crop": 1408
+      },
+      "nearFrame": {
+        "anchorY": 242,
+        "crop": 1156
+      }
+    },
+    {
+      "id": "cinnamon",
+      "name": "桂",
+      "aliases": [],
+      "groupLayer": 1
+    },
+    {
+      "id": "shigure",
+      "name": "时雨",
+      "aliases": [
+        "水无月时雨"
+      ],
+      "groupLayer": 5,
+      "nearFrame": {
+        "anchorY": 522,
+        "crop": 1140
+      }
+    },
+    {
+      "id": "fraise",
+      "name": "草莓",
+      "aliases": [],
+      "groupLayer": 4,
+      "nearFrame": {
+        "anchorY": 408,
+        "crop": 1164
+      }
+    }
+  ]
+}

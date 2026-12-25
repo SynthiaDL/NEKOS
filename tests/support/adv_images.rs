@@ -45,7 +45,11 @@ pub fn binding_with_limit(
         .with_painting(paint)
         .bind(Box::new(selector) as Box<dyn StructuredClient>)
         .unwrap()
-        .prepare_images(&env, &fake.binary_string(), limit)
+        .prepare_images(
+            env.prepare(&fake.binary_string(), "codex-app-server")
+                .unwrap(),
+            limit,
+        )
         .unwrap();
     (fake, binding)
 }

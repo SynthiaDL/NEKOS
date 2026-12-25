@@ -3,16 +3,23 @@ use nekos::components::adv::{Catalog, Installation, Portraits};
 use std::{path::Path, sync::Arc};
 
 pub fn install(dir: &Path, catalog: &Catalog) -> Arc<Portraits> {
-    let mut data = vec![0; 1200 * 1800 * 4];
-    for y in 220..1760 {
-        for x in 440..760 {
-            let i = (y * 1200 + x) * 4;
+    let layout = serde_json::to_value(catalog.portrait_layout()).unwrap();
+    let dimension = |key: &str| usize::try_from(layout["canvas"][key].as_u64().unwrap()).unwrap();
+    let (width, height) = (dimension("width"), dimension("height"));
+    let mut data = vec![0; width * height * 4];
+    for y in height / 8..height - height / 40 {
+        for x in width * 3 / 8..width * 5 / 8 {
+            let i = (y * width + x) * 4;
             data[i..i + 4].copy_from_slice(&[90, 136, 169, 255]);
         }
     }
     let mut buffer = Vec::new();
     {
-        let mut encoder = png::Encoder::new(&mut buffer, 1200, 1800);
+        let mut encoder = png::Encoder::new(
+            &mut buffer,
+            width.try_into().unwrap(),
+            height.try_into().unwrap(),
+        );
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_compression(png::Compression::Fast);
@@ -23,9 +30,8 @@ pub fn install(dir: &Path, catalog: &Catalog) -> Arc<Portraits> {
             .unwrap();
     }
     std::fs::create_dir_all(dir).unwrap();
-    for name in [
-        "chocola", "vanilla", "shigure", "fraise", "azuki", "maple", "cinnamon", "coconut",
-    ] {
+    for actor in layout["actors"].as_array().unwrap() {
+        let name = actor["id"].as_str().unwrap();
         std::fs::write(dir.join(format!("{name}.png")), &buffer).unwrap();
     }
     Portraits::read(catalog, dir, Installation::Required)

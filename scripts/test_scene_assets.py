@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from adv_art import missing_briefs
-from scene_assets import scene_assets, package_content, PACK, BUNDLE
+from scene_assets import scene_assets, portrait_assets, package_content, PACK, BUNDLE, PORTRAITS
 from zipfile import ZipFile
 
 
@@ -59,6 +59,22 @@ class SceneAssetsTests(unittest.TestCase):
             self.manifest["backgrounds"][0]["id"] = key
             with self.assertRaisesRegex(ValueError, "Invalid background id"):
                 self.collect()
+
+    def test_background_ids_match_runtime_and_preview(self):
+        samples = Path(__file__).resolve().parents[1] / "tests/fixtures/adv-background-ids.json"
+        for key, accepted in json.loads(samples.read_text(encoding="utf-8")):
+            with self.subTest(key=key):
+                self.manifest["backgrounds"][0]["id"] = key
+                self.manifest["backgrounds"][1]["reference"] = key
+                self.manifest["scenes"]["la-soleil-friday"] = key
+                self.write_json("lighting.json", {key: "sunlight", "night": "lamp"})
+                if accepted:
+                    name = f"{key}.png"
+                    (self.folder / name).write_bytes(b"\x89PNG\r\n\x1a\n")
+                    self.assertIn((BUNDLE / name).as_posix(), self.collect())
+                else:
+                    with self.assertRaisesRegex(ValueError, "Invalid background id"):
+                        self.collect()
 
     def test_missing_place_and_unrelated_environment(self):
         self.write_json("locations.json", {"day": "wrong key"})
@@ -114,8 +130,48 @@ class SceneAssetsTests(unittest.TestCase):
                 self.collect()
 
 
+class PortraitAssetsTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.directory = self.root / PORTRAITS
+        self.directory.mkdir(parents=True)
+        self.pack = {"portrait_directory": "assets/characters/v1",
+                     "portraits": "assets/characters/v1/manifest.json"}
+        self.header = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000004000000060806")
+        (self.directory / "sample.png").write_bytes(self.header)
+        (self.directory / "extra.png").write_bytes(self.header)
+
+    def collect(self, *ids):
+        doc = {"canvas": {"width": 4, "height": 6}, "actors": [{"id": key} for key in ids]}
+        (self.directory / "manifest.json").write_text(json.dumps(doc), encoding="utf-8")
+        return portrait_assets(self.root, self.pack)
+
+    def test_only_manifest_members_of_the_approved_edition_ship(self):
+        self.assertEqual(self.collect("sample"), [(PORTRAITS / f).as_posix()
+                                                  for f in ("manifest.json", "sample.png")])
+        for field in ("portrait_directory", "portraits"):
+            old = self.pack[field]
+            self.pack[field] = old.replace("/v1", "/v1-internal")
+            with self.assertRaisesRegex(ValueError, "edition"):
+                self.collect("sample")
+            self.pack[field] = old
+
+    def test_missing_duplicate_unsafe_and_wrong_canvas_fail(self):
+        for ids, reason in [((), "Missing release"), (("missing",), "Missing or unsafe"),
+                            (("../sample",), "Invalid portrait id"),
+                            (("sample", "sample"), "Invalid portrait id")]:
+            with self.assertRaisesRegex(ValueError, reason):
+                self.collect(*ids)
+        for raw in (b"", self.header[:-1] + b"\x02", self.header[:19] + b"\x08" + self.header[20:]):
+            (self.directory / "sample.png").write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "Invalid RGBA"):
+                self.collect("sample")
+
+
 class ReleaseContentTests(unittest.TestCase):
-    def test_real_content_archive_excludes_private_art_and_development_material(self):
+    def test_real_content_archive_includes_v1_and_excludes_private_art(self):
         root = Path(__file__).resolve().parents[1]
         with TemporaryDirectory() as folder:
             output = Path(folder) / "content.zip"
@@ -129,11 +185,16 @@ class ReleaseContentTests(unittest.TestCase):
                 self.assertEqual(archive.read(license_path.as_posix()), (root / license_path).read_bytes())
                 self.assertIn(license_path.as_posix(), archive.read("PLAY.md").decode("utf-8"))
                 self.assertIn((PACK / "cast/roster.json").as_posix(), files)
+                portraits = {(PORTRAITS / f"{key}.png").as_posix() for key in (
+                    "chocola", "vanilla", "azuki", "coconut", "maple", "cinnamon", "shigure", "fraise"
+                )}
                 self.assertEqual({p for p in files if "/assets/" in p},
-                                 set(scene_assets(root)) | {(PACK / "assets/characters/v1-internal/manifest.json").as_posix()})
+                                 set(scene_assets(root)) | portraits | {(PORTRAITS / "manifest.json").as_posix()})
+                for name in portraits:
+                    self.assertEqual(archive.read(name), (root / name).read_bytes())
                 self.assertFalse(any(p.startswith(("prompts/", "bin/", "worklog/", "raw_transcripts/"))
                                      or "/authoring/" in p or "/eval/" in p for p in files))
-                self.assertTrue(all(Path(f).parent == BUNDLE for f in files if f.endswith(".png")))
+                self.assertTrue(all(Path(f).parent in (BUNDLE, PORTRAITS) for f in files if f.endswith(".png")))
 
 
 if __name__ == "__main__":

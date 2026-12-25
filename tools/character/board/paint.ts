@@ -110,7 +110,7 @@ export type Artwork = {file:string; xcf:string; summary:string}
 // Never alter the submitted evidence or the bytes used by strict validation.
 export function gimpExports(source:string, dir:string) {
   const base=decodePng(fs.readFileSync(source))
-  return (file:string,kind:'candidate'|'base'|'result')=>{
+  return (file:string,kind:'candidate'|'base'|'result'|`layer-${number}`)=>{
     if(!fs.lstatSync(file).isFile())throw Error('输出必须是普通文件')
     const original=fs.readFileSync(file)
     const restored=restoreClearedRgb(base,original)
@@ -131,7 +131,24 @@ export async function verifyArt(source: string, art: Artwork, plan: PaintRequest
   const changed = inspect(candidate)
   if (!changed) throw Error('没有可见改动')
   if (plan.mode === 'generate') return { png:candidate, masterFile, changed, layers:undefined }
-  const layers = await render(masterFile,dir,null,signal)
+  const checks=path.join(dir,'checks')
+  fs.mkdirSync(checks)
+  let layers:Layer[]
+  try {
+    layers=await render(masterFile,dir,null,signal)
+    signal.throwIfAborted()
+    const files=fs.readdirSync(checks)
+    const required=new Set(layers.map((_,i)=>i+'.png'))
+    const restore=gimpExports(source,checks)
+    for(const [i,file] of files.entries()){
+      if(!/^\d+(?:-\d+)*\.png$/.test(file))throw Error('图层核验记录无效')
+      required.delete(file)
+      inspect(restore(path.join(checks,file),`layer-${i}`))
+    }
+    if(!layers.length||required.size)throw Error('缺少独立效果层核验图')
+  } finally {
+    fs.rmSync(checks,{recursive:true,force:true,maxRetries:3})
+  }
   const png = prepare(path.join(dir,'result.png'),'result')
   const base = prepare(path.join(dir,'base.png'),'base')
   if (frameDelta(decodePng(fs.readFileSync(source)),decodePng(fs.readFileSync(base))).changed)

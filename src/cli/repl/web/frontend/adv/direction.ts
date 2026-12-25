@@ -28,7 +28,7 @@ export type Direction = Framing & {actors: Cast}
 export function stageFor(frame: Direction | undefined) {
   if (!frame) return { actors: [], motion: 'cut' as const }
   const {camera, cue} = frame
-  const actors = frame.actors.map(a => ({...a, src: '/api/adv/actors/v1-internal/' + a.id + '.png'}))
+  const actors = frame.actors.map(a => ({...a, src: '/api/adv/actors/v1/' + a.id + '.png'}))
   const motion = cue === 'hold' || cue === 'cut' ? 'cut' : 'step'
   return {actors, motion, camera, cue} as const
 }

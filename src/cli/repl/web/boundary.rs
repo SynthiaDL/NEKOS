@@ -236,7 +236,7 @@ pub(super) fn decode(
         (Method::GET, "/api/events") => UncheckedAction::Events,
         (Method::GET, path) if path.starts_with("/api/adv/actors/") => {
             let id = path
-                .strip_prefix("/api/adv/actors/v1-internal/")
+                .strip_prefix("/api/adv/actors/v1/")
                 .and_then(|file| file.strip_suffix(".png"))
                 .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase()))
                 .ok_or_else(invalid)?;

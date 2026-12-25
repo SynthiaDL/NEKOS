@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 // Run with Node 22+, Chrome, NEKOS_TEST_TLS and a compiled Rust test binary.
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {readFile,writeFile} from 'node:fs/promises';
@@ -7,16 +8,98 @@ import {connect} from 'node:tls';
 import {setTimeout as wait} from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import {preview} from './adv-preview.ts';
-import type {Page, Route} from 'playwright-core';
+import {checkPortraitCatalog} from './adv-portraits.ts';
+import type {JSHandle, Page, Route} from 'playwright-core';
 import {withBrowser, type BrowserSession} from './browser.ts';
+import {checkWorkspaceChange} from './test-web-workspace.ts';
 
-type WaitForState = (expression: string) => Promise<void>
-declare global {
- interface Window {
-  api(path: string,body?:unknown,headers?:Record<string,string>): Promise<unknown>
-  transitionReader: {goTo(index:number):void}
- }
+import type {HistoryPage, Snapshot} from '../src/cli/repl/web/frontend/boundary.ts';
+
+type Command = {input:string; id:string; version:string}
+type State = Pick<Snapshot,'version'|'active'|'last'> & {
+ session:(Pick<NonNullable<Snapshot['session']>,'id'|'count'> & {options:unknown[]|null}) | null
 }
+type Replay = typeof import('../src/cli/repl/web/frontend/adv/replay.ts')
+
+// Playwright holds this object in the document. Getters follow DOM replacements
+// without relying on window properties implicitly generated from element IDs.
+function webControls() {
+ function element(id:string) {
+  const node=document.getElementById(id);
+  if(!node)throw Error('Missing #'+id);
+  return node;
+ }
+ function dialog(id:string) {
+  const node=element(id);
+  if(!(node instanceof HTMLDialogElement))throw Error('Expected dialog #'+id);
+  return node;
+ }
+ function button(id:string) {
+  const node=element(id);
+  if(!(node instanceof HTMLButtonElement))throw Error('Expected button #'+id);
+  return node;
+ }
+ function field(id:string) {
+  const node=element(id);
+  if(!(node instanceof HTMLTextAreaElement))throw Error('Expected textarea #'+id);
+  return node;
+ }
+ function select(id:'size'|'theme', value:string) {
+  const node=element(id);
+  if(!(node instanceof HTMLSelectElement))throw Error('Expected select #'+id);
+  node.value=value;
+  node.dispatchEvent(new Event('change',{bubbles:true}));
+ }
+ function typeDraft(value:string) {
+  const draft=field('draft');
+  draft.value=value;
+  draft.dispatchEvent(new Event('input',{bubbles:true}));
+ }
+ function openPage(id:'settings'|'ideas'|'saves'|'debug'|'player') {
+  const shortcut=document.querySelector<HTMLElement>('#composer [data-page="'+id+'"]');
+  if(shortcut?.offsetWidth){shortcut.click();return}
+  button('menu').click();
+  document.querySelector<HTMLElement>('#home [data-page="'+id+'"]')!.click();
+ }
+ // Make independent requests through this page's cookie jar, including tests
+ // of rejected commands. Only successful JSON replies are read as service data.
+ async function read(path:'state'|'history'|'export',headers:Record<string,string>={}) {
+  const res=await fetch('/api/'+path,{headers});
+  if(!res.ok)throw Error(path+' '+res.status);
+  return res;
+ }
+ const state=async():Promise<State>=>(await read('state')).json();
+ const command=async(input:string):Promise<Command>=>({input,id:crypto.randomUUID(),version:(await state()).version});
+ const send=(body:Command)=>fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const execute=async(input:string)=>(await send(await command(input))).status;
+ const exported=async()=>(await read('export',{'X-Version':(await state()).version})).text();
+ const openingTime=async()=>{
+  const history:Pick<HistoryPage,'openingTime'>=await (await read('history',{'X-Version':(await state()).version,'X-Before':'1'})).json();
+  return history.openingTime;
+ };
+ const realFetch=window.fetch;
+ return {
+  element, dialog, button, field, select, typeDraft, openPage, state, command, send, execute, exported, openingTime,
+  get draft(){return field('draft')},
+  get panel(){return dialog('panel')},
+  get story(){return element('story')},
+  get pages(){return element('pages')},
+  get adv(){return element('adv')},
+  get composer(){return element('composer')},
+  connected:()=>document.getElementById('link')?.dataset.ok==='true',
+  failHistory(){
+   window.fetch=(url,...args)=>url==='/api/history'?Promise.reject(Error('offline')):realFetch(url,...args);
+  },
+  reconnect(){
+   window.fetch=realFetch;
+   window.dispatchEvent(new Event('online'));
+  }
+ };
+}
+
+type Controls = ReturnType<typeof webControls>
+type Web = JSHandle<Controls>
+type WaitForState = (condition:(c:Controls)=>boolean|Promise<boolean>) => Promise<void>
 
 async function pairingUrl(fixture: ChildProcessWithoutNullStreams) {
  let log='';
@@ -60,62 +143,50 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   const {data}=await cdp.send('Page.captureScreenshot',{format:'png'});
   await writeFile(join(process.env.NEKOS_TEST_SCREENSHOTS,name+'.png'),Buffer.from(data,'base64'));
  }
- async function until(expr:string) {
+ let web!:Web;
+ async function visit(target?:string){
+  await web?.dispose();
+  if(target) await page.goto(target);
+  else await page.reload();
+  web=await page.evaluateHandle(webControls);
+ }
+ async function poll(read:()=>Promise<boolean>,description=String(read)) {
   // Keep the page's CSP. Poll from Node so async API checks finish before the next read.
   const deadline=performance.now()+12000;
   do {
-   if(await page.evaluate(expr))return;
+   if(await read())return;
    await wait(80);
-  } while (performance.now()<deadline);
-  throw Error([expr,await page.locator('body').innerText(),...errors.pageErrors].join('\n'));
+  } while(performance.now()<deadline);
+  throw Error([description,await page.locator('body').innerText(),...errors.pageErrors].join('\n'));
  }
+ const until:WaitForState=condition=>poll(()=>web.evaluate(condition),String(condition));
  async function background(id:string){
-  await until("Array.from(document.querySelectorAll('#adv .adv-bg')).some(img=>!img.hidden&&!img.classList.contains('adv-out')&&img.naturalWidth>0&&new URL(img.src).pathname==='/adv/"+id+".png')");
+  await poll(()=>page.evaluate(path=>Array.from(document.querySelectorAll<HTMLImageElement>('#adv .adv-bg'))
+   .some(img=>!img.hidden&&!img.classList.contains('adv-out')&&img.naturalWidth>0&&new URL(img.src).pathname===path),'/adv/'+id+'.png'));
  }
- // Drive the shipped module through its DOM. Protocol assertions make independent
- // requests and never need a production global or access to Solid internals.
- await page.addInitScript(()=>{
-  const $=(id:string)=>document.getElementById(id);
-  const typeDraft=(value:string)=>{
-   const draft=$('draft') as HTMLTextAreaElement;
-   draft.value=value;
-   draft.dispatchEvent(new Event('input',{bubbles:true}));
-  };
-  const openPage=(id:string)=>{
-   const shortcut=document.querySelector<HTMLElement>('#composer [data-page="'+id+'"]');
-   if(shortcut?.offsetWidth){shortcut.click();return}
-   $('menu')!.click();
-   document.querySelector<HTMLElement>('#home [data-page="'+id+'"]')!.click();
-  };
-  const api=async(path:string,body?:unknown,headers:Record<string,string>={})=>{
-   const res=await fetch('/api/'+path,{headers:body?{'Content-Type':'application/json'}:headers,
-    method:body?'POST':'GET',body:body?JSON.stringify(body):undefined});
-   if(!res.ok)throw Error(String(res.status));
-   return path==='export'?res.blob():res.json();
-  };
-  const execute=async (input:string)=>api('command',{input,id:crypto.randomUUID(),version:(await api('state')).version});
-  const connected=()=>$('link')?.dataset.ok==='true';
-  Object.assign(window,{$,typeDraft,openPage,api,execute,connected});
- });
  const touchViewport=(width:number,height:number)=>setViewport(width,height,{mobile:true,dpr:2});
  const desktop=setViewport;
  await desktop(1440,900);
  // Visiting the root first turns the pairing link into a same-document navigation.
- await page.goto(new URL('/',url).href);
- await until('document.querySelector("#story-connect")');
- await page.goto(url);
- await until('document.querySelector("#pages .intro [data-variant=primary]")');
- assert.equal(await page.evaluate('location.hash+document.cookie'),'');
- assert.equal(await page.evaluate("fetch('/api/state',{credentials:'omit'}).then(r=>r.status)"),401);
- assert.equal(await page.evaluate(token=>window.api('pair',{token}).catch(()=>true),new URL(url).hash.slice(1)),true);
- assert.equal(await page.evaluate("composer.hidden&&$('mode').disabled"),true);
+ await visit(new URL('/',url).href);
+ await until(()=>!!document.querySelector<HTMLElement>("#story-connect"));
+ await visit(url);
+ await until(()=>!!document.querySelector<HTMLElement>("#pages .intro [data-variant=primary]"));
+ assert.equal(await page.evaluate(()=>location.hash+document.cookie),'');
+ assert.equal(await page.evaluate(()=>fetch('/api/state',{credentials:'omit'}).then(r=>r.status)),401);
+ assert.equal(await page.evaluate(async token=>(await fetch('/api/pair',{
+  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})
+ })).status,new URL(url).hash.slice(1)),403);
+ assert.equal(await web.evaluate(c=>c.composer.hidden&&c.button('mode').disabled),true);
  await screenshot('desktop-start');
  const publicContent=await page.evaluate(async()=>{
   const res=await fetch('/content.json');
-  return {cache:res.headers.get('cache-control'), data:await res.json()};
+  const data:{notice:string; portraits:unknown}=await res.json();
+  return {cache:res.headers.get('cache-control'),data};
  });
  assert.equal(publicContent.cache,'no-store');
  assert.deepEqual(Object.keys(publicContent.data).sort(),['notice','portraits']);
+ const {canvas}=checkPortraitCatalog(publicContent.data.portraits);
  assert.equal(publicContent.data.notice,(await readFile(new URL('../content/nekopara/NOTICE.md',import.meta.url),'utf8')).trim());
  await page.locator('#menu').click();
  await page.locator('#home [data-page=guide]').click();
@@ -123,79 +194,79 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  assert.equal(await page.locator('#content-notice').innerText(),publicContent.data.notice);
  for (const [width,height] of [[1440,900],[820,1024],[390,844],[844,390]]){
   if(width!==1440) await touchViewport(width,height);
-  await until('innerWidth==='+width);
+  await poll(()=>page.evaluate(target=>innerWidth===target,width));
   assert(await page.locator('#content-notice').evaluate(el=>el.scrollWidth<=el.clientWidth));
   await screenshot('notice-'+width);
  }
  await desktop(1440,900);
  await page.keyboard.press('Escape');
- await until("!$('panel').open");
+ await until(c=>!c.panel.open);
 
  await page.locator('#pages button').first().click();
- await until("document.querySelector('#scenes button:not(:disabled)')");
+ await until(()=>!!document.querySelector<HTMLElement>('#scenes button:not(:disabled)'));
  await page.locator('#scenes button').first().click();
- await until("api('state').then(state=>state.session?.count===0&&!$('mode').disabled&&!draft.disabled&&!state.active)");
- assert.equal(await page.evaluate("api('state').then(s=>!document.body.innerText.includes(s.session.id.slice(-8)))"),true);
- await page.evaluate("typeDraft('模式切换保留草稿')");
+ await until(c=>c.state().then(state=>state.session?.count===0&&!c.button('mode').disabled&&!c.draft.disabled&&!state.active));
+ assert.equal(await web.evaluate(c=>c.state().then(s=>!document.body.innerText.includes(s.session!.id.slice(-8)))),true);
+ await web.evaluate(c=>c.typeDraft('模式切换保留草稿'));
  await page.locator('#mode').click();
- await until("$('adv').dataset.ready==='yes'&&$('adv').dataset.complete==='true'");
+ await until(c=>c.adv.dataset.ready==='yes'&&c.adv.dataset.complete==='true');
  const clock=page.locator('#adv .adv-head time');
  assert.equal(await clock.innerText(),'9 月 4 日 08:00');
  assert.equal(await clock.getAttribute('datetime'),'2026-09-04T08:00:00+09:00');
  assert.equal(await page.locator('#adv-ideas svg, [data-page=ideas] svg').count(),0);
  assert.equal(await page.locator('.adv-who.is-narration').evaluate(el=>getComputedStyle(el,'::before').content),'none');
- assert.equal(await page.evaluate("navigator.maxTouchPoints===0&&innerWidth===1440"),true);
+ assert.equal(await page.evaluate(()=>navigator.maxTouchPoints===0&&innerWidth===1440),true);
  await background('living-morning');
  await screenshot('desktop-opening');
  await page.locator('#adv [data-action=guide]').click();
- await until("$('adv-guide').open&&$('adv-guide').querySelector('kbd')");
+ await until(c=>c.dialog('adv-guide').open&&!!c.dialog('adv-guide').querySelector<HTMLElement>('kbd'));
  assert.equal(await page.locator('#adv-guide').getAttribute('data-theme'),'adv');
  await screenshot('desktop-reading-help');
  await page.keyboard.press('Escape');
- await until("!$('adv-guide').open&&document.activeElement===$('adv')");
+ await until(c=>!c.dialog('adv-guide').open&&document.activeElement===c.adv);
  await page.keyboard.press('h');
- await until("$('adv').classList.contains('adv-hidden')");
+ await until(c=>c.adv.classList.contains('adv-hidden'));
  await page.keyboard.press('h');
  await page.keyboard.press('l');
- await until("document.querySelector('#adv dialog[open]')");
+ await until(()=>!!document.querySelector<HTMLElement>('#adv dialog[open]'));
  assert.equal(await page.locator('#adv-log').getAttribute('data-theme'),'adv');
  await page.locator('#adv-log [data-action=close]').click();
- await until("document.activeElement===$('adv')");
+ await until(c=>document.activeElement===c.adv);
  await page.keyboard.press('ArrowRight');
- await until("document.activeElement===draft&&!$('composer').hidden");
+ await until(c=>document.activeElement===c.draft&&!c.composer.hidden);
  await page.keyboard.press('Escape');
- await until("$('composer').hidden&&draft.value==='模式切换保留草稿'");
+ await until(c=>c.composer.hidden&&c.draft.value==='模式切换保留草稿');
  await page.locator('#mode').click();
  await touchViewport(390,844);
- await page.evaluate("$('mode').click()");
- await until("$('adv').dataset.ready==='yes'&&$('adv').dataset.turn==='0'");
- await until("document.querySelector('.adv-rotate').offsetHeight>0");
- assert.equal(await page.evaluate("document.querySelector('.adv-stage').offsetHeight===0&&$('mode').offsetWidth>0"),true);
+ await web.evaluate(c=>c.button('mode').click());
+ await until(c=>c.adv.dataset.ready==='yes'&&c.adv.dataset.turn==='0');
+ await until(()=>document.querySelector<HTMLElement>('.adv-rotate')!.offsetHeight>0);
+ assert.equal(await web.evaluate(c=>document.querySelector<HTMLElement>('.adv-stage')!.offsetHeight===0&&c.button('mode').offsetWidth>0),true);
  await touchViewport(844,390);
- await until("document.querySelector('.adv-stage').offsetHeight>0&&$('adv').dataset.complete==='true'");
- await until("document.querySelector('#adv .adv-bg')?.naturalWidth>0");
- assert.equal(await page.evaluate("new URL(document.querySelector('#adv .adv-bg').src).pathname"),'/adv/living-morning.png');
- assert.equal(await page.evaluate("fetch('/adv/../runtime.toml').then(r=>r.status)"),404);
+ await until(c=>document.querySelector<HTMLElement>('.adv-stage')!.offsetHeight>0&&c.adv.dataset.complete==='true');
+ await until(()=>(document.querySelector<HTMLImageElement>('#adv .adv-bg')?.naturalWidth??0)>0);
+ assert.equal(await page.evaluate(()=>new URL(document.querySelector<HTMLImageElement>('#adv .adv-bg')!.src).pathname),'/adv/living-morning.png');
+ assert.equal(await page.evaluate(()=>fetch('/adv/../runtime.toml').then(r=>r.status)),404);
  for (const path of ['/adv/index.html','/adv/manifest.json','/adv/unlisted.png','/adv/unknown.png']) {
   assert.equal(await page.evaluate(path=>fetch(path).then(r=>r.status),path),404);
  }
- const catalog=JSON.parse(await readFile(new URL('../content/nekopara/assets/backgrounds/manifest.json',import.meta.url),'utf8'));
+ const catalog:{backgrounds:{id:string}[]}=JSON.parse(await readFile(new URL('../content/nekopara/assets/backgrounds/manifest.json',import.meta.url),'utf8'));
  for(const {id} of catalog.backgrounds){
   const path='/adv/'+id+'.png';
   assert.equal(await page.evaluate(path=>fetch(path).then(r=>r.ok&&r.headers.get('content-type')==='image/png'),path),true,path);
  }
- assert.equal(await page.evaluate("document.querySelector('[data-speed]').selectedOptions[0].text"),'标准');
- await page.evaluate("$('menu').click()");
+ assert.equal(await page.evaluate(()=>document.querySelector<HTMLSelectElement>('[data-speed]')!.selectedOptions[0].text),'标准');
+ await web.evaluate(c=>c.button('menu').click());
  assert.equal(await page.locator('#panel').getAttribute('data-theme'),'adv');
  for (const [width,height] of [[568,320],[844,390]]) {
   await touchViewport(width,height);
-  await until("innerWidth==="+width);
-  assert.equal(await page.evaluate(`(() => {
-    const body=panel.querySelector('[data-scroll-area]');
-    const last=$('home').lastElementChild.getBoundingClientRect();
+  await poll(()=>page.evaluate(target=>innerWidth===target,width));
+  assert.equal(await web.evaluate(({panel,element})=>{
+    const body=panel.querySelector('[data-scroll-area]')!;
+    const last=element('home').lastElementChild!.getBoundingClientRect();
     return panel.open&&body.scrollHeight===body.clientHeight&&panel.scrollHeight===panel.clientHeight
       && last.bottom<=body.getBoundingClientRect().bottom&&last.right<=innerWidth;
-  })()`),true);
+  }),true);
  }
  await page.locator('#home [data-page=saves]').click();
  await page.locator('#saves [role=tab][aria-selected=true]').waitFor();
@@ -203,24 +274,28 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await tabs.first().focus();
  for(const [key,target] of [['ArrowRight','new'],['End','fork'],['Home','load']]) {
   await page.keyboard.press(key);
-  await until(`document.activeElement.matches('#saves [role=tab][aria-selected=true][data-save-page=${target}]')
-    &&document.getElementById(document.activeElement.getAttribute('aria-controls'))?.offsetWidth>0`);
+  await poll(()=>page.evaluate(tab=>{
+   const active=document.activeElement;
+   const id=active?.getAttribute('aria-controls');
+   return !!id&&!!active?.matches('#saves [role=tab][aria-selected=true][data-save-page='+tab+']')
+     &&!!document.getElementById(id)?.offsetWidth;
+  },target));
  }
  await page.locator('#panel [data-action=return]').click();
- await until("!$('home').hidden");
- await page.evaluate("panel.querySelector('[data-action=close]').click()");
- await until('!panel.open');
+ await until(c=>!c.element('home').hidden);
+ await web.evaluate(c=>c.panel.querySelector<HTMLButtonElement>('[data-action=close]')!.click());
+ await until(c=>!c.panel.open);
  await page.locator('[data-speed]').selectOption('fast');
  await page.locator('#mode').click();
- assert.equal(await page.evaluate("!story.hidden&&draft.value==='模式切换保留草稿'"),true);
- await page.evaluate("$('mode').click()");
- await until("story.hidden&&$('adv').dataset.ready==='yes'");
- assert.equal(await page.evaluate("document.querySelector('[data-speed]').value"),'fast');
+ assert.equal(await web.evaluate(c=>!c.story.hidden&&c.draft.value==='模式切换保留草稿'),true);
+ await web.evaluate(c=>c.button('mode').click());
+ await until(c=>c.story.hidden&&c.adv.dataset.ready==='yes');
+ assert.equal(await page.evaluate(()=>document.querySelector<HTMLSelectElement>('[data-speed]')!.value),'fast');
  for (const [resize,width,height] of [[desktop,1440,900],[desktop,1920,1080],[touchViewport,1024,768],[touchViewport,568,320],[touchViewport,844,390]] as const) {
   await resize(width,height);
-  assert.equal(await page.evaluate("navigator.maxTouchPoints>0"),resize===touchViewport);
-  assert.equal(await page.evaluate("devicePixelRatio"),resize===touchViewport?2:1);
-  await until("$('adv').offsetHeight===innerHeight&&$('composer').hidden");
+  assert.equal(await page.evaluate(()=>navigator.maxTouchPoints>0),resize===touchViewport);
+  assert.equal(await page.evaluate(()=>devicePixelRatio),resize===touchViewport?2:1);
+  await until(c=>c.adv.offsetHeight===innerHeight&&c.composer.hidden);
   const layout=await page.evaluate(() => {
     const rect=(selector:string)=>document.querySelector(selector)!.getBoundingClientRect();
     const top=['#menu','.adv-head div','[data-action=history]','#mode'].map(rect);
@@ -236,10 +311,10 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   });
   assert.ok(layout.top.every(([y,b])=>y===layout.top[0][0]&&b===layout.top[0][1]), JSON.stringify(layout));
   assert.equal(await clock.isVisible(),true);
-  assert.equal(await page.evaluate(`['.adv-head div','.adv-title'].every(q=>{
-    const el=document.querySelector(q);
+  assert.equal(await page.evaluate(()=>['.adv-head div','.adv-title'].every(q=>{
+    const el=document.querySelector(q)!;
     return el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight;
-  })`),true);
+  })),true);
   assert.deepEqual(layout.speed.slice(0,2),layout.auto.slice(0,2));
   // Compact buttons hide their icons. The native speed selector keeps its arrow.
   if(layout.icons)assert.ok(Math.abs(layout.speed[2]-layout.auto[2])<1,JSON.stringify(layout));
@@ -256,22 +331,22 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   await page.locator('#reply').click();
   assert.equal(await page.locator('#composer [data-page=ideas] svg').count(),0);
   await page.locator('#draft').fill('');
-  assert.equal(await page.evaluate(`(() => {
+  assert.equal(await web.evaluate(({draft})=>{
     const prompt=getComputedStyle(draft,'::placeholder'),input=getComputedStyle(draft);
     return draft.matches(':placeholder-shown')&&draft.scrollHeight===draft.clientHeight
       &&parseFloat(prompt.fontSize)<parseFloat(input.fontSize)&&prompt.lineHeight===input.lineHeight;
-  })()`),true);
+  }),true);
   assert.deepEqual(await page.locator('#composer').boundingBox(),band);
   await page.locator('#draft').fill('一行长草稿。\n'.repeat(12));
   assert.deepEqual(await page.locator('#composer').boundingBox(),band);
-  assert.equal(await page.evaluate(`draft.getBoundingClientRect().top >= $('author').getBoundingClientRect().bottom
-   && draft.scrollHeight>draft.clientHeight && draft.getBoundingClientRect().bottom<=innerHeight`),true);
-  await page.evaluate("draft.setSelectionRange(2,5)");
+  assert.equal(await web.evaluate(({draft,element})=>draft.getBoundingClientRect().top >= element('author').getBoundingClientRect().bottom
+   && draft.scrollHeight>draft.clientHeight && draft.getBoundingClientRect().bottom<=innerHeight),true);
+  await web.evaluate(c=>c.draft.setSelectionRange(2,5));
   await page.locator('#reply-history').click();
   assert.equal(await page.locator('#adv-log [aria-current=page]').isVisible(),true);
   await page.locator('#adv-log [data-action=close]').click();
-  await until('document.activeElement===draft');
-  assert.deepEqual(await page.evaluate('[draft.selectionStart,draft.selectionEnd]'),[2,5]);
+  await until(c=>document.activeElement===c.draft);
+  assert.deepEqual(await web.evaluate(c=>[c.draft.selectionStart,c.draft.selectionEnd]),[2,5]);
   await page.locator('#draft').fill('模式切换保留草稿');
   await page.locator('#composer [data-page=ideas]').click();
   assert.equal(await page.locator('.adv-line').isVisible(),true);
@@ -279,20 +354,20 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   assert.equal(await page.locator('#composer').isVisible(),false);
   await page.locator('#panel [data-action=close]').click();
   await page.locator('#resume').click();
-  assert.equal(await page.evaluate(`document.querySelector('.adv-tools nav').getBoundingClientRect().right <= $('reply').getBoundingClientRect().left
-    && document.querySelector('.adv-head div').getBoundingClientRect().left >= $('menu').getBoundingClientRect().right
-    && document.body.scrollWidth<=innerWidth`),true);
+  assert.equal(await web.evaluate(({button})=>document.querySelector('.adv-tools nav')!.getBoundingClientRect().right <= button('reply').getBoundingClientRect().left
+    && document.querySelector('.adv-head div')!.getBoundingClientRect().left >= button('menu').getBoundingClientRect().right
+    && document.body.scrollWidth<=innerWidth),true);
  }
- await page.evaluate("$('reply').click()");
- assert.equal(await page.evaluate("$('composer').offsetWidth===innerWidth&&$('composer').getBoundingClientRect().bottom===innerHeight"),true);
- assert.equal(await page.evaluate("!$('composer').hidden&&document.activeElement===draft&&draft.value==='模式切换保留草稿'"),true);
- await page.evaluate("$('resume').click()");
- assert.equal(await page.evaluate("$('composer').hidden&&draft.value==='模式切换保留草稿'"),true);
- await page.evaluate("$('reply').click()");
+ await web.evaluate(c=>c.button('reply').click());
+ assert.equal(await web.evaluate(c=>c.composer.offsetWidth===innerWidth&&c.composer.getBoundingClientRect().bottom===innerHeight),true);
+ assert.equal(await web.evaluate(c=>!c.composer.hidden&&document.activeElement===c.draft&&c.draft.value==='模式切换保留草稿'),true);
+ await web.evaluate(c=>c.button('resume').click());
+ assert.equal(await web.evaluate(c=>c.composer.hidden&&c.draft.value==='模式切换保留草稿'),true);
+ await web.evaluate(c=>c.button('reply').click());
  await touchViewport(844,225);
- await until("$('draft').getBoundingClientRect().bottom<=innerHeight&&$('send').offsetWidth>0");
+ await until(c=>c.draft.getBoundingClientRect().bottom<=innerHeight&&c.button('send').offsetWidth>0);
  await touchViewport(390,844);
- await until("!$('adv').inert&&$('composer').hidden");
+ await until(c=>!c.adv.inert&&c.composer.hidden);
  await page.locator('.adv-rotate button').click();
  assert.equal(await page.locator('#draft').inputValue(),'模式切换保留草稿');
  await touchViewport(844,390);
@@ -308,7 +383,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  },{times:1});
  try {
   await page.keyboard.press('Control+Enter');
-  await until("composer.hidden&&draft.disabled&&document.querySelector('#adv [data-pending-reply]')?.textContent==='早安'");
+  await until(c=>c.composer.hidden&&c.draft.disabled&&document.querySelector<HTMLElement>('#adv [data-pending-reply]')?.textContent==='早安');
   assert.equal(await page.locator('#adv .adv-name').innerText(),'嘉祥');
   assert.equal(await page.locator('#turn-1').count(),0);
   await page.keyboard.press('ArrowRight');
@@ -316,103 +391,111 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   await page.locator('#adv [data-action=history]').click();
   assert.equal(await page.locator('#adv-log [data-kind=input]').count(),0);
   await page.locator('#adv-log [data-action=close]').click();
-  await until("document.querySelector('#adv [data-pending-reply]')?.textContent==='早安'");
+  await until(()=>document.querySelector<HTMLElement>('#adv [data-pending-reply]')?.textContent==='早安');
  } finally { releaseTurn.resolve() }
- await until("api('state').then(state=>state?.session?.count===1&&$('pages')?.textContent.includes('欢迎回来'))");
- await until("!draft.disabled&&draft.value===''");
- await until("$('adv').dataset.page==='1-input-0'&&$('adv').dataset.complete==='true'");
+ await until(c=>c.state().then(state=>state.session?.count===1&&document.getElementById('pages')?.textContent.includes('欢迎回来')===true));
+ await until(c=>!c.draft.disabled&&c.draft.value==='');
+ await until(c=>c.adv.dataset.page==='1-input-0'&&c.adv.dataset.complete==='true');
  assert.equal(await page.locator('[data-pending-reply]').count(),0);
  assert.equal(await clock.innerText(),'9 月 4 日 08:01');
- assert.equal(await page.evaluate("$('composer').hidden&&document.querySelector('#adv .adv-name').textContent==='嘉祥'"),true);
- assert.equal(await page.evaluate("document.querySelector('#adv .adv-line').textContent"),'早安');
- assert.equal(await page.evaluate("document.querySelector('#adv .adv-context')"),null);
- await page.evaluate("document.querySelector('#adv [data-action=advance]').click()");
- await until("$('adv').dataset.page==='1-0'&&$('adv').dataset.complete==='true'");
+ assert.equal(await web.evaluate(c=>c.composer.hidden&&document.querySelector<HTMLElement>('#adv .adv-name')!.textContent==='嘉祥'),true);
+ assert.equal(await page.evaluate(()=>document.querySelector<HTMLElement>('#adv .adv-line')!.textContent),'早安');
+ assert.equal(await page.evaluate(()=>document.querySelector<HTMLElement>('#adv .adv-context')),null);
+ await page.evaluate(()=>document.querySelector<HTMLButtonElement>('#adv [data-action=advance]')!.click());
+ await until(c=>c.adv.dataset.page==='1-0'&&c.adv.dataset.complete==='true');
  assert.equal(await clock.getAttribute('datetime'),await page.locator('#turn-1 .turn-meta time').getAttribute('datetime'));
- assert.equal(await page.evaluate("document.querySelector('#adv .adv-line').textContent"),'门铃响了。');
+ assert.equal(await page.evaluate(()=>document.querySelector<HTMLElement>('#adv .adv-line')!.textContent),'门铃响了。');
  await background('shop-day');
  await screenshot('mobile-shop');
  await page.keyboard.press('ArrowLeft');
- await until("$('adv').dataset.page==='1-input-0'&&$('adv').dataset.complete==='true'");
+ await until(c=>c.adv.dataset.page==='1-input-0'&&c.adv.dataset.complete==='true');
  await background('living-morning');
  await screenshot('mobile-input');
  await page.keyboard.press('ArrowRight');
- await until("$('adv').dataset.page==='1-0'&&$('adv').dataset.complete==='true'");
+ await until(c=>c.adv.dataset.page==='1-0'&&c.adv.dataset.complete==='true');
  await background('shop-day');
- await page.evaluate("document.querySelector('#adv [data-action=advance]').click()");
- await until("$('adv').dataset.complete==='true'&&document.querySelector('#adv .adv-line').textContent.includes('欢迎回来')");
- assert.equal(await page.evaluate("document.querySelector('#adv .adv-name').textContent"),'香草');
- await until("document.querySelector('#adv .adv-actor[data-actor=vanilla]')?.naturalWidth===1200")
+ await page.evaluate(()=>document.querySelector<HTMLButtonElement>('#adv [data-action=advance]')!.click());
+ await until(c=>c.adv.dataset.complete==='true'&&document.querySelector<HTMLElement>('#adv .adv-line')!.textContent.includes('欢迎回来'));
+ assert.equal(await page.evaluate(()=>document.querySelector<HTMLElement>('#adv .adv-name')!.textContent),'香草');
+ await poll(()=>page.evaluate(({width,height})=>{
+  const actor=document.querySelector<HTMLImageElement>('#adv .adv-actor[data-actor=vanilla]');
+  return actor?.naturalWidth===width&&actor.naturalHeight===height;
+ },canvas));
  assert.equal(await page.locator('#adv .adv-actor').getAttribute('data-camera'),'normal')
- assert.equal(await page.evaluate("fetch('/api/adv/actors/v1-internal/azuki.png').then(r=>r.status)"),404)
- const info=await page.evaluate("fetch('/api/adv/actors/v1-internal/vanilla.png').then(r=>[r.status,r.headers.get('cache-control')])")
+ assert.equal(await page.evaluate(()=>fetch('/api/adv/actors/v1/azuki.png').then(r=>r.status)),404)
+ const info=await page.evaluate(()=>fetch('/api/adv/actors/v1/vanilla.png').then(r=>[r.status,r.headers.get('cache-control')]))
  assert.deepEqual(info,[200,'no-store'])
- assert.equal(await page.evaluate("fetch('/adv/actors/v1-internal/vanilla.png').then(r=>r.status)"),404)
+ assert.equal(await page.evaluate(()=>fetch('/adv/actors/v1/vanilla.png').then(r=>r.status)),404)
  await background('shop-day');
  await desktop(1440,900);
  await screenshot('desktop-shop');
  await touchViewport(568,320);
- await until("innerWidth===568&&document.body.scrollWidth<=innerWidth");
+ await until(()=>innerWidth===568&&document.body.scrollWidth<=innerWidth);
  await screenshot('compact-shop');
  await touchViewport(390,844);
- await until("document.querySelector('.adv-rotate').offsetHeight>0");
+ await until(()=>document.querySelector<HTMLElement>('.adv-rotate')!.offsetHeight>0);
  await screenshot('portrait');
  await touchViewport(844,390);
- await until("document.querySelector('.adv-stage').offsetHeight>0");
- assert.equal(await page.evaluate("$('adv').dataset.page"),'1-1');
- await page.evaluate("document.querySelector('#adv [data-action=advance]').click()");
- assert.equal(await page.evaluate("api('state').then(state=>document.activeElement===draft&&state.session.count===1)"),true);
+ await until(()=>document.querySelector<HTMLElement>('.adv-stage')!.offsetHeight>0);
+ assert.equal(await web.evaluate(c=>c.adv.dataset.page),'1-1');
+ await page.evaluate(()=>document.querySelector<HTMLButtonElement>('#adv [data-action=advance]')!.click());
+ assert.equal(await web.evaluate(c=>c.state().then(state=>document.activeElement===c.draft&&state.session?.count===1)),true);
  assert.equal(await page.locator('#author').innerText(),'嘉祥');
  assert.ok(!(await page.locator('#composer').innerText()).includes('欢迎回来'));
- await page.evaluate("$('resume').click();openPage('settings');$('size').value='22';$('size').dispatchEvent(new Event('change',{bubbles:true}));panel.close()");
- assert.equal(await page.evaluate("getComputedStyle(document.querySelector('#adv .adv-line')).fontSize"),'22px');
- await page.evaluate("$('theme').value='dark';$('theme').dispatchEvent(new Event('change',{bubbles:true}))");
- const dark=await page.evaluate("getComputedStyle($('adv')).backgroundColor");
- await page.evaluate("$('theme').value='light';$('theme').dispatchEvent(new Event('change',{bubbles:true}))");
- assert.notEqual(dark,await page.evaluate("getComputedStyle($('adv')).backgroundColor"));
- await page.evaluate("document.querySelector('#adv [data-action=hide]').click()");
- assert.equal(await page.evaluate("$('adv').classList.contains('adv-hidden')"),true);
- await page.evaluate("document.querySelector('#adv [data-action=advance]').click()");
- assert.equal(await page.evaluate("$('adv').classList.contains('adv-hidden')"),false);
+ await web.evaluate(c=>{
+  c.button('resume').click();
+  c.openPage('settings');
+  c.select('size','22');
+  c.panel.close();
+ });
+ assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector<HTMLElement>('#adv .adv-line')!).fontSize),'22px');
+ await web.evaluate(c=>c.select('theme','dark'));
+ const dark=await web.evaluate(c=>getComputedStyle(c.adv).backgroundColor);
+ await web.evaluate(c=>c.select('theme','light'));
+ assert.notEqual(dark,await web.evaluate(c=>getComputedStyle(c.adv).backgroundColor));
+ await page.evaluate(()=>document.querySelector<HTMLButtonElement>('#adv [data-action=hide]')!.click());
+ assert.equal(await web.evaluate(c=>c.adv.classList.contains('adv-hidden')),true);
+ await page.evaluate(()=>document.querySelector<HTMLButtonElement>('#adv [data-action=advance]')!.click());
+ assert.equal(await web.evaluate(c=>c.adv.classList.contains('adv-hidden')),false);
  await page.locator('#reply').click();
  await page.locator('#draft').fill(':options');
  await page.locator('#send').click();
- await until("api('state').then(state=>state?.active?.cancel&&!$('cancel').hidden&&state.active.phase!=='处理中')");
- assert.equal(await page.evaluate("execute(':continue').catch(e=>'busy')"),'busy');
- assert.equal(await page.evaluate("draft.disabled&&draft.value===':options'"),true);
+ await until(c=>c.state().then(state=>state.active?.cancel===true&&!c.element('cancel').hidden&&state.active.phase!=='处理中'));
+ assert.equal(await web.evaluate(c=>c.execute(':continue')),409);
+ assert.equal(await web.evaluate(c=>c.draft.disabled&&c.draft.value===':options'),true);
  assert.equal(await page.locator('[data-pending-reply]').count(),0);
  await touchViewport(844,225);
- await until("$('cancel').offsetHeight>0&&$('cancel').getBoundingClientRect().bottom<=innerHeight");
+ await until(c=>c.element('cancel').offsetHeight>0&&c.element('cancel').getBoundingClientRect().bottom<=innerHeight);
  await page.locator('#panel [data-action=close]').click();
- await until('!panel.open');
- await page.evaluate("openPage('saves')");
- await until("panel.open&&!!document.querySelector('#saves [data-menu-status]')");
+ await until(c=>!c.panel.open);
+ await web.evaluate(c=>c.openPage('saves'));
+ await until(c=>c.panel.open&&!!document.querySelector<HTMLElement>('#saves [data-menu-status]'));
  await page.locator('#panel #cancel').click();
  await touchViewport(844,390);
- await until("api('state').then(state=>state.last.status==='cancelled'&&!draft.disabled)");
- await until("document.querySelector('#list [aria-current=true]')&&!draft.disabled");
- assert.equal(await page.evaluate("draft.value"),':options');
+ await until(c=>c.state().then(state=>state.last.status==='cancelled'&&!c.draft.disabled));
+ await until(c=>!!document.querySelector<HTMLElement>('#list [aria-current=true]')&&!c.draft.disabled);
+ assert.equal(await web.evaluate(c=>c.draft.value),':options');
  await page.locator('#panel [data-action=close]').click();
- await until('!panel.open');
+ await until(c=>!c.panel.open);
  await page.locator('#adv-ideas').click();
  await page.locator('#hint').fill('看看早晨的街道');
  await page.keyboard.press('Control+Enter');
- await until("api('state').then(state=>state?.active?.cancel&&!$('cancel').hidden&&state.active.phase!=='处理中')");
- await page.reload();
- await until("api('state').then(state=>state.active?.cancel&&$('draft')?.disabled)");
+ await until(c=>c.state().then(state=>state.active?.cancel===true&&!c.element('cancel').hidden&&state.active.phase!=='处理中'));
+ await visit();
+ await until(c=>c.state().then(state=>state.active?.cancel===true&&document.querySelector<HTMLTextAreaElement>('#draft')?.disabled===true));
  assert.equal(await page.locator('#size').inputValue(),'22');
  assert.equal(await page.locator('#theme').inputValue(),'light');
- await until("$('adv').dataset.ready==='yes'&&story.hidden");
- await page.evaluate("$('cancel').click()");
- await until("api('state').then(state=>state.last.status==='cancelled'&&!state.active&&state?.session?.count===1&&!draft.disabled)");
+ await until(c=>c.adv.dataset.ready==='yes'&&c.story.hidden);
+ await web.evaluate(c=>c.element('cancel').click());
+ await until(c=>c.state().then(state=>state.last.status==='cancelled'&&!state.active&&state.session?.count===1&&!c.draft.disabled));
  await page.locator('#reply').click();
  await page.locator('#draft').fill('这份草稿不能被覆盖');
  await page.locator('[data-run=":retry"]').click();
  assert.equal(await page.locator('#preview').textContent(),'看看早晨的街道');
  await page.locator('#accept').click();
- await until("api('state').then(state=>state?.session?.options?.length===1&&!state.active&&!draft.disabled)");
- assert.equal(await page.evaluate("panel.open&&!$('ideas').hidden"),true);
- await until("document.querySelector('#options button:not(:disabled)')");
+ await until(c=>c.state().then(state=>state.session?.options?.length===1&&!state.active&&!c.draft.disabled));
+ assert.equal(await web.evaluate(c=>c.panel.open&&!c.element('ideas').hidden),true);
+ await until(()=>!!document.querySelector<HTMLElement>('#options button:not(:disabled)'));
  assert.equal(await page.locator('#options button').first().innerText(),'嘉祥：看看茶具。');
  assert.equal(await page.locator('#options button:last-child svg').isVisible(),true);
  await page.getByRole('button',{name:'写方向'}).click();
@@ -422,74 +505,90 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  assert.equal(await page.locator('#hint').isVisible(),false);
  const refresh=page.waitForRequest(req=>req.url().endsWith('/api/command'));
  await page.getByRole('button',{name:'换一组'}).click();
- assert.equal((await refresh).postDataJSON().input,':options');
- await until("!draft.disabled&&document.querySelector('#options button:enabled')");
+ const refreshBody:Pick<Command,'input'>=(await refresh).postDataJSON();
+ assert.equal(refreshBody.input,':options');
+ await until(c=>!c.draft.disabled&&!!document.querySelector<HTMLElement>('#options button:enabled'));
  assert.equal(await page.locator('#hint').inputValue(),'先保留这个方向');
  // Exercise an overflowing list without sending extra commands or changing the saved options.
- await page.evaluate(`window.scroller=panel.querySelector('[data-scroll-area]');
-  for(let i=0;i<8;i++)$('options').append($('options').firstElementChild.cloneNode(true));
-  window.headerTop=panel.querySelector('header').getBoundingClientRect().top`);
- assert.equal(await page.evaluate("scroller.scrollHeight>scroller.clientHeight&&scroller.scrollWidth===scroller.clientWidth"),true);
+ const headerTop=await web.evaluate(({panel,element})=>{
+  const options=element('options');
+  for(let i=0;i<8;i++)options.append(options.firstElementChild!.cloneNode(true));
+  return panel.querySelector('header')!.getBoundingClientRect().top;
+ });
+ const scroller=page.locator('#panel [data-scroll-area]');
+ assert.equal(await scroller.evaluate(node=>node.scrollHeight>node.clientHeight&&node.scrollWidth===node.clientWidth),true);
  const touch=(type:'touchStart'|'touchMove'|'touchEnd',y?:number)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:y?[{x:300,y}]:[]});
- const list=await page.locator('#panel [data-scroll-area]').boundingBox();
+ const list=await scroller.boundingBox();
  assert(list);
  await touch('touchStart',list.y+list.height-10);
  for(const fraction of [.8,.65,.5,.35,.2])await touch('touchMove',list.y+fraction*list.height);
  await touch('touchEnd');
- await until("scroller.scrollTop>0");
- await page.evaluate("scroller.scrollTop=scroller.scrollHeight");
- assert.equal(await page.evaluate(`panel.scrollTop===0&&panel.querySelector('header').getBoundingClientRect().top===headerTop
-  &&$('options').lastElementChild.getBoundingClientRect().bottom<=scroller.getBoundingClientRect().bottom+1`),true);
+ await until(c=>c.panel.querySelector('[data-scroll-area]')!.scrollTop>0);
+ await scroller.evaluate(node=>{node.scrollTop=node.scrollHeight});
+ assert.equal(await web.evaluate(({panel,element},top)=>panel.scrollTop===0&&panel.querySelector('header')!.getBoundingClientRect().top===top
+  &&element('options').lastElementChild!.getBoundingClientRect().bottom<=panel.querySelector('[data-scroll-area]')!.getBoundingClientRect().bottom+1,headerTop),true);
  // Shrink the open list while the overflow arrow is visible. It must not
  // create scrollable space of its own or obscure the last short choice.
- await page.evaluate(`scroller.scrollTop=0; $('dismiss')?.click();
-  $('size').value='18'; $('size').dispatchEvent(new Event('change',{bubbles:true}))`);
+ await web.evaluate(c=>{
+  c.panel.querySelector('[data-scroll-area]')!.scrollTop=0;
+  document.getElementById('dismiss')?.click();
+  c.select('size','18');
+ });
  await touchViewport(568,320);
- await until("scroller.hasAttribute('data-more')");
- await page.evaluate("while($('options').childElementCount>3)$('options').lastElementChild.remove()");
- await until("!scroller.hasAttribute('data-more')&&scroller.scrollHeight===scroller.clientHeight");
- assert.equal(await page.evaluate(`(() => {
-   const rows=Array.from($('options').children,el=>el.getBoundingClientRect());
-   return rows[2].bottom<=panel.querySelector('header').getBoundingClientRect().top
-     &&rows[0].top>=document.querySelector('[data-choice-tip]').getBoundingClientRect().bottom
+ await until(c=>c.panel.querySelector('[data-scroll-area]')!.hasAttribute('data-more'));
+ await web.evaluate(({element})=>{
+  const options=element('options');
+  while(options.childElementCount>3)options.lastElementChild!.remove();
+ });
+ await until(({panel})=>{
+  const area=panel.querySelector('[data-scroll-area]')!;
+  return !area.hasAttribute('data-more')&&area.scrollHeight===area.clientHeight;
+ });
+ assert.equal(await web.evaluate(({element,panel})=>{
+   const rows=Array.from(element('options').children,el=>el.getBoundingClientRect());
+   return rows[2].bottom<=panel.querySelector('header')!.getBoundingClientRect().top
+     &&rows[0].top>=document.querySelector('[data-choice-tip]')!.getBoundingClientRect().bottom
      &&rows[1].top>rows[0].bottom&&rows[2].top>rows[1].bottom;
- })()`),true);
+ }),true);
  await touchViewport(844,390);
- await page.evaluate("$('size').value='22'; $('size').dispatchEvent(new Event('change',{bubbles:true}))");
- await page.evaluate(`while($('options').childElementCount>1)$('options').lastElementChild.remove();
-  panel.querySelector('[data-action=close]').click()`);
- await until('!panel.open');
- await page.evaluate("openPage('ideas')");
- assert.equal(await page.evaluate("scroller.scrollTop===0&&scroller.scrollHeight===scroller.clientHeight"),true);
+ await web.evaluate(c=>c.select('size','22'));
+ await web.evaluate(({element,panel})=>{
+  const options=element('options');
+  while(options.childElementCount>1)options.lastElementChild!.remove();
+  panel.querySelector<HTMLButtonElement>('[data-action=close]')!.click();
+ });
+ await until(c=>!c.panel.open);
+ await web.evaluate(c=>c.openPage('ideas'));
+ assert.equal(await scroller.evaluate(node=>node.scrollTop===0&&node.scrollHeight===node.clientHeight),true);
  await page.getByRole('button',{name:'编辑第 1 条建议'}).click();
  await page.locator('#append').waitFor();
  assert.equal(await page.locator('#draft').inputValue(),'这份草稿不能被覆盖');
  await page.locator('#append').click();
- await until("draft.value.includes('看看茶具')&&!draft.disabled&&!panel.open&&!$('composer').hidden");
+ await until(c=>c.draft.value.includes('看看茶具')&&!c.draft.disabled&&!c.panel.open&&!c.composer.hidden);
  assert.ok((await page.locator('#draft').inputValue()).startsWith('这份草稿不能被覆盖\n'));
  const keptDraft=await page.locator('#draft').inputValue();
  await page.locator('#composer [data-page=ideas]').click();
- await until("document.querySelector('#options button:not(:disabled)')");
+ await until(()=>!!document.querySelector<HTMLElement>('#options button:not(:disabled)'));
  let privateImage: Route | undefined;
  await page.route('**/api/adv/*',route=>{privateImage=route},{times:1});
  await page.getByRole('button',{name:'嘉祥：看看茶具。'}).click();
- await until('api("state").then(state=>state?.session?.count===2&&!state.active&&!draft.disabled)');
- assert.equal(await page.evaluate("!panel.open&&composer.hidden&&$('adv').dataset.turn==='2'&&document.activeElement===$('adv')"),true);
+ await until(c=>c.state().then(state=>state.session?.count===2&&!state.active&&!c.draft.disabled));
+ assert.equal(await web.evaluate(c=>!c.panel.open&&c.composer.hidden&&c.adv.dataset.turn==='2'&&document.activeElement===c.adv),true);
  assert.equal(await page.locator('#draft').inputValue(),keptDraft);
- await until("document.querySelector('#adv .adv-bg[data-private]')?.hidden&&$('adv').dataset.complete==='true'");
- const hint="getComputedStyle(document.querySelector('#adv .adv-art'),'::after').content";
- assert.ok((await page.evaluate<string>(hint)).includes('等待背景'));
- assert.equal(await page.evaluate("document.querySelector('#adv .adv-bg.adv-out')"),null);
+ await until(c=>!!document.querySelector<HTMLImageElement>('#adv .adv-bg[data-private]')?.hidden&&c.adv.dataset.complete==='true');
+ const hint=()=>page.locator('#adv .adv-art').evaluate(el=>getComputedStyle(el,'::after').content);
+ assert.ok((await hint()).includes('等待背景'));
+ assert.equal(await page.evaluate(()=>document.querySelector<HTMLImageElement>('#adv .adv-bg.adv-out')),null);
  await screenshot('mobile-wait');
  assert(privateImage);
  assert.equal(privateImage.request().resourceType(),'image');
  await privateImage.abort('failed');
- await until("document.querySelector('#adv .adv-bg[data-private]')?.dataset.failed==='yes'");
- assert.ok((await page.evaluate<string>(hint)).includes('暂不可用'));
+ await until(()=>document.querySelector<HTMLImageElement>('#adv .adv-bg[data-private]')?.dataset.failed==='yes');
+ assert.ok((await hint()).includes('暂不可用'));
  await screenshot('mobile-missing');
- await page.evaluate("document.querySelector('#adv [data-action=replay]').click()");
- await until("document.querySelector('#adv .adv-bg[data-private]')?.naturalWidth>0&&$('adv').dataset.complete==='true'");
- const generated=await page.evaluate<string>("new URL(document.querySelector('#adv .adv-bg[data-private]').src).pathname");
+ await page.evaluate(()=>document.querySelector<HTMLButtonElement>('#adv [data-action=replay]')!.click());
+ await until(c=>(document.querySelector<HTMLImageElement>('#adv .adv-bg[data-private]')?.naturalWidth??0)>0&&c.adv.dataset.complete==='true');
+ const generated=await page.evaluate(()=>new URL(document.querySelector<HTMLImageElement>('#adv .adv-bg[data-private]')!.src).pathname);
  assert.match(generated,/^\/api\/adv\//);
  assert.equal(await page.evaluate(path=>fetch(path,{credentials:'omit'}).then(r=>r.status),generated),401);
  assert.equal(await page.evaluate(path=>caches.match(path).then(Boolean),generated),false);
@@ -500,77 +599,91 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await cdp.send('Network.clearBrowserCache');
  let publicImage: Route | undefined;
  await page.route('**/adv/kitchen-day.png',route=>{publicImage=route},{times:1});
- await page.evaluate(async generated=>{
+ const transitionReader=await page.evaluateHandle(async generated=>{
   const modulePath='/adv/replay.js';
-  const reader=await import(modulePath);
+  const reader:Replay=await import(modulePath);
   const root=document.createElement('div');
   root.id='transition';
   Object.assign(root.style,{position:'fixed',inset:'0',zIndex:'100'});
   document.body.append(root);
-  window.transitionReader=reader.mountReplay(root,{turns:[
-   {turn:1,input:'',body:'[店外的步道。]\n[走进厨房。]',backgrounds:[generated,'/adv/kitchen-day.png']}
+  const mounted=reader.mountReplay(root,{before:0,opening:null,openingTime:null,openingBackground:null,turns:[
+   {turn:1,input:'',time:'2026-09-04T08:01:00+09:00',body:'[店外的步道。]\n[走进厨房。]',backgrounds:[generated,'/adv/kitchen-day.png']}
   ]},'换景',{turn:1,previous:false},{speed:'instant'});
+  if(!mounted)throw Error('Missing transition reader');
+  return mounted;
  },generated);
- await until("$('transition').querySelector('.adv-bg[data-private]')?.naturalWidth>0");
- await page.evaluate("transitionReader.goTo(1)");
- await until("$('transition').querySelector('.adv-bg[hidden]')!=null");
- assert.equal(await page.evaluate("$('transition').querySelector('.adv-out,[data-private]')===null"),true);
+ await until(c=>(c.element('transition').querySelector<HTMLImageElement>('.adv-bg[data-private]')?.naturalWidth??0)>0);
+ await transitionReader.evaluate(reader=>reader.goTo(1));
+ await until(c=>c.element('transition').querySelector<HTMLImageElement>('.adv-bg[hidden]')!=null);
+ assert.equal(await web.evaluate(c=>c.element('transition').querySelector<HTMLElement>('.adv-out,[data-private]')===null),true);
  await screenshot('desktop-transition');
  assert(publicImage);
  assert.equal(publicImage.request().resourceType(),'image');
  await publicImage.continue();
- await until("$('transition').querySelector('.adv-bg')?.naturalWidth>0");
+ await until(c=>(c.element('transition').querySelector<HTMLImageElement>('.adv-bg')?.naturalWidth??0)>0);
  await screenshot('desktop-kitchen');
- await page.evaluate("transitionReader.destroy();$('transition').remove();delete window.transitionReader");
+ await transitionReader.evaluate(reader=>{
+  reader.destroy();
+  document.getElementById('transition')!.remove();
+ });
+ await transitionReader.dispose();
  await touchViewport(844,390);
- await page.evaluate("api('state').then(state=>{window.testReq={input:':continue',version:state.version,id:crypto.randomUUID()};return api('command',testReq)})");
- assert.equal(await page.evaluate("api('command',testReq).then(r=>r.duplicate)"),true);
- await until('api("state").then(state=>state?.session?.count===3&&!state.active&&!draft.disabled)');
- assert.equal(await page.evaluate("api('command',{...testReq,id:crypto.randomUUID()}).catch(()=>true)"),true);
- assert.equal(await page.evaluate("execute(':quit').catch(()=>true)"),true);
- assert.equal(await page.evaluate("api('state').then(state=>api('export',null,{'X-Version':state.version})).then(b=>b.text()).then(t=>t.includes('Turns: 3'))"),true);
- await page.reload();
- await until("api('state').then(state=>state.session?.count===3&&$('pages')?.textContent.includes('早安'))");
- await page.evaluate("openPage('debug')");
- await until("$('summary').textContent.length>8");
+ const testReq=await web.evaluate(c=>c.command(':continue'));
+ assert.equal(await web.evaluate(async(c,command)=>(await c.send(command)).status,testReq),202);
+ assert.equal(await web.evaluate(async(c,command)=>{
+  const response=await c.send(command);
+  if(!response.ok)throw Error('Duplicate submission rejected');
+  const result:{duplicate:boolean}=await response.json();
+  return result.duplicate;
+ },testReq),true);
+ await until(c=>c.state().then(state=>state.session?.count===3&&!state.active&&!c.draft.disabled));
+ assert.equal(await web.evaluate(async(c,command)=>(await c.send({...command,id:crypto.randomUUID()})).status,testReq),409);
+ assert.equal(await web.evaluate(c=>c.execute(':quit')),403);
+ assert.ok((await web.evaluate(c=>c.exported())).includes('Turns: 3'));
+ await visit();
+ await until(c=>c.state().then(state=>state.session?.count===3&&document.getElementById('pages')?.textContent.includes('早安')===true));
+ await web.evaluate(c=>c.openPage('debug'));
+ await until(c=>c.element('summary').textContent.length>8);
  await page.getByRole('button',{name:'ADV 演出',exact:true}).click();
- await until("$('summary').textContent.includes('起图 shop-day')&&$('summary').textContent.includes('立绘入镜')");
- await page.evaluate("$('summary').scrollIntoView({block:'end'})");
+ await until(c=>c.element('summary').textContent.includes('起图 shop-day')&&c.element('summary').textContent.includes('立绘入镜'));
+ await web.evaluate(c=>c.element('summary').scrollIntoView({block:'end'}));
  await screenshot('mobile-debug');
  await page.locator('#debug-more > summary').click();
  await page.getByRole('button',{name:'演出原文',exact:true}).click();
- await until("$('raw').textContent.includes('shop-day')&&$('raw').textContent.includes('vanilla')&&!$('details').hidden");
- await until("!draft.disabled");
- const original=await page.evaluate<string>("api('state').then(s=>s.session.id)");
- await page.evaluate("panel.close();$('reply').click();typeDraft('原存档草稿');openPage('saves')");
- await until("document.querySelector('#list button[aria-current=true]')&&!$('fork').disabled");
+ await until(c=>c.element('raw').textContent.includes('shop-day')&&c.element('raw').textContent.includes('vanilla')&&!c.element('details').hidden);
+ await until(c=>!c.draft.disabled);
+ const original=await web.evaluate(async c=>(await c.state()).session!.id);
+ await web.evaluate(c=>{
+  c.panel.close();
+  c.button('reply').click();
+  c.typeDraft('原存档草稿');
+  c.openPage('saves');
+ });
+ await until(c=>!!document.querySelector<HTMLElement>('#list button[aria-current=true]')&&!c.button('fork').disabled);
  await page.locator('[data-save-page=fork]').click();
  await page.locator('#turn').fill('');
  await page.locator('#fork').click();
  assert.equal(await page.locator('#turn').getAttribute('aria-invalid'),'true');
  await page.locator('#turn').fill('01');
- await page.evaluate(`window.realFetch=fetch;
-  window.fetch=(url,...args)=>url==='/api/history'?Promise.reject(Error('offline')):realFetch(url,...args);
-  $('fork').click()`);
- await until("!connected()&&!panel.open&&$('notice').textContent.includes('连接中断')");
- assert.equal(await page.evaluate("$('subtitle').textContent.endsWith('第 3 回合')&&draft.value==='原存档草稿'&&$('adv').dataset.turn==='3'"),true);
- await page.evaluate("window.fetch=realFetch;window.dispatchEvent(new Event('online'))");
- await until("connected()&&$('subtitle').textContent.endsWith('第 1 回合')&&!draft.disabled");
+ await web.evaluate(c=>{c.failHistory();c.button('fork').click()});
+ await until(c=>!c.connected()&&!c.panel.open&&c.element('notice').textContent.includes('连接中断'));
+ assert.equal(await web.evaluate(c=>c.element('subtitle').textContent.endsWith('第 3 回合')&&c.draft.value==='原存档草稿'&&c.adv.dataset.turn==='3'),true);
+ await web.evaluate(c=>c.reconnect());
+ await until(c=>c.connected()&&c.element('subtitle').textContent.endsWith('第 1 回合')&&!c.draft.disabled);
  // The branch starts at turn one, but the opening keeps the root scene's clock.
- assert.equal(await page.evaluate("api('state').then(s=>api('history',null,{'X-Version':s.version,'X-Before':'1'})).then(h=>h.openingTime)"),
-   '2026-09-04T08:00:00+09:00');
+ assert.equal(await web.evaluate(c=>c.openingTime()),'2026-09-04T08:00:00+09:00');
  assert.equal(await page.evaluate(path=>fetch(path).then(r=>r.status),generated),404);
- assert.equal(await page.evaluate("draft.value"),'');
- await page.evaluate("$('reply').click();typeDraft('分叉草稿');openPage('player')");
+ assert.equal(await web.evaluate(c=>c.draft.value),'');
+ await web.evaluate(c=>{c.button('reply').click();c.typeDraft('分叉草稿');c.openPage('player')});
  await page.locator('#character').fill('香草');
  await page.locator('#switch').click();
- await until("$('current').textContent.endsWith('香草')&&!panel.open&&!draft.disabled");
- await page.evaluate("openPage('saves')");
- await until("document.querySelector('#list button:not(:disabled)')");
+ await until(c=>c.element('current').textContent.endsWith('香草')&&!c.panel.open&&!c.draft.disabled);
+ await web.evaluate(c=>c.openPage('saves'));
+ await until(()=>!!document.querySelector<HTMLElement>('#list button:not(:disabled)'));
  await page.evaluate(suffix=>Array.from(document.querySelectorAll<HTMLElement>('#list > *')).find(b=>b.textContent?.endsWith(suffix))!.click(),original.slice(-8));
- await until("$('adv').dataset.turn==='3'&&story.hidden&&!draft.disabled");
- assert.equal(await page.evaluate("api('state').then(s=>s.session.id)"),original);
- assert.equal(await page.evaluate("draft.value"),'原存档草稿');
+ await until(c=>c.adv.dataset.turn==='3'&&c.story.hidden&&!c.draft.disabled);
+ assert.equal(await web.evaluate(c=>c.state().then(s=>s.session?.id)),original);
+ assert.equal(await web.evaluate(c=>c.draft.value),'原存档草稿');
  // Publish a direct choice over SSE while its acceptance reply is still
  // pending, then drop the reply. The choices must not pause the new turn.
  await page.locator('#adv-ideas').click();
@@ -580,57 +693,57 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await page.route('**/api/command',route=>choice.resolve(route),{times:1});
  await page.locator('#options button').first().click();
  const choiceRoute=await choice.promise;
- assert.equal(await page.evaluate("!panel.open&&composer.hidden&&draft.disabled&&document.activeElement===$('adv')"),true);
+ assert.equal(await web.evaluate(c=>!c.panel.open&&c.composer.hidden&&c.draft.disabled&&document.activeElement===c.adv),true);
  assert.equal((await choiceRoute.fetch()).status(),202);
- await until("$('adv').dataset.page==='4-input-0'&&draft.disabled");
+ await until(c=>c.adv.dataset.page==='4-input-0'&&c.draft.disabled);
  await choiceRoute.abort('failed');
- await until("!draft.disabled&&!panel.open&&$('adv').dataset.page==='4-input-0'");
+ await until(c=>!c.draft.disabled&&!c.panel.open&&c.adv.dataset.page==='4-input-0');
  assert.equal(await page.locator('#draft').inputValue(),'原存档草稿');
  for(let count=5;count<=16;count++){
-  await page.evaluate("$('reply').click();document.querySelector('[data-run=\":continue\"]').click()");
-  await until("$('adv').dataset.turn==='"+count+"'&&!draft.disabled");
+  await web.evaluate(c=>{c.button('reply').click();document.querySelector<HTMLButtonElement>('[data-run=":continue"]')!.click()});
+  await poll(()=>web.evaluate((c,turn)=>c.adv.dataset.turn===String(turn)&&!c.draft.disabled,count));
  }
- await page.reload();
- await until("api('state').then(state=>state.session?.count===16&&$('pages')&&!pages.textContent.includes('早安'))");
- await until("$('adv').dataset.turn==='16'&&!$('adv-earlier').disabled");
+ await visit();
+ await until(c=>c.state().then(state=>state.session?.count===16&&!!document.getElementById('pages')&&!c.pages.textContent.includes('早安')));
+ await until(c=>c.adv.dataset.turn==='16'&&!c.button('adv-earlier').disabled);
  await background('shop-day');
  await touchViewport(320,235);
  assert.equal(await clock.innerText(),'08:16');
  assert.equal(await page.locator('.adv-title').evaluate(el=>el.scrollWidth<=el.clientWidth),true);
  await screenshot('compact-clock');
- assert.equal(await page.evaluate("caches.match('/adv/shop-day.png').then(Boolean)"),false);
+ assert.equal(await page.evaluate(()=>caches.match('/adv/shop-day.png').then(Boolean)),false);
  await desktop(1440,900);
- const log="document.querySelector('#adv [data-action=history]').click()";
- await page.evaluate(log);
- assert.equal(await page.evaluate("$('adv-earlier').closest('dialog').open"),true);
- assert.equal(await page.evaluate(`(() => {
-  const body=document.querySelector('#adv dialog[open] [data-scroll-area]');
-  return body.scrollTop>0&&body.scrollTop+body.clientHeight>=body.scrollHeight-1;
- })()`),true);
- const atEnd=await page.evaluate<number>("document.querySelector('#adv dialog[open] [data-scroll-area]').scrollTop");
+ const log=()=>page.evaluate(()=>document.querySelector<HTMLButtonElement>('#adv [data-action=history]')!.click());
+ await log();
+ assert.equal(await web.evaluate(c=>c.button('adv-earlier').closest('dialog')!.open),true);
+ const atEnd=await page.locator('#adv dialog[open] [data-scroll-area]').evaluate(body=>({
+  bottom:body.scrollTop>0&&body.scrollTop+body.clientHeight>=body.scrollHeight-1,
+  offset:body.scrollTop
+ }));
+ assert.ok(atEnd.bottom);
  await page.mouse.move(720,450);
  await page.mouse.wheel(0,-180);
- await until("document.querySelector('#adv dialog[open] [data-scroll-area]').scrollTop<"+atEnd);
+ await poll(()=>page.evaluate(offset=>document.querySelector('#adv dialog[open] [data-scroll-area]')!.scrollTop<offset,atEnd.offset));
  const counter=await page.locator('.adv-title').innerText();
  await page.locator('#adv-earlier').click();
- await until("$('adv-earlier').disabled&&$('adv-log').open&&$('adv-log').textContent.includes('早安')");
+ await until(c=>c.button('adv-earlier').disabled&&c.dialog('adv-log').open&&c.dialog('adv-log').textContent.includes('早安'));
  assert.equal(await clock.innerText(),'9 月 4 日 08:16');
  assert.equal(await page.locator('#adv-log h3 time').first().innerText(),'9 月 4 日 08:00');
  assert.equal(await page.locator('#adv-log h3 time').last().innerText(),'9 月 4 日 08:16');
  assert.equal(await page.locator('.adv-title').innerText(),counter);
- assert.equal(await page.evaluate("$('adv').dataset.turn"),'16');
- await page.evaluate("$('adv-latest').click()");
- await page.evaluate(log);
- assert.equal(await page.evaluate("document.querySelector('#adv dialog[open]').textContent.split('嘉祥：早安').length"),2);
- await page.evaluate("document.querySelector('#adv [data-page-index]').click()");
- await until("$('adv').dataset.turn==='0'");
+ assert.equal(await web.evaluate(c=>c.adv.dataset.turn),'16');
+ await web.evaluate(c=>c.button('adv-latest').click());
+ await log();
+ assert.equal(await page.evaluate(()=>document.querySelector<HTMLElement>('#adv dialog[open]')!.textContent.split('嘉祥：早安').length),2);
+ await page.evaluate(()=>document.querySelector<HTMLButtonElement>('#adv [data-page-index]')!.click());
+ await until(c=>c.adv.dataset.turn==='0');
  assert.equal(await clock.innerText(),'9 月 4 日 08:00');
  await page.locator('#adv [data-action=history]').click();
  await page.locator('#adv [data-action=fork]').click();
- await until("panel.open&&!$('branch').hidden&&!$('fork').disabled");
+ await until(c=>c.panel.open&&!c.element('branch').hidden&&!c.button('fork').disabled);
  assert.equal(await page.locator('#turn').inputValue(),'0');
  await page.locator('#panel [data-action=close]').click();
- await until('!panel.open');
+ await until(c=>!c.panel.open);
  await page.locator('#adv-ideas').click();
  await page.locator('#suggest').click();
  await page.locator('#options button:enabled').first().waitFor();
@@ -639,7 +752,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  assert.ok((await page.locator('#confirm-text').innerText()).includes('第 16 回合'));
  await page.locator('#confirm [data-variant=quiet]').click();
  await page.getByRole('button',{name:'自由回复'}).click();
- await until('!panel.open&&document.activeElement===draft');
+ await until(c=>!c.panel.open&&document.activeElement===c.draft);
  assert.equal(await page.locator('#reviewing').isVisible(),true);
  assert.deepEqual(await page.locator('#composer').boundingBox(),await page.locator('.adv-box').boundingBox());
  await page.locator('#draft').fill(':help');
@@ -650,106 +763,108 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  assert.ok(!(await page.locator('#result').innerText()).includes(':quit'));
  await screenshot('desktop-help');
  await page.locator('#panel [data-action=close]').click();
- await until('!panel.open');
+ await until(c=>!c.panel.open);
  await page.locator('#draft').fill('只预览，不要提交');
  await page.locator('#send').click();
  await page.locator('#confirm [data-variant=quiet]').click();
  assert.equal(await page.locator('#draft').inputValue(),'只预览，不要提交');
- assert.equal(await page.evaluate("api('state').then(s=>s.session.count)"),16);
+ assert.equal(await web.evaluate(c=>c.state().then(s=>s.session?.count)),16);
  await page.locator('[data-run=":continue"]').click();
  assert.ok((await page.locator('#confirm-text').innerText()).includes('第 16 回合'));
  await page.locator('#confirm [data-variant=quiet]').click();
  await page.locator('#resume').click();
- await page.evaluate(log);
- assert.equal(await page.evaluate("$('adv-log').textContent.includes('早安')"),true);
- await page.evaluate("$('adv-latest').click()");
- await until("$('adv').dataset.turn==='16'");
+ await log();
+ assert.equal(await web.evaluate(c=>c.dialog('adv-log').textContent.includes('早安')),true);
+ await web.evaluate(c=>c.button('adv-latest').click());
+ await until(c=>c.adv.dataset.turn==='16');
  assert.equal(await clock.innerText(),'9 月 4 日 08:16');
- assert.equal(await page.evaluate("document.body.scrollWidth<=innerWidth"),true);
- await page.evaluate("$('mode').click()");
+ assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true);
+ await web.evaluate(c=>c.button('mode').click());
  await touchViewport(390,844);
- await page.reload();
- await until("api('state').then(state=>state.session?.count===16&&$('pages')&&!pages.textContent.includes('早安')&&$('subtitle').textContent.endsWith('第 16 回合')&&!story.hidden)");
+ await visit();
+ await until(c=>c.state().then(state=>state.session?.count===16&&!!document.getElementById('pages')&&!c.pages.textContent.includes('早安')&&c.element('subtitle').textContent.endsWith('第 16 回合')&&!c.story.hidden));
  await page.context().setOffline(true);
- await until('!connected()');
- await page.evaluate("story.scrollTop=0");
- await until("story.scrollTop===0&&$('story-latest')");
+ await until(c=>!c.connected());
+ await web.evaluate(c=>{c.story.scrollTop=0});
+ await until(c=>c.story.scrollTop===0&&!!document.getElementById('story-latest'));
  assert.equal(await page.locator('#reviewing').count(),0);
  await page.context().setOffline(false);
- await until("pages.textContent.includes('早安')&&story.scrollTop>0");
- assert.equal(await page.evaluate('document.body.scrollWidth<=innerWidth'),true);
+ await until(c=>c.pages.textContent.includes('早安')&&c.story.scrollTop>0);
+ assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true);
  await page.context().setOffline(true);
- await until('!connected()');
+ await until(c=>!c.connected());
  await page.context().setOffline(false);
- await until('api("state").then(state=>connected()&&state?.session?.count===16)');
- assert.equal(await page.evaluate("document.querySelector('link[rel=manifest]').href.endsWith('/manifest.webmanifest')"),true);
- await page.evaluate('navigator.serviceWorker.ready.then(()=>true)');
- assert.equal(await page.evaluate("caches.keys().then(async keys=>(await (await caches.open(keys[0])).keys()).some(r=>r.url.includes('/api/')))"),false);
- assert.equal(await page.evaluate("caches.match('/adv/replay.js').then(Boolean)"),true);
- assert.equal(await page.evaluate("caches.match('/ui.css').then(Boolean)"),true);
+ await until(c=>c.state().then(state=>c.connected()&&state.session?.count===16));
+ assert.equal(await page.evaluate(()=>document.querySelector<HTMLLinkElement>('link[rel=manifest]')!.href.endsWith('/manifest.webmanifest')),true);
+ await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
+ assert.equal(await page.evaluate(()=>caches.keys().then(async keys=>(await (await caches.open(keys[0])).keys()).some(r=>r.url.includes('/api/')))),false);
+ assert.equal(await page.evaluate(()=>caches.match('/adv/replay.js').then(Boolean)),true);
+ assert.equal(await page.evaluate(()=>caches.match('/ui.css').then(Boolean)),true);
  await touchViewport(844,390);
- await page.evaluate("$('mode').click()");
- await until("$('adv').dataset.ready==='yes'");
- await page.evaluate("openPage('saves')");
- await until("document.querySelector('#scenes button:not(:disabled)')");
+ await web.evaluate(c=>c.button('mode').click());
+ await until(c=>c.adv.dataset.ready==='yes');
+ await web.evaluate(c=>c.openPage('saves'));
+ await until(()=>!!document.querySelector<HTMLElement>('#scenes button:not(:disabled)'));
  await page.locator('[data-save-page=new]').click();
- await page.evaluate("$('scenes').lastElementChild.click()");
- await until("api('state').then(state=>state.session?.count===0&&!$('adv-empty').hidden&&!draft.disabled)");
- assert.equal(await page.evaluate("$('adv').childElementCount===0&&story.hidden"),true);
- await page.evaluate("document.querySelector('[data-run=\":continue\"]').click()");
- await until("api('state').then(state=>state?.session?.count===1&&$('adv').dataset.turn==='1'&&!draft.disabled)");
+ await web.evaluate(c=>c.element('scenes').querySelector<HTMLButtonElement>(':scope > :last-child')!.click());
+ await until(c=>c.state().then(state=>state.session?.count===0&&!c.element('adv-empty').hidden&&!c.draft.disabled));
+ assert.equal(await web.evaluate(c=>c.adv.childElementCount===0&&c.story.hidden),true);
+ await page.evaluate(()=>document.querySelector<HTMLButtonElement>('[data-run=":continue"]')!.click());
+ await until(c=>c.state().then(state=>state.session?.count===1&&c.adv.dataset.turn==='1'&&!c.draft.disabled));
  await page.locator('#mode').click();
  await touchViewport(390,844);
- await checkSubmissionAndTarget(page,until,desktop);
- await page.evaluate("openPage('settings');$('logout').click()");
+ await checkSubmissionAndTarget(page,web,until,desktop);
+ await web.evaluate(c=>{c.openPage('settings');c.button('logout').click()});
  await page.locator('#confirm [data-variant=quiet]').click();
- assert.equal(await page.evaluate("connected()&&panel.open&&!$('settings').hidden"),true);
+ assert.equal(await web.evaluate(c=>c.connected()&&c.panel.open&&!c.element('settings').hidden),true);
  await page.locator('#logout').click();
  await page.locator('#accept').click();
- await until("!connected()&&!$('draft').value&&!$('adv').childElementCount");
- assert.equal(await page.evaluate("$('adv').childElementCount===0&&!$('draft').value"),true);
- assert.equal(await page.evaluate("fetch('/api/state').then(r=>r.status)"),401);
+ await until(c=>!c.connected()&&!c.draft.value&&!c.adv.childElementCount);
+ assert.equal(await web.evaluate(c=>c.adv.childElementCount===0&&!c.draft.value),true);
+ assert.equal(await page.evaluate(()=>fetch('/api/state').then(r=>r.status)),401);
 
- await until("document.querySelector('#pages .intro')?.textContent.includes('配对链接')");
- assert.equal(await page.evaluate("$('notice').hidden&&$('composer').hidden"),true);
+ await until(()=>document.querySelector<HTMLElement>('#pages .intro')?.textContent?.includes('配对链接')===true);
+ assert.equal(await web.evaluate(c=>c.element('notice').hidden&&c.composer.hidden),true);
  await desktop(1440,900);
- assert.equal(await page.evaluate("document.body.scrollWidth<=innerWidth"),true);
+ assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true);
  // Preference storage can be refused even when the static UI loads normally.
  await page.addInitScript(()=>{
   Object.defineProperty(window,'localStorage',{get(){throw new DOMException('Storage blocked','SecurityError')}});
  });
- await page.reload();
- await until("document.querySelector('#pages .intro')?.textContent.includes('配对链接')");
- await page.evaluate("openPage('settings')");
+ await visit();
+ await until(()=>document.querySelector<HTMLElement>('#pages .intro')?.textContent?.includes('配对链接')===true);
+ await web.evaluate(c=>c.openPage('settings'));
  assert.ok((await page.locator('#settings').innerText()).includes('仅在当前页面生效'));
  await page.locator('#size').selectOption('20');
- assert.equal(await page.evaluate("getComputedStyle($('pages')).fontSize"),'20px');
+ assert.equal(await web.evaluate(c=>getComputedStyle(c.pages).fontSize),'20px');
  await page.locator('#panel [data-action=close]').click();
 
  // The independent preview must render the same controls without the Web service.
  const tour=await preview({scene:'la-soleil-sunday'});
  try {
-  await page.goto(tour.url);
-  await until("document.querySelector('#adv .adv-bg')?.naturalWidth>0");
-  assert.equal(await page.evaluate("new URL(document.querySelector('.adv-bg').src).pathname"),'/assets/living-dawn.png');
+  await visit(tour.url);
+  await until(()=>(document.querySelector<HTMLImageElement>('#adv .adv-bg')?.naturalWidth??0)>0);
+  assert.equal(await page.evaluate(()=>new URL(document.querySelector<HTMLImageElement>('.adv-bg')!.src).pathname),'/assets/living-dawn.png');
   assert.equal(await clock.count(),0);
-  await page.evaluate("document.querySelector('[data-action=advance]').click()");
-  await until("$('adv').dataset.complete==='true'");
-  await page.evaluate("document.querySelector('[data-action=advance]').click()");
-  await until("$('adv').dataset.index==='1'");
+  await page.evaluate(()=>document.querySelector<HTMLButtonElement>('[data-action=advance]')!.click());
+  await until(c=>c.adv.dataset.complete==='true');
+  await page.evaluate(()=>document.querySelector<HTMLButtonElement>('[data-action=advance]')!.click());
+  await until(c=>c.adv.dataset.index==='1');
   await page.keyboard.press('ArrowLeft');
-  assert.equal(await page.evaluate("$('adv').dataset.index==='0'&&$('adv').dataset.complete==='true'"),true);
-  assert.equal(await page.evaluate("navigator.serviceWorker.getRegistrations().then(r=>r.length)"),0);
+  assert.equal(await web.evaluate(c=>c.adv.dataset.index==='0'&&c.adv.dataset.complete==='true'),true);
+  assert.equal(await page.evaluate(()=>navigator.serviceWorker.getRegistrations().then(r=>r.length)),0);
   assert.deepEqual(errors.pageErrors,[]);
  } finally {
   tour.server.close();
  }
+ await web.dispose();
+ await checkWorkspaceChange(page,url);
 }
 
-async function checkSubmissionAndTarget(page: Page,until: WaitForState,desktop: BrowserSession['setViewport']) {
+async function checkSubmissionAndTarget(page: Page,web:Web,until: WaitForState,desktop: BrowserSession['setViewport']) {
  // Commit on the host, then lose just the acceptance response. Even if the SSE
  // notification arrives first, the matching draft must be reconciled exactly once.
- let accepted;
+ let accepted:number|undefined;
  await page.route('**/api/command',async route=>{
   const response=await route.fetch();
   accepted=response.status();
@@ -757,19 +872,19 @@ async function checkSubmissionAndTarget(page: Page,until: WaitForState,desktop: 
  },{times:1});
  await page.locator('#draft').fill('这条消息只发送一次。');
  await page.locator('#send').click();
- await until("api('state').then(s=>s.session.count===2&&!s.active&&!draft.disabled&&draft.value==='')");
+ await until(c=>c.state().then(s=>s.session?.count===2&&!s.active&&!c.draft.disabled&&c.draft.value===''));
  assert.equal(accepted,202);
- assert.equal(await page.evaluate("pages.textContent.split('这条消息只发送一次。').length"),2);
+ assert.equal(await web.evaluate(c=>c.pages.textContent.split('这条消息只发送一次。').length),2);
  assert.equal(await page.locator('#send').isDisabled(),true);
  await desktop(1440,900);
- await checkReadingTargets(page,until);
+ await checkReadingTargets(page,web,until);
  // The same paired browser can have multiple tabs. A stale dialog must never
  // change the role on a newly selected save.
- await page.evaluate("openPage('ideas')");
+ await web.evaluate(c=>c.openPage('ideas'));
  await page.locator('#hint').fill('旧存档方向');
  await page.locator('#panel [data-action=close]').click();
- await until('!panel.open');
- await page.evaluate("openPage('player')");
+ await until(c=>!c.panel.open);
+ await web.evaluate(c=>c.openPage('player'));
  await page.locator('#character').fill('仅供旧存档使用');
  const [other]=await Promise.all([page.waitForEvent('popup'),page.evaluate(()=>{window.open('/','_blank')})]);
  try {
@@ -777,18 +892,18 @@ async function checkSubmissionAndTarget(page: Page,until: WaitForState,desktop: 
   await other.locator('[data-save-page=new]').click();
   await other.locator('#scenes button').last().click();
   await page.bringToFront();
-  await until("!panel.open&&$('subtitle').textContent.endsWith('第 0 回合')&&!draft.disabled");
+  await until(c=>!c.panel.open&&c.element('subtitle').textContent.endsWith('第 0 回合')&&!c.draft.disabled);
   assert.equal(await page.locator('#character').inputValue(),'');
   assert.equal(await page.locator('#hint').inputValue(),'');
   assert.equal(await page.locator('#switch').isDisabled(),true);
  } finally { await other.close() }
 }
 
-async function checkReadingTargets(page: Page,until: WaitForState) {
+async function checkReadingTargets(page: Page,web:Web,until: WaitForState) {
  const button=(selector:string)=>page.locator(selector);
  const close=async()=>{
   await button('#panel [data-action=close]').click();
-  await until('!panel.open');
+  await until(c=>!c.panel.open);
  };
  const warnsOnLeave=()=>page.evaluate(()=>{
   const e=new Event('beforeunload',{cancelable:true});
@@ -797,13 +912,12 @@ async function checkReadingTargets(page: Page,until: WaitForState) {
  });
  await button('#draft').fill('[走到门口看看]');
  await button('#send').click();
- await until("$('turn-3')&&!draft.disabled&&draft.value===''");
+ await until(c=>!!document.getElementById('turn-3')&&!c.draft.disabled&&c.draft.value==='');
  assert.equal(await button('#turn-3 .player-action').textContent(),'走到门口看看');
- assert.ok(await page.evaluate(`api('state').then(s=>api('export',null,{'X-Version':s.version}))
-   .then(b=>b.text()).then(text=>text.includes('[走到门口看看]'))`));
+ assert.ok((await web.evaluate(c=>c.exported())).includes('[走到门口看看]'));
  // A text scroll changes only the viewport. It never selects a fork target.
  const footer=await button('#composer').boundingBox();
- await page.evaluate("story.scrollTop=Math.max(0,story.scrollTop-30)");
+ await web.evaluate(c=>{c.story.scrollTop=Math.max(0,c.story.scrollTop-30)});
  await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
  assert(footer);
  assert.equal((await button('#composer').boundingBox())?.height,footer.height);
@@ -817,7 +931,7 @@ async function checkReadingTargets(page: Page,until: WaitForState) {
  assert.equal(await button('#turn').inputValue(),'1');
  await close();
  await button('#mode').click();
- await until("$('adv').dataset.page==='3-input-0'&&$('adv').dataset.complete==='true'");
+ await until(c=>c.adv.dataset.page==='3-input-0'&&c.adv.dataset.complete==='true');
  assert.equal(await button('#adv .adv-line').textContent(),'走到门口看看');
  await button('[data-action=history]').click();
  assert.equal(await button('#adv-log [data-kind=action]').textContent(),'你的动作走到门口看看');
@@ -826,25 +940,25 @@ async function checkReadingTargets(page: Page,until: WaitForState) {
  await button('#draft').fill('接续最新');
  await button('#send').click();
  await button('#confirm #accept').click();
- await until("$('turn-4')&&!draft.disabled&&draft.value===''");
+ await until(c=>!!document.getElementById('turn-4')&&!c.draft.disabled&&c.draft.value==='');
  assert.equal(await page.locator('#adv').getAttribute('data-page'),'4-input-0');
  assert.equal(await page.locator('#adv .adv-line').innerText(),'接续最新');
- assert.equal(await page.evaluate("api('state').then(s=>s.session.count)"),4);
+ assert.equal(await web.evaluate(c=>c.state().then(s=>s.session?.count)),4);
  await button('#mode').click();
  assert.equal(await warnsOnLeave(),false);
  await button('#composer [data-page=ideas]').click();
  await button('#hint').fill('一起散步');
  assert.equal(await warnsOnLeave(),true);
  await button('#suggest').click();
- await until("!draft.disabled&&$('hint').value===''&&document.querySelector('#options button:enabled')");
+ await until(c=>!c.draft.disabled&&c.field('hint').value===''&&!!document.querySelector<HTMLElement>('#options button:enabled'));
  assert.equal(await warnsOnLeave(),false);
  await close();
- await page.evaluate("openPage('settings')");
+ await web.evaluate(c=>c.openPage('settings'));
  await button('#retry-image').click();
  assert.ok((await button('#confirm-text').innerText()).includes('第 4 回合'));
  await button('#confirm [data-variant=quiet]').click();
  await close();
  await button('#composer [data-page=ideas]').click();
  await button('#options button:first-child').first().click();
- await until("!panel.open&&$('turn-5')&&!draft.disabled");
+ await until(c=>!c.panel.open&&!!document.getElementById('turn-5')&&!c.draft.disabled);
 }

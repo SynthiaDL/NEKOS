@@ -45,6 +45,48 @@ fn sparse_changes_require_increasing_in_range_pages_and_real_transitions() {
 }
 
 #[test]
+fn background_ids_match_the_packaging_and_preview_contract() {
+    let cases: Vec<(String, bool)> = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/adv-background-ids.json"
+    ))
+    .unwrap();
+    let assets = std::path::Path::new("tests/fixtures/config/assets");
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("manifest.json");
+    for (id, accepted) in cases {
+        let data = json!({
+            "spaces":{"test":"window"},
+            "scenes":{"opening":id},
+            "backgrounds":[{"id":id,"place":"test","title":"room","condition":"day"}]
+        });
+        std::fs::write(&manifest, data.to_string()).unwrap();
+        if accepted {
+            std::fs::copy(
+                assets.join("backgrounds/shop-day.png"),
+                dir.path().join(format!("{id}.png")),
+            )
+            .unwrap();
+        }
+        let result = Catalog::load(
+            &manifest,
+            &assets.join("characters/v1-internal/manifest.json"),
+            "fixture",
+            "Offline fixture",
+        );
+        if accepted {
+            let url = format!("/adv/{id}.png");
+            assert!(result.unwrap().background(&url).is_some());
+        } else {
+            let error = result.unwrap_err();
+            assert!(
+                error.to_string().contains("背景条目无效"),
+                "{id:?}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn page_boundaries_match_web_reader() {
     let samples: Vec<(String, Vec<String>)> =
         serde_json::from_str(include_str!("../../../tests/fixtures/adv-pages.json")).unwrap();
@@ -97,6 +139,39 @@ fn discovery_enforces_privacy_prediction_and_identity_before_commit() {
         place["space"] = json!(text);
         assert!(accept(json!({"changes":[{"page":1,"background":"local-park"}],"predictions":[],"additions":[place]})).is_err());
     }
+}
+
+#[test]
+fn restored_sidecar_keeps_published_images_and_ambiguous_submissions() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Cache::for_database(&dir.path().join("first.sqlite3")).unwrap();
+    let ready = uuid::Uuid::now_v7();
+    let pending = uuid::Uuid::now_v7();
+    for id in [ready, pending] {
+        source.claim(id).unwrap().unwrap().mark_submitted().unwrap();
+    }
+    let mut image = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut image, 1024, 576);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&vec![0; 1024 * 576 * 3]).unwrap();
+    }
+    source.install(ready, &image).unwrap();
+
+    // Follow the player guide: rename the directory along with the database.
+    let restored = Cache::for_database(&dir.path().join("restored.sqlite3")).unwrap();
+    assert!(restored.read(ready).unwrap().is_none());
+    let to = dir.path().join("restored.sqlite3.adv");
+    std::fs::create_dir(&to).unwrap();
+    for entry in std::fs::read_dir(dir.path().join("first.sqlite3.adv")).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+    }
+    assert_eq!(restored.read(ready).unwrap(), source.read(ready).unwrap());
+    assert!(restored.read(pending).unwrap().is_none());
+    let lease = restored.claim(pending).unwrap().unwrap();
+    assert!(lease.submitted().unwrap());
 }
 
 #[test]

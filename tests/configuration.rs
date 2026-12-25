@@ -2393,6 +2393,19 @@ fn direction_requires_its_own_instructions_and_model_only_with_an_installed_edit
     assert!(format!("{:#}", resolve_diagnostic(&file)).contains("立绘目录"));
     std::fs::write(dir.path().join("vanilla.png"), b"not a png").unwrap();
     assert!(format!("{:#}", resolve_diagnostic(&file)).contains("vanilla.png"));
+    // Turning off portraits skips even a broken installation and its missing
+    // instructions, while keeping the background selector available.
+    let mut disabled = file.clone();
+    disabled["adv"]["direction"]["mode"] = "disabled".into();
+    let checked = resolve(&disabled).unwrap();
+    checked
+        .prepare_selected_client(nekos::config::StartupClient::Adv)
+        .unwrap();
+    assert!(
+        checked
+            .prepare_selected_client(nekos::config::StartupClient::AdvDirection)
+            .is_err()
+    );
     portraits::install(dir.path(), &common::catalog_fixture::catalog());
     assert!(format!("{:#}", resolve_diagnostic(&file)).contains("missing-direction.txt"));
     common::custom_pack(&mut file, dir.path(), |p| {
@@ -2552,6 +2565,68 @@ fn runtime_selects_one_pack_and_keeps_catalogs_and_databases_separate() {
 }
 
 #[test]
+fn runtime_compares_database_destinations_without_creating_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let fixture = RuntimeFixture::new();
+    let mut file: toml::Value = toml::from_str(RUNTIME).unwrap();
+    common::custom_pack(&mut file, base, |_| {});
+    let resolve = |first: &str, second: &Path| {
+        let mut file = file.clone();
+        let bindings = file["databases"].as_table_mut().unwrap();
+        assert!(bindings["fixture"].is_str());
+        bindings["fixture"] = first.into();
+        assert!(
+            bindings
+                .insert("station".into(), second.to_str().unwrap().into())
+                .is_none()
+        );
+        fixture
+            .parse(&toml::to_string(&file).unwrap())
+            .unwrap()
+            .resolve(&base.join("runtime.toml"))
+    };
+    let reject = |first: &str, second: &Path| {
+        let error = anyhow::Error::new(resolve(first, second).err().unwrap());
+        let message = format!("{error:#}");
+        for expected in ["databases", "fixture", "station", "separate database"] {
+            assert!(message.contains(expected), "{message}");
+        }
+    };
+    let first = "saves/session.db";
+    std::fs::create_dir(base.join("existing")).unwrap();
+    reject(first, &base.join(first));
+    reject(first, Path::new("existing/../saves/session.db"));
+    reject(first, Path::new("other/missing/../../saves/session.db"));
+    #[cfg(windows)]
+    reject(first, Path::new("SAVES/Session.DB"));
+    let empty = anyhow::Error::new(resolve(first, Path::new("")).err().unwrap());
+    assert!(format!("{empty:#}").contains("databases.station: empty database path"));
+    let distinct = resolve(first, Path::new("other/session.db")).unwrap();
+    assert_eq!(distinct.database(), &base.join(first));
+    assert!(!base.join("saves").exists());
+    assert!(!base.join("other").exists());
+
+    let original = base.join("existing/session.db");
+    std::fs::write(&original, b"not a SQLite database").unwrap();
+    std::fs::hard_link(&original, base.join("link.db")).unwrap();
+    reject("existing/session.db", Path::new("link.db"));
+    std::fs::copy(&original, base.join("copy.db")).unwrap();
+    resolve("existing/session.db", Path::new("copy.db")).unwrap();
+    assert_eq!(std::fs::read(original).unwrap(), b"not a SQLite database");
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("existing", base.join("alias")).unwrap();
+        reject("existing/new/game.db", Path::new("alias/new/game.db"));
+        std::fs::create_dir(base.join("existing/child")).unwrap();
+        std::os::unix::fs::symlink("existing/child", base.join("deep")).unwrap();
+        reject("existing/new/game.db", Path::new("deep/../new/game.db"));
+        resolve("new/game.db", Path::new("deep/../new/game.db")).unwrap();
+    }
+}
+
+#[test]
 fn portrait_metadata_is_checked_even_without_private_pngs() {
     let dir = tempfile::tempdir().unwrap();
     let mut runtime: toml::Value = toml::from_str(RUNTIME).unwrap();
@@ -2574,5 +2649,20 @@ fn portrait_metadata_is_checked_even_without_private_pngs() {
         std::fs::write(dir.path().join("layout.json"), layout.to_string()).unwrap();
         let err = format!("{:#}", resolve_diagnostic(&runtime));
         assert!(err.contains("立绘清单") && err.contains(reason), "{err}");
+    }
+    for crop in [0, 9999, u32::MAX] {
+        let mut layout: serde_json::Value = serde_json::from_str(text).unwrap();
+        let actor = layout["actors"][0].as_object_mut().unwrap();
+        assert!(
+            actor
+                .insert(
+                    "nearFrame".into(),
+                    serde_json::json!({"anchorY": 10, "crop": crop})
+                )
+                .is_none()
+        );
+        std::fs::write(dir.path().join("layout.json"), layout.to_string()).unwrap();
+        let err = format!("{:#}", resolve_diagnostic(&runtime));
+        assert!(err.contains("立绘清单") && err.contains("actors."), "{err}");
     }
 }

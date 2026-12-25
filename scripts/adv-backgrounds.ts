@@ -1,8 +1,3 @@
-export function catalogId(id: unknown): id is string {
-  return typeof id === 'string' && /^[a-z][a-z0-9-]+$/.test(id) &&
-    id !== 'unlisted' && !id.startsWith('local-')
-}
-
 export function requirePng(bytes: Buffer) {
   if (!bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))) throw new Error('无效的 PNG')
 }

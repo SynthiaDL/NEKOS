@@ -279,6 +279,33 @@ enum DebugDramaCommand {
     Show { id: String },
 }
 
+// REPL commands have no shell comments. shlex treats a word-initial '#'
+// as a comment even in a turn selector. Shield it with a non-UTF-8 byte so
+// quotes and escapes still follow shlex rules without losing literal text.
+fn split_command(command: &str) -> Option<Vec<String>> {
+    const HASH: u8 = 0xff;
+    if !command.contains('#') {
+        return shlex::split(command);
+    }
+    let mut bytes = command.as_bytes().to_vec();
+    for byte in &mut bytes {
+        if *byte == b'#' {
+            *byte = HASH;
+        }
+    }
+    shlex::bytes::split(&bytes)?
+        .into_iter()
+        .map(|mut word| {
+            for byte in &mut word {
+                if *byte == HASH {
+                    *byte = b'#';
+                }
+            }
+            String::from_utf8(word).ok()
+        })
+        .collect()
+}
+
 impl Command {
     pub(super) fn generates(&self) -> bool {
         match self {
@@ -319,7 +346,7 @@ impl Command {
         let Some(command) = input.strip_prefix(':') else {
             return Ok(Self::Turn(input.to_owned()));
         };
-        let arguments = shlex::split(command)
+        let arguments = split_command(command)
             .ok_or_else(|| clap::Error::raw(ErrorKind::InvalidValue, "引号未闭合或行尾转义无效"))?;
         let parsed = CommandLine::try_parse_from(arguments)?;
         Ok(match parsed.command {

@@ -35,10 +35,28 @@ async def render(engine, strengths):
             raise ValueError("Every effect must be visible")
         meta = [{key: layer[key] for key in ("name", "opacity", "mode")} for layer in layers]
         if strengths is None:
+            async def visible(layer, value):
+                await call("gimp_set_layer_properties", item=layer["id"], visible=value)
+
+            async def inspect_effects(siblings, prefix):
+                # Keep only the base and the path to this effect visible.
+                # Inspect a group both as a unit and one child at a time.
+                for index, layer in enumerate(siblings):
+                    name = f"{prefix}{index}"
+                    await visible(layer, True)
+                    await export(image, f"checks/{name}.png")
+                    children = layer["children"]
+                    if children:
+                        for child in children:
+                            await visible(child, False)
+                        await inspect_effects(children, name + "-")
+                    await visible(layer, False)
+
             await export(image, "result.png")
             for layer in layers:
-                await call("gimp_set_layer_properties", item=layer["id"], visible=False)
+                await visible(layer, False)
             await export(image, "base.png")
+            await inspect_effects(layers, "")
         else:
             for layer, amount in zip(layers, strengths, strict=True):
                 if type(amount) is not int or not 0 <= amount <= 100:

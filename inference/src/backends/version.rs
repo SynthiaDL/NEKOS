@@ -101,8 +101,9 @@ impl CliVersionStatus {
     pub fn summary(&self) -> String {
         match self {
             Self::Detected { version, .. } => format!("CLI 版本={version}"),
-            Self::Unparseable { raw } => format!("CLI 版本=无法解析（输出={raw:?}）"),
-            Self::ProbeFailed { error } => format!("CLI 版本=探测失败（{error}）"),
+            // Never surface arbitrary CLI output in the startup log or :debug config.
+            Self::Unparseable { .. } => "CLI 版本=无法解析".into(),
+            Self::ProbeFailed { .. } => "CLI 版本=探测失败".into(),
         }
     }
 }

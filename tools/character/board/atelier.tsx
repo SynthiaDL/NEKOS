@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { Icon, type Glyph } from './icons.tsx'
+import { boardFetch } from './access.tsx'
 import { Brief, freshDraft, needsSample, planOf, type Draft } from './brief.tsx'
 import { downloadName, sheetName, sheetTitle as title, purposes, studies, type Mark, type PaintMode, type Sheet, type Thread, type Work, type WorkTask, type Study } from './protocol.ts'
 
@@ -130,7 +131,7 @@ export function atelier(p:Options) {
     setLoading(true)
     timer=setTimeout(async()=>{
       try{
-        const res=await fetch('/mix',{method:'POST',headers:{'content-type':'application/json','x-board':p.board},
+        const res=await boardFetch('/mix',{method:'POST',headers:{'content-type':'application/json','x-board':p.board},
           body:JSON.stringify({source,levels}),signal:controller.signal})
         if(!res.ok)throw Error('本地合成未完成，请检查 GIMP 配置后重试。')
         const data=await res.blob()

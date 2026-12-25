@@ -621,9 +621,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         let mut trace = AttemptTrace::new(&self.storage, &attempt_id, request_id);
 
         progress(TurnProgress::OptionsGeneration);
-        let world_view = planning_state
-            .as_deref()
-            .map(|state| state.options_view());
+        let world_view = planning_state.as_deref().map(|state| state.options_view());
         let turn_ctx = crate::components::context::TurnContext::new(
             initial_context,
             "",
@@ -955,8 +953,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             }
         }
         let committed_turn_id = (completed.turn_id == pending_turn_id).then_some(pending_turn_id);
-        let writer_committed_history = (committed_turn_id.is_some() && !artifacts.revised)
-            .then(|| {
+        let writer_committed_history =
+            (committed_turn_id.is_some() && !artifacts.revised).then(|| {
                 crate::components::writing::native_history::extend_committed_history(
                     artifacts.committed_history_prefix,
                     input,
@@ -1014,26 +1012,30 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 seen.insert(std::ptr::from_ref(runtime.backend()).cast::<()>().addr())
             })
             .collect();
-        futures::future::join_all(
+        let structured = futures::future::join_all(
             runtimes
                 .into_iter()
                 .map(nekos_inference::Runtime::check_cli_version),
-        )
-        .await;
+        );
+        let images = async {
+            if let Some(client) = self.clients.image_client() {
+                client.check_cli_version().await;
+            }
+        };
+        tokio::join!(structured, images);
     }
 
     pub fn model_context_windows(&self) -> std::collections::BTreeMap<(String, String), u64> {
-        let mut windows = std::collections::BTreeMap::new();
-        for runtime in self.inference_runtimes() {
-            windows.insert(
+        self.clients
+            .context_policies()
+            .into_iter()
+            .map(|((backend, model), policy)| {
                 (
-                    runtime.backend().name().to_owned(),
-                    runtime.backend().model().to_owned(),
-                ),
-                runtime.policy().context_limit.context_window(),
-            );
-        }
-        windows
+                    (backend.to_owned(), model.to_owned()),
+                    policy.context_window(),
+                )
+            })
+            .collect()
     }
 
     pub fn debug_config(&self) -> DebugConfigInfo {
@@ -1042,36 +1044,39 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         for entry in &self.configured_backend_strategies {
             backend_cache_strategies.insert(entry.backend.clone(), entry.cache_strategy);
         }
-        let mut context_limits = std::collections::BTreeMap::new();
+        let mut backend_environments = std::collections::BTreeSet::new();
+        let mut image_environment = self.clients.image_client();
         for runtime in self.inference_runtimes() {
             backend_cache_strategies
                 .entry(runtime.backend().name().to_owned())
                 .or_insert_with(|| runtime.cache_strategy());
-            let policy = runtime.policy().context_limit;
-            let key = (
-                runtime.backend().name().to_owned(),
-                runtime.backend().model().to_owned(),
-            );
-            context_limits
-                .entry(key)
-                .or_insert_with(|| DebugContextLimit {
-                    backend: runtime.backend().name().to_owned(),
-                    model: runtime.backend().model().to_owned(),
+            if let Some(summary) = runtime.configuration_summary() {
+                if runtime.backend().name() == crate::config::BackendKind::CodexAppServer.wire_id()
+                {
+                    image_environment = None;
+                }
+                backend_environments.insert(summary);
+            }
+        }
+        if let Some(client) = image_environment {
+            backend_environments.insert(client.configuration_summary());
+        }
+        DebugConfigInfo {
+            context_limits: self
+                .clients
+                .context_policies()
+                .into_iter()
+                .map(|((backend, model), policy)| DebugContextLimit {
+                    backend: backend.to_owned(),
+                    model: model.to_owned(),
                     context_window: policy.context_window(),
                     warn_ratio: policy.warn_ratio(),
                     error_ratio: policy.error_ratio(),
                     warn_tokens: policy.warn_tokens(),
                     error_tokens: policy.error_tokens(),
-                });
-        }
-        DebugConfigInfo {
-            backend_environments: self
-                .inference_runtimes()
-                .iter()
-                .filter_map(|r| r.configuration_summary())
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
+                })
                 .collect(),
+            backend_environments: backend_environments.into_iter().collect(),
             backend_cache_strategies: backend_cache_strategies
                 .into_iter()
                 .map(|(backend, cache_strategy)| DebugBackendCacheStrategy {
@@ -1079,7 +1084,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     cache_strategy,
                 })
                 .collect(),
-            context_limits: context_limits.into_values().collect(),
             content_id: self.catalog().id().to_owned(),
             database_path: self.storage.path().to_path_buf(),
             max_revision_rounds: self.workflow.max_revision_rounds,

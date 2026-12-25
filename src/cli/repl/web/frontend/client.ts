@@ -7,6 +7,8 @@ type NoticeKind = 'error' | 'info' | 'success'
 type CommandOptions = {reviewTurn?: number, hint?: string}
 type Edit = {text: string}
 type SubmittedEdits = {draft?: Edit, hint?: Edit}
+type RetryDraft = {origin: string, edits: SubmittedEdits}
+type Session = NonNullable<Snapshot['session']>
 type Submission = {
   id: string
   version: string
@@ -14,6 +16,7 @@ type Submission = {
   input: string
   reply?: {id: string; text: string}
   edits: SubmittedEdits
+  retry?: RetryDraft
 }
 
 // Two commands, edits or receipt operations can run before Solid's next
@@ -34,9 +37,9 @@ function createClientSlot<T>(initial: T) {
 
 // The editor keeps the same edit across save changes. Re-typing the same
 // words after changing them creates a new edit, protected from late receipts.
-function createEditor() {
+function createEditor(scope: 'session' | 'player') {
   const [entry, setEntry] = createClientSlot<Edit | undefined>(undefined)
-  const stored = new Map<string, Edit>()
+  const stored = new Map<string, {edit: Edit; player: Session['player']}>()
   const read = () => entry()?.text ?? ''
   return {
     read,
@@ -45,16 +48,17 @@ function createEditor() {
     },
     capture: (text?: string) => text === read() ? entry() : undefined,
     dirty: () => !!read().trim() || stored.size > 0,
-    switchTo(previous: string, next?: string) {
+    switchTo(previous: Session | null | undefined, next: Session | null) {
       const current = entry()
-      if (current?.text.trim()) stored.set(previous, current)
-      setEntry(next ? stored.get(next) : undefined)
-      if (next) stored.delete(next)
+      if (previous && current?.text.trim()) stored.set(previous.id, {edit: current, player: previous.player})
+      const saved = next && stored.get(next.id)
+      if (next) stored.delete(next.id)
+      setEntry(saved && (scope === 'session' || saved.player === next.player) ? saved.edit : undefined)
     },
     complete(edit: Edit | undefined, source?: string) {
       if (!edit) return
       if (entry() === edit) setEntry(undefined)
-      else if (source && stored.get(source) === edit) stored.delete(source)
+      else if (source && stored.get(source)?.edit === edit) stored.delete(source)
     },
     clear() {
       stored.clear()
@@ -80,7 +84,7 @@ function message(error: unknown) {
 }
 
 export function createClient(publish: (data: HistoryPage | null, change: Change) => void,
-                             reset: () => void) {
+                             reset: () => void, host: string) {
   const [state, setState] = createSignal<Snapshot>()
   const [online, setOnline] = createClientSlot(false)
   const [noticeText, setNotice] = createSignal('')
@@ -90,8 +94,8 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
   const [historyError, setHistoryError] = createSignal('')
   const [switching, setSwitching] = createClientSlot(false)
   const [submitted, submit] = createClientSlot<Submission | undefined>(undefined)
-  const draft = createEditor()
-  const hint = createEditor()
+  const draft = createEditor('session')
+  const hint = createEditor('player')
   const [before, setBefore] = createSignal(0)
   const [seconds, setSeconds] = createSignal(0)
   const [cancellingId, setCancellingId] = createClientSlot<string | undefined>(undefined)
@@ -119,7 +123,7 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
   let syncing: Promise<void> | undefined, queued: Promise<void> | undefined
   let started = 0, generation = 0, disconnects = 0
   let disposed = false, pairing = false, pairingError = ''
-  let retryDraft: {version: string, edits: SubmittedEdits} | undefined
+  let retryDraft: RetryDraft | undefined
   let unconfirmed: Submission | undefined
   let sendingId: string | undefined
 
@@ -216,8 +220,12 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
     if (next.receipt.status === 'completed') {
       draft.complete(sent.edits.draft, sent.session)
       hint.complete(sent.edits.hint, sent.session)
-    } else if (next.retry && next.last.id === sent.id) {
-      retryDraft = {version: next.version, edits: sent.edits}
+      if (sent.retry && sent.retry.origin === next.receipt.retryOf) {
+        draft.complete(sent.retry.edits.draft, sent.session)
+        hint.complete(sent.retry.edits.hint, sent.session)
+      }
+    } else if (next.retry?.origin === sent.id) {
+      retryDraft = {origin: sent.id, edits: sent.edits}
     }
   }
 
@@ -237,6 +245,16 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
     const check = submitted() ?? unconfirmed
     try {
       const response = await request('state', undefined, check ? {'X-Request': check.id} : undefined)
+      if (epoch !== generation || network !== disconnects) return
+      const instance = response.headers.get('X-NEKOS-Host')
+      if (!instance) throw new InvalidResponse('主机缺少作品标识，请核对版本。')
+      if (instance !== host) {
+        // A different tab can pair with a restarted service at the same URL.
+        // Drop the old session before any history is decoded against its cast.
+        clear()
+        location.reload()
+        return
+      }
       const next = snapshot(await response.json(), check?.id)
       if (epoch !== generation || network !== disconnects) return
       const previous = state()
@@ -259,16 +277,16 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
         setSeconds(next.active.seconds)
       }
       if (cancellingId() !== next.active?.id) setCancellingId(undefined)
-      if (retryDraft?.version !== next.version) retryDraft = undefined
+      if (retryDraft?.origin !== next.retry?.origin) retryDraft = undefined
       // SSE may publish the turn before the command returns. Only a matching
       // operation can move a reader from an older turn to their own reply.
       const local = next.last.status === 'completed' &&
         (next.last.id === sendingId || next.last.id === submitted()?.id || next.last.id === unconfirmed?.id)
       if (check) reconcile(check, next)
       if (previous?.version !== next.version) {
-        if (switched && previous?.session) {
-          draft.switchTo(previous.session.id, s?.id)
-          hint.switchTo(previous.session.id, s?.id)
+        if (switched) {
+          draft.switchTo(previous?.session, s)
+          hint.switchTo(previous?.session, s)
         } else if (previous?.session?.player !== s?.player) {
           hint.write('')
         }
@@ -370,12 +388,13 @@ export function createClient(publish: (data: HistoryPage | null, change: Change)
     const version = state()!.version
     const id = route === 'command' && unconfirmed?.input === input && unconfirmed.version === version
       ? unconfirmed.id : crypto.randomUUID()
-    const retry = input === ':retry' && retryDraft?.version === version ? retryDraft.edits : undefined
     const edits = {
-      draft: fromDraft ? draft.capture(input) : retry?.draft,
-      hint: retry?.hint ?? hint.capture(options?.hint)
+      draft: fromDraft ? draft.capture(input) : undefined,
+      hint: hint.capture(options?.hint)
     }
-    const sent: Submission = {id, version, input, session: session()?.id, edits}
+    // A state update can arrive before the acceptance response. Keep the
+    // candidate edit until the host confirms which operation was retried.
+    const sent: Submission = {id, version, input, session: session()?.id, edits, retry: retryDraft}
     if (route === 'command') sendingId = id
     try {
       const response = await request(route === 'debug' ? 'debug' : 'command', {

@@ -20,6 +20,36 @@ pub struct SessionSummary {
     pub fork_turn: Option<usize>,
 }
 
+/// A normalized change for this storage connection and the observed session.
+/// Only a real change needs the caller to retire resources for the old player.
+pub struct PlayerChange<'a> {
+    storage: &'a Storage,
+    session_id: String,
+    revision: u64,
+    player: String,
+}
+
+impl PlayerChange<'_> {
+    pub async fn apply(self) -> Result<()> {
+        let changed = self
+            .storage
+            .connection
+            .call(move |db| {
+                db.execute(
+                    "UPDATE sessions
+                     SET context_revision = context_revision + 1, player_character = ?2
+                     WHERE id = ?1 AND context_revision = ?3",
+                    rusqlite::params![self.session_id, self.player, self.revision],
+                )
+            })
+            .await?;
+        if changed != 1 {
+            return Err(Error::ConcurrentTurnConflict);
+        }
+        Ok(())
+    }
+}
+
 impl Storage {
     pub async fn create_session_with_documents(
         &self,
@@ -39,15 +69,11 @@ impl Storage {
         player_character: &str,
         initial_documents: Vec<Document>,
     ) -> Result<(Session, Arc<SessionOwner>)> {
-        validate_player_character(player_character)?;
+        let player_character = normalized_player_character(player_character)?;
         validate_documents(&initial_documents)?;
         let id = Uuid::now_v7().to_string();
         let owner = self.own_session(&id)?;
-        let values = (
-            id,
-            player_character.trim().to_owned(),
-            initial_time.to_owned(),
-        );
+        let values = (id, player_character.to_owned(), initial_time.to_owned());
         let id = self
             .connection
             .call(move |db| {
@@ -78,12 +104,12 @@ impl Storage {
         player_character: &str,
         initial_documents: Vec<Document>,
     ) -> Result<(Session, Arc<SessionOwner>)> {
-        validate_player_character(player_character)?;
+        let player_character = normalized_player_character(player_character)?;
         validate_scene_record(&scene)?;
         validate_documents(&initial_documents)?;
         let id = Uuid::now_v7().to_string();
         let owner = self.own_session(&id)?;
-        let values = (id, player_character.trim().to_owned(), scene);
+        let values = (id, player_character.to_owned(), scene);
         let id = self
             .connection
             .call(move |db| {
@@ -347,22 +373,28 @@ impl Storage {
         session_id: &str,
         player_character: &str,
     ) -> Result<()> {
-        self.get_session(session_id).await?;
-        validate_player_character(player_character)?;
-        let values = (session_id.to_owned(), player_character.trim().to_owned());
-        self.connection
-            .call(move |db| {
-                db.execute(
-                    "UPDATE sessions
-                     SET context_revision = context_revision + (player_character <> ?2),
-                         player_character = ?2
-                     WHERE id = ?1",
-                    rusqlite::params![values.0, values.1],
-                )?;
-                Ok(())
-            })
-            .await?;
+        if let Some(change) = self
+            .prepare_player_change(session_id, player_character)
+            .await?
+        {
+            change.apply().await?;
+        }
         Ok(())
+    }
+
+    pub async fn prepare_player_change(
+        &self,
+        session_id: &str,
+        player_character: &str,
+    ) -> Result<Option<PlayerChange<'_>>> {
+        let session = self.get_session(session_id).await?;
+        let player = normalized_player_character(player_character)?;
+        Ok((session.player_character != player).then(|| PlayerChange {
+            storage: self,
+            session_id: session.id,
+            revision: session.context_revision,
+            player: player.to_owned(),
+        }))
     }
 
     pub async fn session_scene(&self, session_id: &str) -> Result<Option<SessionScene>> {
@@ -436,11 +468,12 @@ fn insert_fork(
     Ok(())
 }
 
-fn validate_player_character(player_character: &str) -> Result<()> {
-    if player_character.trim().is_empty() {
+fn normalized_player_character(player_character: &str) -> Result<&str> {
+    let name = player_character.trim();
+    if name.is_empty() {
         Err(Error::InvalidPlayerCharacter)
     } else {
-        Ok(())
+        Ok(name)
     }
 }
 

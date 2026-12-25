@@ -48,6 +48,30 @@ fn resolve_identifier_not_found() {
 }
 
 #[test]
+fn signed_zero_and_invalid_explicit_turns_never_select_a_turn() {
+    let turns = ["turn-1", "turn-9999"];
+    for invalid in [
+        "+0",
+        "+00",
+        "#+0",
+        "#",
+        "#xyz",
+        "#9999",
+        "#18446744073709551616",
+    ] {
+        assert!(resolve_turn(&turns, invalid, |s| s).is_err(), "{invalid}");
+        assert!(
+            resolve_turn(&turns[..0], invalid, |s| s).is_err(),
+            "{invalid}"
+        );
+    }
+    assert_eq!(
+        resolve_turn(&turns, "9999", |s| s).unwrap(),
+        TurnSelection::Turn(&"turn-9999")
+    );
+}
+
+#[test]
 fn resolve_turn_supports_sequences_and_ids() {
     let turns = vec!["id-first-1111", "id-second-2222", "id-third-3333"];
     // 0 and #0

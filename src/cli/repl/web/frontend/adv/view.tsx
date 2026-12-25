@@ -54,7 +54,9 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
   const [complete, setComplete] = createSignal(false)
   const [auto, setAuto] = createSignal(false)
   const [more, setMore] = createSignal(false)
-  const [unread, setUnread] = createSignal(false)
+  const lastRead = options.bookmark?.furthest
+  const [unread, setUnread] = createSignal(lastRead !== undefined &&
+    pages.some(p => p.id === lastRead && p.turn < pages.at(-1)!.turn))
   const [rows, setRows] = createSignal<Page[]>([])
   const page = () => pos().page
   const latestTurn = () => pages[pos().total - 1].turn

@@ -6,7 +6,7 @@ import {isPlainObject,requireNonEmptyString as text,requireNonNegInt,requirePosi
 import {readJson,writeJsonAtomic} from '../shared/files.ts'
 import type {Library} from './library.ts'
 import {sheetTitle} from './protocol.ts'
-import type {Recycled,Removal,RemovalPlan,RemovalTarget,Thread,WorkTask} from './protocol.ts'
+import type {Records,Recycled,Removal,RemovalPlan,RemovalTarget,Thread,WorkTask} from './protocol.ts'
 
 export type Trash={
   board:string; revision:string; items:Recycled[]
@@ -56,7 +56,7 @@ function noteVersions(n:Thread){
 }
 
 type Snapshot={
-  lib:Library; revision:string; adopted?:string; tasks:WorkTask[]; notes:Thread[]
+  lib:Library; revision:string; adopted?:string; tasks:WorkTask[]; notes:Thread[]; records:Records
   busy:(id:string)=>boolean; uses:(sheet:string)=>boolean
 }
 
@@ -107,7 +107,8 @@ export function removalPlan(raw:unknown,s:Snapshot):RemovalPlan{
   const key=target(raw)
   if(!isPlainObject(raw)||raw.revision!==s.revision)throw Error('工作台已变化，请重新确认')
   const action=raw.action
-  if(action==='delete')return {...impact(key,s),action,revision:s.revision}
+  if(action==='delete')return {...impact(key,s),action,revision:s.revision,
+    ...(key.kind==='sheet'?{reading:s.records[key.id]?.id??null}:{})}
   if(action!=='restore'&&action!=='purge')throw Error('操作无效')
   const items=s.lib.trash?.items??[]
   const found=items.find(x=>x.kind===key.kind&&x.id===key.id)

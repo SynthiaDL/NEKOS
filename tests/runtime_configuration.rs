@@ -1,3 +1,5 @@
+#[path = "support/adv_portraits.rs"]
+mod adv_portraits;
 mod common;
 
 use common::StartupFixture;
@@ -98,6 +100,75 @@ async fn storage() -> (tempfile::TempDir, Storage) {
         .await
         .unwrap();
     (directory, storage)
+}
+
+#[tokio::test]
+async fn direction_requires_the_same_pack_and_portrait_manifest_at_both_assembly_boundaries() {
+    use nekos::components::adv::{Catalog, Failure, Settings};
+    use std::path::Path;
+
+    let fixture = common::RuntimeFixture::new();
+    let config = common::load_config(&fixture).unwrap();
+    let (dir, storage) = storage().await;
+    let assets = Path::new("tests/fixtures/config/assets");
+    let manifest = assets.join("characters/v1-internal/manifest.json");
+    let other = |cast: &Path| {
+        Catalog::load(
+            &assets.join("backgrounds/manifest.json"),
+            cast,
+            "other",
+            "Offline fixture",
+        )
+        .unwrap()
+    };
+    let portraits = adv_portraits::install(&dir.path().join("cast"), &other(&manifest));
+    let settings = Settings::new("scene".into(), Failure::Abort);
+    let mut startup = config.clone();
+    startup.adv = Some(
+        settings
+            .clone()
+            .bind(config.draft.clone())
+            .unwrap()
+            .with_direction(
+                config.draft.clone(),
+                "direction".into(),
+                Failure::Abort,
+                portraits.clone(),
+            )
+            .unwrap(),
+    );
+    let error = startup.into_unchecked().unwrap().check().err().unwrap();
+    assert!(error.to_string().contains("adv.direction"), "{error}");
+
+    let runtime = |catalog| {
+        let mut bindings = clients(&config);
+        bindings.catalog = catalog;
+        bindings.adv = Some(
+            settings
+                .clone()
+                .bind(Box::new(UncalledClient) as Box<dyn StructuredClient>)
+                .unwrap()
+                .with_direction(
+                    Box::new(UncalledClient),
+                    "direction".into(),
+                    Failure::Abort,
+                    portraits.clone(),
+                )
+                .unwrap(),
+        );
+        assemble(storage.clone(), config.clone(), bindings)
+    };
+    // Reloading the same checked values is allowed even across separate allocations.
+    assert!(runtime(other(&manifest)).is_ok());
+    let mut changed: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    assert!(changed["actors"][0]["name"].is_string());
+    changed["actors"][0]["name"] = "另一位演员".into();
+    let different_cast = dir.path().join("cast.json");
+    std::fs::write(&different_cast, changed.to_string()).unwrap();
+    for catalog in [common::catalog_fixture::catalog(), other(&different_cast)] {
+        let error = runtime(catalog).err().unwrap();
+        assert!(error.to_string().contains("adv.direction"), "{error}");
+    }
 }
 
 #[tokio::test]

@@ -6,6 +6,7 @@ type Portrait = {
   pairLeftPositions?: number[]
   groupLayer: number
   pairFrame?: Crop
+  nearFrame?: Crop
   pairMaxHeightCqw?: number
 }
 type Headroom = {
@@ -38,7 +39,9 @@ export function portraitPack(pack: PortraitCatalog) {
     if (!camera || camera === 'empty') return
     const pair = camera === 'normal' && cast.length === 2
     const lens = pack.lenses[camera === 'near' ? 'near' : pack.layouts[cast.length - 1].lens]
-    let { anchorY, crop, maxHeightCqw } = lens
+    const close = camera === 'near' ? actors.get(cast[0].id)!.nearFrame : undefined
+    let { anchorY, crop } = close ?? lens
+    let { maxHeightCqw } = lens
     if (pair) {
       for (const { id } of cast) {
         const { pairFrame, pairMaxHeightCqw } = actors.get(id)!
@@ -72,5 +75,6 @@ export async function loadContent() {
   const { portraits: layout, notice } = await response.json()
   if (typeof notice !== 'string' || !notice.trim()) throw Error('缺少作品说明')
   installPortraits(layout)
-  return notice
+  // The standalone preview has no paired state endpoint.
+  return {notice, host:response.headers.get('X-NEKOS-Host')}
 }

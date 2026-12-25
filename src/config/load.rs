@@ -9,6 +9,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod databases;
+
 pub const RUNTIME_CONFIG_VERSION: u32 = 31;
 
 #[derive(Deserialize)]
@@ -227,21 +229,7 @@ impl RuntimeConfigFile {
                 )
                 .at_file(&entry));
             }
-            let database = self.databases.get(&pack.id).ok_or_else(|| {
-                Error::InvalidConfiguration(format!("databases: missing database for {}", pack.id))
-            })?;
-            if database.as_os_str().is_empty()
-                || self
-                    .databases
-                    .values()
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .len()
-                    != self.databases.len()
-            {
-                return Err(Error::InvalidConfiguration(
-                    "databases: each content pack needs a separate database".into(),
-                ));
-            }
+            let database = databases::resolve(base, &self.databases, &pack.id)?;
             let scenes = root.join(&pack.scenes);
             if !scenes.is_dir() {
                 return Err(Error::InvalidConfiguration(format!(
@@ -290,7 +278,7 @@ impl RuntimeConfigFile {
                 .map_err(planning_error)?;
             let options = options.resolve(options_base).map_err(options_error)?;
             let config = StartupConfig::new(
-                base.join(database),
+                database,
                 scenes,
                 catalog.clone(),
                 self.workflow

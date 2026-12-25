@@ -11,6 +11,7 @@ import { loadPreview } from './design/brief.ts'
 import { addQuestion, threads, context, respond } from './board/notes.ts'
 import { boardReplies } from './board/codex.ts'
 import { workroom, importTrial } from './board/work.ts'
+import { claimDirectory, DirectoryBusy, pageOwner } from './board/ownership.ts'
 import { master } from './board/paint.ts'
 import { readJson, sameFile } from './shared/files.ts'
 import { listenLocal, localAddress, type PreviewAsset } from '../../scripts/preview-server.ts'
@@ -19,7 +20,20 @@ import { isPlainObject, resolveSafeRelativePath } from './contracts/manifest-bou
 export async function serveBoard(root: string, port = 0,
   runner: Parameters<typeof boardReplies>[2] = 'codex',
   options: Parameters<typeof workroom>[2] = {}) {
-  root = path.resolve(root)
+  root = fs.realpathSync(root)
+  const release = await claimDirectory(root)
+  try {
+    return await startBoard(root, port, runner, options, release)
+  } catch (error) {
+    release()
+    throw error
+  }
+}
+
+async function startBoard(root: string, port: number, runner: Parameters<typeof boardReplies>[2],
+  options: Parameters<typeof workroom>[2], release: () => void) {
+  const owner = pageOwner()
+  let closing: Promise<void> | undefined
   const lib = openLibrary(root)
   const replies = boardReplies(root, lib, runner)
   const room = workroom(root, lib, { ...options, runner },replies)
@@ -31,6 +45,7 @@ export async function serveBoard(root: string, port = 0,
     ['/ui.css', ['text/css', app.get('ui.css')!]],
   ])
   const server = createServer(async (req, res) => {
+    if (closing || !server.listening) return res.writeHead(503).end()
     const host = '127.0.0.1:' + localAddress(server).port
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -39,10 +54,29 @@ export async function serveBoard(root: string, port = 0,
     if (!req.url || req.headers.host !== host || (req.headers.origin && req.headers.origin !== 'http://' + host))
       return res.writeHead(403).end()
     const json = (obj: unknown, status = 200) => res.writeHead(status, {'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(obj))
+    const token = typeof req.headers['x-page'] === 'string' ? req.headers['x-page'] : undefined
+    const inactive = () => {
+      res.setHeader('X-Page-Inactive','1')
+      const challenge=owner.challenge()
+      if(challenge)res.setHeader('X-Replace',challenge)
+      return json({error:'请先在此页面接管工作台。'},req.method==='GET'?200:409)
+    }
     try {
+      if (req.method === 'POST' && (req.url === '/enter' || req.url === '/leave')) {
+        if (req.headers.origin !== 'http://' + host || req.headers['x-workbench'] !== 'page')
+          return res.writeHead(403).end()
+        if (req.url === '/leave') {
+          owner.release(token)
+          return res.writeHead(204).end()
+        }
+        const replace = req.headers['x-replace']
+        const grant = owner.claim(typeof replace === 'string' ? replace : undefined)
+        if (!grant.token) return json(grant)
+        return json({token:grant.token, library:{id:lib.id,name:lib.name,...room.status(),
+          path:path.relative(process.cwd(),root).replaceAll('\\','/') || '.'}})
+      }
       if (req.method === 'GET') {
-        if (req.url === '/board') return json({ id: lib.id, name: lib.name, ...room.status(),
-          path: path.relative(process.cwd(), root).replaceAll('\\', '/') || '.' })
+        if (req.headers['x-board'] === lib.id && !owner.holds(token)) return inactive()
         if (req.url === '/work' && req.headers['x-board'] === lib.id) return json(room.status())
         if (req.url === '/snapshot' && req.headers['x-board'] === lib.id) return json({work:room.status(),notes:replies.list()})
         if (req.url === '/notes' && req.headers['x-board'] === lib.id) return json(replies.list())
@@ -82,6 +116,7 @@ export async function serveBoard(root: string, port = 0,
       if (req.method === 'POST' && ['/ask','/codex','/cancel','/create','/brief','/record','/stop','/mix','/adopt','/rename','/save-direct','/removal-plan','/remove'].includes(req.url)) {
         if (req.headers.origin !== 'http://' + host || req.headers['content-type'] !== 'application/json' ||
             req.headers['x-board'] !== lib.id) return res.writeHead(403).end()
+        if (!owner.holds(token)) return inactive()
         const chunks = []
         let size = 0
         for await (const chunk of req) {
@@ -90,6 +125,8 @@ export async function serveBoard(root: string, port = 0,
           if (size > max) return res.writeHead(413).end()
           chunks.push(chunk)
         }
+        // A takeover can happen while the body is still arriving.
+        if (closing || !server.listening || !owner.holds(token)) return inactive()
         const raw = JSON.parse(Buffer.concat(chunks).toString('utf8'))
         if (req.url === '/removal-plan') return json(room.previewRemoval(raw))
         if (req.url === '/remove') return json({work:room.remove(raw),notes:replies.list()})
@@ -122,10 +159,14 @@ export async function serveBoard(root: string, port = 0,
     }
   })
   const url = await listenLocal(server, port)
-  const close = () => Promise.all([replies.close(), room.close()])
-  server.once('close', () => void close())
+  const close = () => closing ??= Promise.allSettled([replies.close(), room.close()])
+    .then(results => {
+      for (const result of results) if (result.status === 'rejected') throw result.reason
+    }).finally(release)
+  server.once('close', () => { void close().catch(error=>console.error('工作台关闭失败',error)) })
   return { server, url, shutdown: async () => {
     server.close()
+    server.closeAllConnections()
     await close()
   } }
 }
@@ -167,6 +208,7 @@ async function main([cmd, ...rest]: string[]) {
   list <目录>                     列出问题及回复
   read <目录> <问题ID>            读取本次提问的图片路径、局部图与原图位置
   reply <目录> <问题ID> "回复" [图号,x,y[,宽,高] ...]
+每个目录只允许一个写入者。导入、补存和回复前请先停服。页面可明确接管，进行中的任务继续执行。
 来源可为工作台素材清单 board.json 或含 manifest.json 的角色目录。已有工作台只打开，不重新导入。Ctrl+C 退出。
 位置使用对应图左上角起算的像素。可在不同图片上分别标注。
 网页确认询问、试画或生成才发送选定材料并消耗额度。试画与图层合成需要本机 GIMP。采用只更新工作底稿。`)
@@ -199,7 +241,24 @@ async function main([cmd, ...rest]: string[]) {
     return
   }
   if (!folder) throw Error('请给出工作台目录')
-  const root = path.resolve(folder)
+  const root = fs.realpathSync(folder)
+  if (cmd === 'list' && !args.length) return console.log(JSON.stringify(threads(root, openLibrary(root)), null, 2))
+  if (!['read','reply','import-trial','bind-preview'].includes(cmd)) throw Error('命令或参数无效，请用 --help 查看用法')
+  const release = await claimDirectory(root).catch(error => {
+    if (cmd === 'read' && error instanceof DirectoryBusy) return undefined
+    throw error
+  })
+  try {
+    if (cmd === 'read' && args.length === 1)
+      return console.log(JSON.stringify(context(root, openLibrary(root), args[0], !!release), null, 2))
+    if (!release) throw Error('read 需要问题编号')
+    await writeBoard(cmd,root,args)
+  } finally {
+    release?.()
+  }
+}
+
+async function writeBoard(cmd:string,root:string,args:string[]) {
   const lib = openLibrary(root)
   if (cmd === 'bind-preview' && args.length === 2) {
     const source = sourceSheet(lib,args[0])
@@ -220,9 +279,6 @@ async function main([cmd, ...rest]: string[]) {
     console.log('已追加分层试画',id)
     return
   }
-  if (cmd === 'list' && !args.length) return console.log(JSON.stringify(threads(root, lib), null, 2))
-  if (cmd === 'read' && args.length === 1)
-    return console.log(JSON.stringify(context(root, lib, args[0]), null, 2))
   if (cmd === 'reply' && args.length >= 2) {
     const [id, text, ...points] = args
     const marks = points.map(p => {

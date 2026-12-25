@@ -371,8 +371,12 @@ impl<'a> AttemptTrace<'a> {
     ) -> Result<()> {
         let payload = notice.payload(replayed).to_string();
         self.context_warnings.push(notice);
-        self.record_local_stage(LocalDiagnosticStage::ContextWarning, "context_guard", payload)
-            .await
+        self.record_local_stage(
+            LocalDiagnosticStage::ContextWarning,
+            "context_guard",
+            payload,
+        )
+        .await
     }
 
     pub(super) async fn review_result<T>(
@@ -396,9 +400,19 @@ impl<'a> AttemptTrace<'a> {
 
     /// Account every completed branch before choosing which failure to propagate.
     pub(super) async fn capture<T>(&mut self, stage: &str, result: Result<T>) -> Result<T> {
-        let Err(mut error) = result else {
-            return result;
-        };
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => Err(self.capture_error(stage, error).await?),
+        }
+    }
+
+    /// Only the returned model failure may be handled by an optional stage.
+    /// Propagate a persistence failure before any fallback decision.
+    pub(super) async fn capture_error(
+        &mut self,
+        stage: &str,
+        mut error: crate::Error,
+    ) -> Result<crate::Error> {
         self.record_context_limit_error(stage, &error).await?;
         if let Some(nekos_inference::Error::ContextLimit(ctx)) =
             error.downcast_mut::<nekos_inference::Error>()
@@ -406,7 +420,7 @@ impl<'a> AttemptTrace<'a> {
             ctx.stage_record = None;
             ctx.recorded_attempt = Some(self.attempt_id.to_owned());
         }
-        Err(error)
+        Ok(error)
     }
 
     pub(super) async fn record_context_limit_error(

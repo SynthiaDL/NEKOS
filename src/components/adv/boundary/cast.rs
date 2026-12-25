@@ -12,7 +12,7 @@ use super::{Catalog, Checked, Unchecked};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Actor {
     pub(super) id: String,
@@ -24,41 +24,43 @@ pub(super) struct Actor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pair_frame: Option<Crop>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    near_frame: Option<Crop>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pair_max_height_cqw: Option<f64>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Layout {
     positions: Vec<u8>,
     pub(super) lens: String,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Canvas {
     width: u32,
     height: u32,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Motion {
     enter_cqw: f64,
     exit_cqw: f64,
     lift_cqh: f64,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Pair {
     chin_y: u32,
     clearance_px: f64,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Balance {
     height_pct: f64,
     width_pct: f64,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Room {
     min_px: f64,
@@ -67,13 +69,13 @@ struct Room {
     #[serde(skip_serializing_if = "Option::is_none")]
     balance: Option<Balance>,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Crop {
     anchor_y: u32,
     crop: u32,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Lens {
     anchor_y: u32,
@@ -83,7 +85,7 @@ struct Lens {
     glance_cqw: f64,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Cast<State = Checked> {
     #[serde(skip)]
@@ -184,6 +186,12 @@ impl Cast<Unchecked> {
                 || a.pair_left_positions.is_some_and(|xs| !positions(&xs))
                 || a.pair_max_height_cqw
                     .is_some_and(|v| v <= 0.0 || v > base.max_height_cqw)
+                || a.near_frame.as_ref().is_some_and(|p| {
+                    p.crop == 0
+                        || p.anchor_y
+                            .checked_add(p.crop)
+                            .is_none_or(|end| end > height)
+                })
                 || a.pair_frame.as_ref().is_some_and(|p| {
                     p.anchor_y >= base.anchor_y
                         || p.anchor_y
@@ -238,7 +246,11 @@ pub enum Installation {
 }
 
 // This local edition is never linked into the binary or exposed by the public asset server.
-pub struct Portraits(BTreeMap<String, Vec<u8>>);
+pub struct Portraits {
+    pack: String,
+    cast: Arc<Cast>,
+    images: BTreeMap<String, Vec<u8>>,
+}
 
 impl Portraits {
     pub fn read(catalog: &Catalog, dir: &Path, mode: Installation) -> Result<Option<Arc<Self>>> {
@@ -283,10 +295,17 @@ impl Portraits {
                 catalog.cast.actors.len()
             )));
         }
-        Ok(Some(Arc::new(Self(images))))
+        Ok(Some(Arc::new(Self {
+            pack: catalog.id().to_owned(),
+            cast: catalog.cast.clone(),
+            images,
+        })))
+    }
+    pub(crate) fn matches_catalog(&self, catalog: &Catalog) -> bool {
+        self.pack == catalog.id() && self.cast == catalog.cast
     }
     pub fn get(&self, id: &str) -> Option<&[u8]> {
-        self.0.get(id).map(Vec::as_slice)
+        self.images.get(id).map(Vec::as_slice)
     }
 }
 

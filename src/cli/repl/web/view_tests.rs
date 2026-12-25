@@ -4,6 +4,25 @@ use nekos::components::context::TranscriptTurn;
 use nekos_contracts::persistence::{ArchivedTurn, Session};
 
 impl Published {
+    pub(in crate::cli::repl::web) fn set_retry(&mut self, input: &str, options: bool) {
+        let boundary = self.story.as_ref().unwrap().session.boundary();
+        let request_id = "not-sent".into();
+        let action = if options {
+            RetryableAction::Options {
+                boundary,
+                hint: Some(input.into()),
+                request_id,
+            }
+        } else {
+            RetryableAction::Turn {
+                boundary,
+                input: input.into(),
+                request_id,
+            }
+        };
+        self.retry = Some(Retry::new(&action, None));
+    }
+
     pub(in crate::cli::repl::web) fn fixture() -> Self {
         let mut transcript = Vec::new();
         for seq in 1..=16u64 {
@@ -183,9 +202,7 @@ fn accepted_reply_uses_the_resolved_player_input_only() {
         let command = Command::parse(raw).unwrap();
         assert_eq!(published.player_input(&command), expected, "{raw}");
     }
-    published.retry = Some(Retry::Turn {
-        input: "[递杯子]".into(),
-    });
+    published.set_retry("[递杯子]", false);
     assert_eq!(published.player_input(&Command::Retry), Some("[递杯子]"));
 }
 
@@ -198,25 +215,39 @@ fn retry_preview_distinguishes_options_and_blank_turns() {
     };
     let mut published = Published::empty(crate::catalog_fixture::catalog());
     assert!(!published.requests_options(&Command::Retry));
-    published.retry = Some(Retry::from(&RetryableAction::Options {
+    let first = Uuid::now_v7();
+    let action = RetryableAction::Options {
         boundary: boundary.clone(),
         hint: Some("一起散步".into()),
         request_id: "not-sent".into(),
-    }));
+    };
+    published.retry = Some(Retry::new(&action, Some((&published, first))));
     assert!(published.requests_options(&Command::Retry));
     assert_eq!(published.player_input(&Command::Retry), None);
     assert_eq!(
         json!(published.retry),
-        json!({"kind":"options", "input":"一起散步"})
+        json!({"kind":"options", "input":"一起散步", "origin":first})
     );
-    published.retry = Some(Retry::from(&RetryableAction::Turn {
+    assert_eq!(
+        published.retry_origin(&Command::AdvRetry(Some("0".into()))),
+        None
+    );
+    published.retry = Some(Retry::new(&action, Some((&published, Uuid::now_v7()))));
+    assert_eq!(published.retry_origin(&Command::Retry), Some(first));
+    let second = Uuid::now_v7();
+    let turn = RetryableAction::Turn {
         boundary,
         input: String::new(),
-        request_id: "not-sent".into(),
-    }));
+        request_id: "other-request".into(),
+    };
+    published.retry = Some(Retry::new(&turn, Some((&published, second))));
     assert!(!published.requests_options(&Command::Retry));
     assert_eq!(published.player_input(&Command::Retry), None);
-    assert_eq!(json!(published.retry), json!({"kind":"turn", "input":""}));
+    assert_eq!(
+        json!(published.retry),
+        json!({"kind":"turn", "input":"", "origin":second})
+    );
+    assert_eq!(published.retry_origin(&Command::Retry), Some(second));
 }
 
 #[tokio::test]

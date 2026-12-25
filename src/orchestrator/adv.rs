@@ -162,11 +162,23 @@ impl Completion {
                     .await?;
                 Ok(Ok((raw.value, schema)))
             }
-            Err(error) => {
-                let error = crate::Error::from(error);
-                if super::find_context_limit_error(&error).is_some() {
-                    trace.record_context_limit_error(&stage, &error).await?;
-                } else {
+            Err(mut error) => {
+                // A local rejection carries its own receipt. A provider refusal
+                // without one still needs the failed request's dynamic input.
+                let needs_error_stage = match &mut error {
+                    nekos_inference::Error::ContextLimit(ctx) => {
+                        if let Some(receipt) = &mut ctx.stage_record {
+                            receipt.input.get_or_insert_with(|| input.clone());
+                            false
+                        } else {
+                            ctx.recorded_attempt.is_none()
+                                && ctx.source
+                                    == nekos_inference::ContextLimitSource::ProviderReported
+                        }
+                    }
+                    _ => true,
+                };
+                if needs_error_stage {
                     trace
                         .record_error_stage(
                             &format!("{stage}_error"),
@@ -177,7 +189,7 @@ impl Completion {
                         )
                         .await?;
                 }
-                Ok(Err(error))
+                Ok(Err(trace.capture_error(&stage, error.into()).await?))
             }
         }
     }

@@ -14,7 +14,7 @@ type MockAPI = {
   client: Client; resets: number
   command(body: Command): Reply
   cancel(body: {id:string}): Reply
-  status(id: string | undefined): string | null | Response
+  status(id: string | undefined): string | {status:'completed', retryOf:string} | null | Response
   history(headers: Record<string,string>): Reply
 }
 
@@ -36,7 +36,7 @@ function fixture(t: TestContext, published?: (client: Client, change: Change) =>
     else globalThis.EventSource = saved
   })
   const state = {
-    version:'v1', active:null as Active | null, retry:null as {kind:string; input:string} | null, roster:[], last:{},
+    version:'v1', active:null as Active | null, retry:null as {kind:string; input:string; origin:string} | null, roster:[], last:{},
     session:{id:'A',scene:null,player:'店长',count:0,time:'09:00',options:null}
   }
   const changes: Change[] = [], commands: Command[] = [], checks: (string|undefined)[] = []
@@ -45,7 +45,7 @@ function fixture(t: TestContext, published?: (client: Client, change: Change) =>
     client:createClient((_data, change)=>{
       changes.push(change)
       published?.(api.client, change)
-    },()=>api.resets++),
+    },()=>api.resets++,'fixture-host'),
     command:({id})=>Response.json({accepted:id}),
     cancel:()=>Response.json({}),
     status:()=>null,
@@ -57,7 +57,8 @@ function fixture(t: TestContext, published?: (client: Client, change: Change) =>
       checks.push(id)
       const status = api.status(id)
       if(status instanceof Response) return status
-      return Response.json({...state,receipt:status ? {id,status}:null})
+      const receipt = typeof status === 'string' ? {id,status} : status && {id,...status}
+      return Response.json({...state,receipt},{headers:{'X-NEKOS-Host':'fixture-host'}})
     }
     if(url==='/api/history') return api.history(init.headers)
     if(url==='/api/cancel') return api.cancel(JSON.parse(init.body))
@@ -285,24 +286,95 @@ test('取消后通过按钮重试只清理原封不动的关联草稿',async t=>
     f.command=({id})=>{
       f.state.version=id
       f.state.last={id,status:'cancelled'}
-      f.state.retry={kind:'turn',input:'原稿'}
+      f.state.retry={kind:'turn',input:'原稿',origin:id}
       f.status=()=>'cancelled'
       return Response.json({accepted:id})
     }
     await c.execute(c.draft(),false,true)
     await c.sync()
     assert.equal(c.draft(),'原稿')
+    const origin=f.commands.at(-1)!.id
     if(edited)c.setDraft('新稿')
     f.command=({id})=>{
       f.state.version=id
       f.state.last={id,status:'completed'}
       f.state.retry=null
-      f.status=()=>'completed'
+      f.status=()=>({status:'completed',retryOf:origin})
       return Response.json({accepted:id})
     }
     await c.execute(':retry')
     await c.sync()
     assert.equal(c.draft(),edited?'新稿':'')
+  }
+})
+
+test('无关命令失败或上次重试取消，都不能把原重试对象改绑到新草稿',async t=>{
+  const f=fixture(t), c=f.client
+  await c.sync()
+  for(const fromDraft of [true,false]) {
+    c.setDraft('原稿')
+    await c.execute(c.draft(),false,true)
+    const origin=f.commands.at(-1)!.id
+    f.state.version=origin
+    f.state.retry={kind:'turn',input:'原稿',origin}
+    f.state.last={id:'other-tab',status:'failed'}
+    f.status=()=>'failed'
+    await c.sync()
+
+    if(fromDraft)c.setDraft(':adv-retry 0')
+    await c.execute(':adv-retry 0',false,fromDraft)
+    const unrelated=f.commands.at(-1)!.id
+    f.state.version=unrelated
+    f.state.last={id:unrelated,status:'failed'}
+    await c.sync()
+    await c.execute(':retry')
+    const cancelled=f.commands.at(-1)!.id
+    f.state.version=cancelled
+    f.state.last={id:cancelled,status:'cancelled'}
+    f.status=()=>'cancelled'
+    await c.sync()
+    assert.equal(c.draft(),fromDraft?':adv-retry 0':'原稿')
+
+    await c.execute(':retry')
+    f.state.version=f.commands.at(-1)!.id
+    f.state.last={id:f.state.version,status:'completed'}
+    f.state.retry=null
+    f.status=()=>({status:'completed',retryOf:origin})
+    await c.sync()
+    assert.equal(c.draft(),fromDraft?':adv-retry 0':'')
+  }
+})
+
+test('同文不同请求的重试不清旧稿，真正的重试回执可以晚于状态到达',async t=>{
+  const f=fixture(t), c=f.client
+  await c.sync()
+  for(const replaced of [true,false]){
+    c.setDraft('同文')
+    f.command=({id})=>Response.json({accepted:id})
+    await c.execute(c.draft(),false,true)
+    const origin=f.commands.at(-1)!.id
+    f.state.retry={kind:'turn',input:'同文',origin}
+    f.state.version=origin
+    f.state.last={id:origin,status:'failed'}
+    f.status=()=>'failed'
+    await c.sync()
+    if(replaced){
+      f.state.version='other-tab'
+      f.state.retry={kind:'turn',input:'同文',origin:'other-id'}
+      f.state.last={id:'other-id',status:'failed'}
+      await c.sync()
+    }
+    const retryOf=f.state.retry.origin
+    f.command=async({id})=>{
+      f.state.version=id
+      f.state.last={id,status:'completed'}
+      f.state.retry=null
+      await c.sync()
+      f.status=()=>({status:'completed',retryOf})
+      throw Error('response dropped')
+    }
+    await c.perform(async()=>{await c.execute(':retry')})
+    assert.equal(c.draft(),replaced?'同文':'')
   }
 })
 
@@ -427,6 +499,36 @@ test('仅统计各档非空的正文与建议方向，切档、换主控和撤�
   assert.equal(c.hasDrafts(),false)
 })
 
+test('断线期间其他页签切档并改主控，重连只恢复原档正文和同一主控的方向',async t=>{
+  const f=fixture(t), c=f.client
+  await c.sync()
+  c.setDraft('A 的正文')
+  c.setHint('店长的方向')
+  f.state.session.id='B'
+  f.state.session.player='客人'
+  f.state.version='v2'
+  await c.sync()
+  c.setHint('B 的方向')
+  f.status=()=>{throw Error('offline')}
+  await c.sync()
+  assert(!c.online())
+  f.state.session.id='A'
+  f.state.version='v4'
+  f.status=()=>null
+  await c.reconnect()
+  assert.equal(c.hint(),'')
+  assert.equal(c.draft(),'A 的正文')
+  f.state.session.id='B'
+  f.state.version='v5'
+  await c.sync()
+  assert.equal(c.hint(),'B 的方向')
+  f.state.session.id='A'
+  f.state.session.player='店长'
+  f.state.version='v6'
+  await c.sync()
+  assert.equal(c.hint(),'')
+})
+
 test('建议方向仅由匹配的成功回执清除，不误清正文或生成期间的新编辑',async t=>{
   const f=fixture(t), c=f.client
   await c.sync()
@@ -485,7 +587,7 @@ test('建议失败或取消后可重试，确认时只清除未编辑的原方�
     const {id}=f.commands.at(-1)!
     f.state.version=id
     f.state.last={id,status}
-    f.state.retry={kind:'options',input:'先吃饭'}
+    f.state.retry={kind:'options',input:'先吃饭',origin:id}
     f.status=()=>status
     await c.sync()
     assert.equal(c.hint(),'先吃饭')
@@ -498,7 +600,7 @@ test('建议失败或取消后可重试，确认时只清除未编辑的原方�
     f.state.version=retryId
     f.state.last={id:retryId,status:'completed'}
     f.state.retry=null
-    f.status=()=>'completed'
+    f.status=()=>({status:'completed',retryOf:id})
     await c.sync()
     assert.equal(c.hint(),status==='failed'?'先吃饭':'')
     assert.equal(c.hasDrafts(),status==='failed')

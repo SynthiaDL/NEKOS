@@ -39,7 +39,7 @@ pub struct Catalog {
     images: Vec<Image>,
     openings: BTreeMap<String, String>,
     files: BTreeMap<String, Arc<[u8]>>,
-    pub(super) cast: Cast,
+    pub(super) cast: Arc<Cast>,
 }
 impl std::fmt::Debug for Catalog {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -159,7 +159,7 @@ impl Catalog {
             images,
             openings: raw.scenes,
             files,
-            cast: Cast::<super::Unchecked>::read(portraits)?,
+            cast: Arc::new(Cast::<super::Unchecked>::read(portraits)?),
         }))
     }
     pub fn id(&self) -> &str {
@@ -172,7 +172,7 @@ impl Catalog {
         self.files.get(url).cloned()
     }
     pub fn portrait_layout(&self) -> &impl Serialize {
-        &self.cast
+        self.cast.as_ref()
     }
     pub(in crate::components::adv) fn images(&self) -> &[Image] {
         &self.images

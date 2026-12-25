@@ -80,7 +80,13 @@ async fn receipt_tracks_only_requested_action_across_later_updates() {
     let cookie = "paired";
     controller.access = Access::Paired(cookie.into());
     let initial = Uuid::now_v7();
-    controller.receipts.insert(initial, Receipt::Completed);
+    let origin = Uuid::now_v7();
+    controller.receipts.insert(
+        initial,
+        Receipt::Completed {
+            retry_of: Some(origin),
+        },
+    );
     let second = Uuid::now_v7();
     controller.receipts.insert(second, Receipt::Cancelled);
     controller.last = json!({"id":second, "status":"cancelled"});
@@ -88,7 +94,7 @@ async fn receipt_tracks_only_requested_action_across_later_updates() {
     let first = state_for(&mut controller, cookie, Some(initial)).await;
     assert_eq!(
         first["receipt"],
-        json!({"id": initial, "status": "completed"})
+        json!({"id": initial, "status": "completed", "retryOf":origin})
     );
     assert_eq!(first["last"]["id"], json!(second));
     for query in [None, Some(Uuid::now_v7())] {
@@ -116,9 +122,7 @@ async fn review_only_guards_commands_that_advance_the_current_branch() {
     };
     let reviewing =
         |input: &str| json!({"id":id, "version":version, "input":input, "reviewTurn":0});
-    controller.published.retry = Some(view::Retry::Turn {
-        input: String::new(),
-    });
+    controller.published.set_retry("", false);
     for input in ["普通台词", "::help", ":continue", ":choose 1", ":retry"] {
         let (job, response) = submit(&mut controller, reviewing(input));
         assert!(job.is_none(), "{input}");
@@ -136,9 +140,7 @@ async fn review_only_guards_commands_that_advance_the_current_branch() {
         serde_json::from_slice(&to_bytes(help.unwrap().into_body(), 65_536).await.unwrap())
             .unwrap();
     assert_eq!(help, json!({"help":view::HELP}));
-    controller.published.retry = Some(view::Retry::Options {
-        input: "方向".into(),
-    });
+    controller.published.set_retry("方向", true);
     for input in [
         ":retry",
         ":options",
@@ -195,7 +197,9 @@ async fn review_only_guards_commands_that_advance_the_current_branch() {
             Code::CONFLICT
         );
     }
-    controller.receipts.insert(id, Receipt::Completed);
+    controller
+        .receipts
+        .insert(id, Receipt::Completed { retry_of: None });
     let (_, duplicate) = submit(&mut controller, reviewing(":continue"));
     let duplicate: Value = serde_json::from_slice(
         &to_bytes(duplicate.unwrap().into_body(), 65_536)
@@ -274,10 +278,11 @@ async fn pairing_rate_limit_logout_dedup_and_cancel_state_machine() {
 
     // Dedup works even after published version advances; stale version is rejected.
     let op_id = Uuid::now_v7();
-    controller.receipts.insert(op_id, Receipt::Completed);
+    controller
+        .receipts
+        .insert(op_id, Receipt::Completed { retry_of: None });
     let stale_version = Uuid::now_v7();
-    let dup_body =
-        json!({"id": op_id, "version": stale_version, "input": ":continue"}).to_string();
+    let dup_body = json!({"id": op_id, "version": stale_version, "input": ":continue"}).to_string();
     let (job, resp) = send(
         &mut controller,
         Method::POST,
@@ -287,13 +292,11 @@ async fn pairing_rate_limit_logout_dedup_and_cancel_state_machine() {
     );
     assert!(job.is_none());
     let dup_json: Value =
-        serde_json::from_slice(&to_bytes(resp.unwrap().into_body(), 65536).await.unwrap())
-            .unwrap();
+        serde_json::from_slice(&to_bytes(resp.unwrap().into_body(), 65536).await.unwrap()).unwrap();
     assert_eq!(dup_json["duplicate"], json!(true));
 
     let stale_body =
-        json!({"id": Uuid::now_v7(), "version": stale_version, "input": ":continue"})
-            .to_string();
+        json!({"id": Uuid::now_v7(), "version": stale_version, "input": ":continue"}).to_string();
     let (_, stale_resp) = send(
         &mut controller,
         Method::POST,

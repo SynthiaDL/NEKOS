@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::OnceLock;
 use tokio::sync::{Barrier, Notify};
 #[path = "../support/adv_portraits.rs"]
 mod portraits;
@@ -65,6 +66,158 @@ fn binding(
         )
         .unwrap();
     (binding, calls)
+}
+
+struct Limited {
+    input: Arc<OnceLock<String>>,
+    provider_rejection: bool,
+}
+
+impl StructuredClient for Limited {
+    fn backend_name(&self) -> &'static str {
+        "fixture"
+    }
+    fn model_name(&self) -> &'static str {
+        "review"
+    }
+    fn complete(&self, request: StructuredRequest) -> CacheFuture<'_, ModelOutput<Value>> {
+        let input = request.input.text();
+        self.input.set(input.to_string()).expect("exactly one call");
+        let error = if self.provider_rejection {
+            nekos_inference::Error::ContextLimit(Box::new(
+                nekos_inference::ContextLimitError::provider_reported(
+                    self.backend_name(),
+                    self.model_name(),
+                    None,
+                    "maximum context length",
+                ),
+            ))
+        } else {
+            crate::support::rejected_context(&input, 91)
+        };
+        Box::pin(async move { Err(error) })
+    }
+}
+
+#[tokio::test]
+async fn adv_context_limits_retain_one_receipt_and_input_on_abort_and_neutral() {
+    let (dir, db) = database().await;
+    let portraits = portraits::install(dir.path(), &crate::common::catalog_fixture::catalog());
+    for (direction, stage) in [(false, "adv_selection"), (true, "adv_direction")] {
+        for failure in [Failure::Abort, Failure::Neutral] {
+            for provider_rejection in [false, true] {
+                let id = create(&db).await;
+                let input = Arc::new(OnceLock::new());
+                let client: Box<dyn StructuredClient> = Box::new(Limited {
+                    input: input.clone(),
+                    provider_rejection,
+                });
+                let binding = if direction {
+                    camera(Failure::Abort, vec![json!({"changes":[]})], None)
+                        .0
+                        .with_direction(client, "direct".into(), failure, portraits.clone())
+                        .unwrap()
+                } else {
+                    Settings::new("scene".into(), failure).bind(client).unwrap()
+                };
+                let runtime = fixture_runtime_with_adv(
+                    db.clone(),
+                    FakeWriter::successful(1),
+                    FakeReviewClient::passing(1),
+                    isolated_turn_prompts(),
+                    Some(binding),
+                )
+                .unwrap();
+                let result = runtime.run_turn(&id, "测试画面", "limit").await;
+                let attempt = db.attempts(&id).await.unwrap().remove(0);
+                let stages = db.stages(&attempt.id).await.unwrap();
+                let limits = stages
+                    .iter()
+                    .filter(|s| s.stage == "context_limit_exceeded")
+                    .collect::<Vec<_>>();
+                assert_eq!(limits.len(), 1, "{stage}, {failure:?}");
+                let payload: Value = serde_json::from_str(&limits[0].output).unwrap();
+                assert_eq!(payload["stage"], stage);
+                let error_stage = format!("{stage}_error");
+                let calls = stages
+                    .iter()
+                    .filter(|s| s.stage == stage || s.stage == error_stage)
+                    .collect::<Vec<_>>();
+                assert_eq!(calls.len(), 1, "{stage}, {failure:?}");
+                let call = calls[0];
+                assert_eq!(call.input.as_ref().unwrap(), input.get().unwrap());
+                if provider_rejection {
+                    assert_eq!(call.stage, error_stage);
+                    assert_eq!(call.usage, nekos_contracts::Usage::ZERO);
+                    assert_eq!(payload["source"], "provider_reported");
+                } else {
+                    assert_eq!(call.stage, stage);
+                    assert_eq!(call.usage.total_tokens, 96);
+                    assert_eq!(call.usage.cached_input_tokens, 5);
+                    assert_eq!(call.physical_input_tokens, Some(91));
+                    assert_eq!(call.duration_ms, 7);
+                    assert_eq!(payload["source"], "policy_threshold");
+                }
+                match failure {
+                    Failure::Abort => {
+                        let error = result.unwrap_err();
+                        let limit = nekos::orchestrator::find_context_limit_error(&error).unwrap();
+                        assert_eq!(limit.recorded_attempt.as_ref(), Some(&attempt.id));
+                        assert!(limit.stage_record.is_none());
+                        assert!(db.history(&id).await.unwrap().is_empty());
+                        assert_eq!(attempt.status.as_str(), "failed");
+                    }
+                    Failure::Neutral => {
+                        let snapshot = runtime.session_snapshot(&id).await.unwrap();
+                        let track = snapshot.adv.get(&result.unwrap().turn_id).unwrap();
+                        assert_eq!(track.backgrounds().is_some(), direction);
+                        assert!(track.frames().is_none());
+                        assert_eq!(attempt.status.as_str(), "completed");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn adv_neutral_cannot_hide_context_diagnostic_storage_failure() {
+    let (dir, db) = database().await;
+    let id = create(&db).await;
+    tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER fail_diag BEFORE INSERT ON generation_stages
+             WHEN NEW.stage = 'context_limit_exceeded'
+             BEGIN SELECT RAISE(ABORT, 'injected ADV diagnostic failure'); END;",
+        )
+        .unwrap();
+    let client: Box<dyn StructuredClient> = Box::new(Limited {
+        input: Arc::new(OnceLock::new()),
+        provider_rejection: false,
+    });
+    let runtime = fixture_runtime_with_adv(
+        db.clone(),
+        FakeWriter::successful(1),
+        FakeReviewClient::passing(1),
+        isolated_turn_prompts(),
+        Some(
+            Settings::new("scene".into(), Failure::Neutral)
+                .bind(client)
+                .unwrap(),
+        ),
+    )
+    .unwrap();
+    let error = runtime.run_turn(&id, "", "diag").await.unwrap_err();
+    assert!(format!("{error:#}").contains("injected ADV diagnostic failure"));
+    assert!(db.history(&id).await.unwrap().is_empty());
+    let attempt = db.attempts(&id).await.unwrap().remove(0);
+    assert_eq!(attempt.status.as_str(), "failed");
+    let stages = db.stages(&attempt.id).await.unwrap();
+    assert_eq!(
+        stages.iter().filter(|s| s.stage == "adv_selection").count(),
+        1
+    );
 }
 
 #[tokio::test]

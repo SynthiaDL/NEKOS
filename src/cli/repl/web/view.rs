@@ -84,22 +84,47 @@ pub(super) const HELP: &[HelpGroup] = &[
     },
 ];
 
-#[derive(serde::Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub(super) enum Retry {
-    Turn { input: String },
-    Options { input: String },
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum RetryKind {
+    Turn,
+    Options,
 }
 
-impl From<&RetryableAction> for Retry {
-    fn from(action: &RetryableAction) -> Self {
-        match action {
-            RetryableAction::Turn { input, .. } => Self::Turn {
-                input: input.clone(),
-            },
-            RetryableAction::Options { hint, .. } => Self::Options {
-                input: hint.clone().unwrap_or_default(),
-            },
+#[derive(serde::Serialize)]
+pub(super) struct Retry {
+    kind: RetryKind,
+    input: String,
+    #[serde(skip)]
+    request_id: String,
+    origin: Option<Uuid>,
+}
+
+impl Retry {
+    fn new(action: &RetryableAction, update: Option<(&Published, Uuid)>) -> Self {
+        let (kind, input, request_id) = match action {
+            RetryableAction::Turn {
+                input, request_id, ..
+            } => (RetryKind::Turn, input.as_str(), request_id),
+            RetryableAction::Options {
+                hint, request_id, ..
+            } => (
+                RetryKind::Options,
+                hint.as_deref().unwrap_or_default(),
+                request_id,
+            ),
+        };
+        // Only a new runtime request gets a new Web origin. An unrelated
+        // command or another failed retry can leave the same request in place.
+        let origin = update.and_then(|(previous, operation)| match &previous.retry {
+            Some(retry) if retry.request_id == *request_id => retry.origin,
+            _ => Some(operation),
+        });
+        Self {
+            kind,
+            input: input.to_owned(),
+            request_id: request_id.clone(),
+            origin,
         }
     }
 }
@@ -136,6 +161,7 @@ impl Published {
         P: StructuredClient + 'static,
     >(
         executor: &Executor<'_, W, C, P>,
+        update: Option<(&Self, Uuid)>,
     ) -> Result<Self> {
         let Some(id) = executor.current_session_id() else {
             return Ok(Self::empty(executor.catalog()));
@@ -147,7 +173,9 @@ impl Published {
         Ok(Self {
             version,
             info,
-            retry: executor.retryable().map(Retry::from),
+            retry: executor
+                .retryable()
+                .map(|action| Retry::new(action, update)),
             story: Some(snapshot.story),
             choices: snapshot.options,
             opening_time: snapshot.opening_time,
@@ -157,10 +185,20 @@ impl Published {
         })
     }
 
+    pub fn retry_origin(&self, command: &Command) -> Option<Uuid> {
+        match command {
+            Command::Retry => self.retry.as_ref()?.origin,
+            _ => None,
+        }
+    }
+
+    fn retry_for(&self, kind: RetryKind) -> Option<&Retry> {
+        self.retry.as_ref().filter(|retry| retry.kind == kind)
+    }
+
     pub fn requests_options(&self, command: &Command) -> bool {
         matches!(command, Command::Options(_))
-            || matches!(command, Command::Retry)
-                && matches!(self.retry, Some(Retry::Options { .. }))
+            || matches!(command, Command::Retry) && self.retry_for(RetryKind::Options).is_some()
     }
 
     // Only the submitting client receives the literal line in its acceptance
@@ -169,10 +207,7 @@ impl Published {
         let text = match command {
             Command::Turn(input) => input,
             Command::Choose { index, edit: false } => &self.choices.as_ref()?.choice(*index)?.input,
-            Command::Retry => match self.retry.as_ref()? {
-                Retry::Turn { input } => input,
-                Retry::Options { .. } => return None,
-            },
+            Command::Retry => &self.retry_for(RetryKind::Turn)?.input,
             _ => return None,
         };
         (!text.trim().is_empty()).then_some(text.as_str())
@@ -188,7 +223,7 @@ impl Published {
         let turn = review_turn?;
         let advances = match command {
             Command::Turn(_) | Command::Continue | Command::Choose { edit: false, .. } => true,
-            Command::Retry => matches!(self.retry, Some(Retry::Turn { .. })),
+            Command::Retry => self.retry_for(RetryKind::Turn).is_some(),
             _ => false,
         };
         if !advances {

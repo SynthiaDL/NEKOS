@@ -69,7 +69,7 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
   let prefer = readPreference('reader-mode') === 'adv'
   let reader: Module | undefined
   let adv: ReturnType<Module['mountReplay']> = null
-  let bookmark: Bookmark | undefined
+  let bookmark: { session: string; page: Bookmark } | undefined
   let position: TextPosition | undefined
   let suspended = false, disposed = false, retryEarlier = false
 
@@ -157,10 +157,7 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
   }
   function latest() {
     if (adv) adv.latest()
-    else {
-      bookmark = undefined
-      moveText({turn: newest()})
-    }
+    else moveText({turn: newest()})
   }
   function showText() {
     stop()
@@ -229,28 +226,34 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
     }
     if (!prefer || disposed || !client.session() || active()) return
     rememberText()
-    mount({bookmark, previous: false})
+    mount({bookmark:bookmark?.page, previous: false})
+    bookmark = undefined
   }
   function toggle() {
     prefer = !prefer
     writePreference('reader-mode', prefer ? 'adv' : 'text')
     if (prefer) void enable()
     else {
-      bookmark = adv?.bookmark()
+      const session = client.session()
+      bookmark = adv && session ? {session:session.id, page:adv.bookmark()} : undefined
       showText()
     }
   }
 
   function publish(data: HistoryPage | null, change: Change) {
     if (change === 'reset' || !data) {
-      bookmark = undefined
+      // Reconnecting may replace the history window without changing saves.
+      if (!data || bookmark?.session !== client.session()?.id) bookmark = undefined
       position = undefined
       retryEarlier = false
       setShowJump(false)
       setUnread(0)
       setWriting(false)
       setHistory(() => data ?? emptyHistory())
-      if (data && prefer && reader) mount({previous: false})
+      if (data && prefer && reader) {
+        mount({bookmark:bookmark?.page, previous: false})
+        bookmark = undefined
+      }
       else showText()
       return
     }
@@ -260,7 +263,9 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
       const row = data.turns.at(-1)!
       setHistory(draft => { draft.turns.push(row) })
       flush() // Both the playback clock and text scroll measurements use this turn.
-      bookmark = undefined
+      // Replies sent here follow the player's own input. Other tabs and
+      // text-only navigation leave the saved ADV position alone.
+      if (change === 'reply') bookmark = undefined
       if (position?.end) position = undefined
       if (reader && adv) {
         const retain = change === 'reply' && dismissedReply() === client.state()?.last.id

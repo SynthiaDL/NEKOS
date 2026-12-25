@@ -19,7 +19,7 @@ test('立绘按实际分页落位，保留画外署名，禁止越界、错位�
   assert.equal(pages.length,3)
   assert.equal(pages[2].speaker,'红豆')
   assert.equal(pages[2].motion,'step')
-  assert.equal(pages[2].actors[1].src,'https://localhost/api/adv/actors/v1-internal/vanilla.png')
+  assert.equal(pages[2].actors[1].src,'https://localhost/api/adv/actors/v1/vanilla.png')
   for(const invalid of [frames.slice(0,2),{},[cut,cut,null],
      ...[{camera:'near'},{cue:'guess'},{actors:both.slice().reverse()},{actors:[both[0]]},
       {actors:[{...both[1],id:'../secret'}]},{actors:[{...both[1],id:'absent'}]},
@@ -63,10 +63,16 @@ test('快照接受未选档和空选项，拒绝异常的取消权限与回合�
 
 test('受理和回执必须匹配原请求，区分在途与终态，拒绝未知的重试对象', () => {
   const receipt = {id:'before',status:'completed'}
-  const retry = {kind:'options',input:'看看茶具'}
+  const retry = {kind:'options',input:'看看茶具',origin:'initial'}
   const next = {...empty, receipt, retry, last:{id:'after',status:'failed'},roster:['店长']}
   assert.deepEqual(snapshot(next, 'before').receipt, receipt)
   assert.deepEqual(snapshot(next, 'before').retry, retry)
+  const success={...receipt,retryOf:'first'}
+  assert.deepEqual(snapshot({...next,receipt:success},'before').receipt,success)
+  assert.throws(()=>snapshot({...next,receipt:{...success,retryOf:'before'}},'before'),TypeError)
+  assert.throws(()=>snapshot({...next,receipt:{...success,status:'failed'}},'before'),TypeError)
+  assert.throws(()=>snapshot({...next,retry:{...retry,origin:''}},'before'),TypeError)
+  assert.throws(()=>snapshot({...next,retry:{...retry,origin:45}},'before'),TypeError)
   assert.throws(()=>snapshot(next,'after'),TypeError)
   assert.throws(()=>snapshot({...next, last:{id:'before',status:'failed'}},'before'),TypeError)
   assert.throws(()=>snapshot({...next,receipt:{...receipt,status:'active'}},'before'),TypeError)

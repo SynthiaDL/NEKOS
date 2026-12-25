@@ -1,4 +1,4 @@
-import { catalogId } from '../../scripts/adv-backgrounds.ts'
+import { catalogId } from '../../src/cli/repl/web/frontend/adv/background.ts'
 import type { Page } from '../../src/cli/repl/web/frontend/adv/story.ts'
 import { replayPages } from '../../src/cli/repl/web/frontend/adv/pages.ts'
 

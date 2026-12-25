@@ -40,7 +40,7 @@ pub struct Settings<State = Unchecked> {
     _state: State,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Checked;
 
 #[derive(Clone)]
@@ -120,8 +120,7 @@ impl<C> Binding<C> {
     }
     pub fn prepare_images(
         mut self,
-        env: &nekos_inference::backends::environment::CheckedCliEnvironment,
-        bin: &str,
+        binary: nekos_inference::backends::environment::PreparedEnvironment,
         policy: nekos_inference::ContextLimitPolicy,
     ) -> crate::config::Result<Self> {
         let paint = self.painting().ok_or_else(|| {
@@ -129,8 +128,7 @@ impl<C> Binding<C> {
         })?;
         self.image_client = Some(std::sync::Arc::new(
             nekos_inference::backends::codex_app_server::images::ImageClient::prepare(
-                env,
-                bin,
+                binary,
                 paint.model().into(),
                 paint.effort().into(),
                 policy,

@@ -771,6 +771,21 @@ fn is_bundled_release_path(rel_target: &Path) -> bool {
     {
         return true;
     }
+    if rel_target.parent() == Some(Path::new("content/nekopara/assets/characters/v1")) {
+        let name = rel_target.file_name().and_then(|s| s.to_str());
+        let manifest: serde_json::Value = serde_json::from_str(include_str!(
+            "../content/nekopara/assets/characters/v1/manifest.json"
+        ))
+        .unwrap();
+        return name == Some("manifest.json")
+            || name.and_then(|s| s.strip_suffix(".png")).is_some_and(|id| {
+                manifest["actors"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|a| a["id"] == id)
+            });
+    }
     if rel_target.starts_with("docs/user") || rel_target.starts_with("prompts") {
         return true;
     }
@@ -1638,6 +1653,8 @@ mod helper_tests {
             "content/nekopara/catalogs/drama-facets.json",
             "content/nekopara/scenes/README.md",
             "content/nekopara/scenes/la-soleil-friday.toml",
+            "content/nekopara/assets/characters/v1/shigure.png",
+            "content/nekopara/assets/characters/v1/manifest.json",
         ] {
             assert!(
                 is_bundled_release_path(Path::new(allowed)),
@@ -1652,6 +1669,7 @@ mod helper_tests {
             "docs/reference/characterization-evidence.json",
             "content/nekopara/eval/scenes/eval-shigure-bed-stance.toml",
             "content/nekopara/assets/characters/v1-internal/shigure.png",
+            "content/nekopara/assets/characters/v1/extra.png",
             "content/nekopara/authoring/la-soleil.md",
             "src/lib.rs",
             "contracts/Cargo.toml",

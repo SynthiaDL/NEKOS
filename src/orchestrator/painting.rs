@@ -200,9 +200,22 @@ impl Queue {
     }
 }
 
+enum Permit {
+    CheckingCache,
+    Waiting(oneshot::Sender<bool>),
+    Decided,
+}
+
+struct Running {
+    session: String,
+    stop: CancellationToken,
+    forecast: bool,
+    permit: Permit,
+}
+
 struct Scheduler {
     pending: VecDeque<Request>,
-    running: BTreeMap<Uuid, (String, CancellationToken)>,
+    running: BTreeMap<Uuid, Running>,
     spent: usize,
     forecasts: usize,
 }
@@ -245,6 +258,46 @@ impl Scheduler {
             .unwrap_or(0);
         self.pending.remove(index)
     }
+
+    fn grant_permits(&mut self, policy: &Policy<Checked>) {
+        // Cache checks run in parallel. Keep a slot for each arrival until we
+        // know whether it needs an attempt. A hit or a lost lease never spends it.
+        let checking = self
+            .running
+            .values()
+            .filter(|job| {
+                !job.forecast
+                    && !job.stop.is_cancelled()
+                    && matches!(job.permit, Permit::CheckingCache)
+            })
+            .count();
+        for (forecast, reserve) in [(false, 0), (true, checking)] {
+            for job in self
+                .running
+                .values_mut()
+                .filter(|job| job.forecast == forecast)
+            {
+                if !matches!(job.permit, Permit::Waiting(_)) {
+                    continue;
+                }
+                let remaining = policy.budget().get() - self.spent;
+                let allowed = !job.stop.is_cancelled()
+                    && remaining > 0
+                    && (!forecast || self.forecasts < policy.forecast_budget().get());
+                if allowed && remaining <= reserve {
+                    continue;
+                }
+                if let Permit::Waiting(reply) = std::mem::replace(&mut job.permit, Permit::Decided)
+                    && reply.send(allowed).is_ok()
+                    && allowed
+                {
+                    self.spent += 1;
+                    self.forecasts += usize::from(forecast);
+                }
+            }
+        }
+    }
+
     fn clear(&mut self, session: Option<&str>, status: &mut States) {
         self.pending.retain(|r| {
             if session.is_none_or(|s| s == r.owner.session_id()) {
@@ -254,9 +307,9 @@ impl Scheduler {
                 true
             }
         });
-        for (owner, stop) in self.running.values() {
-            if session.is_none_or(|s| s == owner) {
-                stop.cancel();
+        for job in self.running.values() {
+            if session.is_none_or(|s| s == job.session) {
+                job.stop.cancel();
             }
         }
     }
@@ -280,7 +333,7 @@ impl Worker {
             forecasts: 0,
         };
         let (permit_tx, mut reservations) =
-            mpsc::channel::<(bool, oneshot::Sender<bool>)>(policy.concurrency().get());
+            mpsc::channel::<(Uuid, oneshot::Sender<bool>)>(policy.concurrency().get());
         let mut closing = None;
         let mut draining: Vec<(String, oneshot::Sender<()>)> = Vec::new();
         loop {
@@ -289,9 +342,15 @@ impl Worker {
             {
                 let id = req.job.id();
                 let stop = CancellationToken::new();
-                scheduler
-                    .running
-                    .insert(id, (req.owner.session_id().to_owned(), stop.clone()));
+                scheduler.running.insert(
+                    id,
+                    Running {
+                        session: req.owner.session_id().to_owned(),
+                        stop: stop.clone(),
+                        forecast: req.job.predicted(),
+                        permit: Permit::CheckingCache,
+                    },
+                );
                 let worker = self.clone();
                 let reserve = permit_tx.clone();
                 let task = tasks.spawn(async move {
@@ -305,12 +364,13 @@ impl Worker {
                 });
                 owners.insert(task.id(), id);
             }
+            scheduler.grant_permits(policy);
             let mut index = 0;
             while index < draining.len() {
                 if scheduler
                     .running
                     .values()
-                    .any(|(owner, _)| owner == &draining[index].0)
+                    .any(|job| job.session == draining[index].0)
                 {
                     index += 1;
                 } else {
@@ -343,12 +403,9 @@ impl Worker {
                         closing=Some(if let Some(Command::Shutdown(done))=command{Some(done)}else{None});
                     }
                 },
-                Some((forecast,reply))=reservations.recv()=>{
-                    let allowed=closing.is_none() && scheduler.spent<policy.budget().get() &&
-                        (!forecast || scheduler.forecasts<policy.forecast_budget().get());
-                    if reply.send(allowed).is_ok() && allowed{
-                        scheduler.spent+=1;
-                        scheduler.forecasts+=usize::from(forecast);
+                Some((id,reply))=reservations.recv()=>{
+                    if let Some(job)=scheduler.running.get_mut(&id) {
+                        job.permit=Permit::Waiting(reply);
                     }
                 }
                 Some(result)=tasks.join_next_with_id()=>{
@@ -375,7 +432,7 @@ impl Worker {
         &self,
         req: Request,
         stop: &CancellationToken,
-        permits: mpsc::Sender<(bool, oneshot::Sender<bool>)>,
+        permits: mpsc::Sender<(Uuid, oneshot::Sender<bool>)>,
     ) -> Result<ImageState> {
         let id = req.job.id();
         let cache = self.cache.clone();
@@ -401,11 +458,15 @@ impl Worker {
             }
             let (tx, rx) = oneshot::channel();
             permits
-                .send((req.job.predicted(), tx))
+                .send((id, tx))
                 .await
                 .map_err(|_| anyhow::anyhow!("image queue stopped"))?;
             if !rx.await? {
-                return Ok(ImageState::Limited);
+                return Ok(if stop.is_cancelled() {
+                    ImageState::Cancelled
+                } else {
+                    ImageState::Limited
+                });
             }
             self.mark(id, ImageState::Generating);
             let attempt = Uuid::now_v7().to_string();
@@ -531,3 +592,7 @@ impl Worker {
         Ok((state, safe))
     }
 }
+
+#[cfg(test)]
+#[path = "painting_tests.rs"]
+mod tests;

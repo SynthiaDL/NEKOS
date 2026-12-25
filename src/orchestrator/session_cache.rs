@@ -123,18 +123,17 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         foreground: &mut super::ForegroundSession,
         player: &str,
     ) -> Result<()> {
-        let session = foreground.session_id();
-        foreground.checked_owner(&self.storage)?;
-        if self.storage.get_session(session).await?.player_character != player {
-            self.release_images(session).await;
-            foreground.drain_prewarm().await;
-            foreground.lanes.reset().await;
-        }
         let owner = foreground.checked_owner(&self.storage)?;
         let session = owner.session_id();
+        let Some(change) = self.storage.prepare_player_change(session, player).await? else {
+            return Ok(());
+        };
+        self.release_images(session).await;
+        foreground.drain_prewarm().await;
+        foreground.lanes.reset().await;
         let slot = &mut foreground.cache.current;
         let cached = slot.take_if(|view| view.story.session.id == session);
-        self.storage.set_player_character(session, player).await?;
+        change.apply().await?;
         if let Some(mut view) = cached {
             let updated = self.storage.get_session(session).await?;
             if updated.last_turn_id == view.story.session.last_turn_id {

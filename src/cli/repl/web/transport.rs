@@ -4,7 +4,7 @@ use axum::{
     Router,
     body::Bytes,
     extract::State,
-    http::{HeaderMap, Method, StatusCode, Uri, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
 use hyper_util::{
@@ -90,9 +90,15 @@ impl Service {
     }
 
     pub(super) async fn listen(self, tx: mpsc::Sender<Message>, catalog: WebAssets) -> Result<()> {
+        // The public catalog is immutable for the lifetime of this listener.
+        // Its identity is independent of session switches and pairing secrets.
+        let instance = HeaderValue::from_str(&uuid::Uuid::now_v7().to_string())?;
         let app = Router::new()
             .fallback(dispatch)
-            .layer(axum::middleware::from_fn(limit_body_time))
+            .layer(axum::middleware::from_fn_with_state(
+                instance,
+                limit_body_time,
+            ))
             .with_state((tx, self.host, catalog));
         let mut tasks = JoinSet::new();
         loop {
@@ -209,11 +215,13 @@ async fn dispatch(
 // Bound body reads separately so slow uploads cannot occupy every connection.
 // Long-running commands and SSE responses are outside this deadline.
 async fn limit_body_time(
+    State(instance): State<HeaderValue>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
     let (parts, body) = request.into_parts();
-    let response = match tokio::time::timeout(
+    let identifies_content = matches!(parts.uri.path(), "/content.json" | "/api/state");
+    let mut response = match tokio::time::timeout(
         Duration::from_secs(10),
         axum::body::to_bytes(body, 65536),
     )
@@ -226,6 +234,9 @@ async fn limit_body_time(
         Ok(Err(_)) => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
         Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
     };
+    if identifies_content && response.status().is_success() {
+        response.headers_mut().insert("x-nekos-host", instance);
+    }
     apply_security_headers(response)
 }
 
