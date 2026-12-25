@@ -2,7 +2,12 @@ import { actorTracks, frameAt, type Page } from './story.ts'
 import { portraits } from './portraits.ts'
 import type { IdleStage } from './idle.ts'
 
-type Preload = Map<string, HTMLImageElement>
+export type StageImages = {
+  upcoming: Map<string, HTMLImageElement>
+  lastPublic?: HTMLImageElement
+}
+
+const backgroundLookahead = 4
 
 function image(src: string) {
   const el = new Image()
@@ -18,9 +23,10 @@ function image(src: string) {
     if (el.classList.contains('adv-bg') && previous?.classList.contains('adv-out') &&
         (!loaded || el.style.opacity === '1')) previous.remove()
   }
-  el.onload = () => settle(true)
-  el.onerror = () => settle(false)
   el.src = src
+  // A load event can precede decoding. Keep the outgoing background in
+  // place until pixels are ready, including on a jump without a preload.
+  el.decode().then(() => settle(true), () => settle(false))
   return el
 }
 
@@ -28,16 +34,17 @@ function images(art: HTMLElement) {
   return Array.from(art.children, el => (el.firstElementChild ?? el) as HTMLImageElement)
 }
 
-export function renderStage(art: HTMLElement, previous: Page, page: Page, preload: Preload, animation?: IdleStage) {
+export function renderStage(art: HTMLElement, previous: Page, page: Page, preload: StageImages, animation?: IdleStage) {
   // Keep a decoded node when two adjacent pages use the same asset, even
   // when the HTTP server sends Cache-Control: no-store.
   const old = images(art)
   const current = new Map(old.filter(el => !el.dataset.failed).map(el => [el.src, el]))
   function take(src: string, cls: string) {
-    const pending = preload.get(src)
+    const pending = preload.lastPublic?.src === src ? preload.lastPublic : preload.upcoming.get(src)
     const el = current.get(src) ?? (pending?.dataset.failed ? undefined : pending) ?? image(src)
     current.delete(src)
-    preload.delete(src)
+    preload.upcoming.delete(src)
+    if (el === preload.lastPublic) preload.lastPublic = undefined
     el.className = cls
     el.style.opacity = '1'
     return el
@@ -48,8 +55,11 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
   if (bg) bg.dataset.camera = page.camera ?? 'full'
   // Never carry a private location across a scene change, even during a slow load.
   const displayed = old.reverse().find(el => el.classList.contains('adv-bg') && !el.hidden)
-  const from = !bg?.dataset.private && displayed && !displayed.dataset.private && displayed.src !== bg?.src && (bg || page.motion === 'fade')
-    ? take(displayed.src, 'adv-bg adv-out') : null
+  const outgoing = displayed && !displayed.dataset.private && displayed !== bg ? displayed : null
+  const from = !bg?.dataset.private && outgoing && (bg || page.motion === 'fade')
+    ? take(outgoing.src, 'adv-bg adv-out') : null
+  // Back and A → B → A can reuse this node after the transition removes it.
+  if (outgoing) preload.lastPublic = outgoing
   if (from) layer.append(from)
   if (bg) layer.append(bg)
   // A new shot cuts away from the old group. Only a physical exit travels off screen.
@@ -107,17 +117,27 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
   }
 }
 
-export function prepareStage(art: HTMLElement, previous: Page, page: Page, future: Page | undefined, preload: Preload, animation?: IdleStage) {
-  const paint = renderStage(art, previous, page, preload, animation)
-  preload.clear()
-  if (future) {
-    const current = new Set(images(art).map(el => el.src))
-    for (const src of [future.background, ...future.actors.map(a => a.src)]) {
-      if (!src || current.has(src) || preload.has(src)) continue
-      const img = image(src)
-      preload.set(src, img)
-      img.decode().catch(() => {})
-    }
+// Give the next scene several lines to load, even when the intervening
+// pages share the current background. Bound the scan on long histories.
+function nextBackground(pages: readonly Page[], index: number) {
+  const end = Math.min(pages.length - 1, index + backgroundLookahead)
+  for (let i = index + 1; i <= end; i++) {
+    const { background } = pages[i]
+    if (background && background !== pages[index].background) return background
   }
+}
+
+export function prepareStage(art: HTMLElement, pages: readonly Page[], index: number, preload: StageImages, animation?: IdleStage) {
+  const page = pages[index]
+  const paint = renderStage(art, pages[index - 1] ?? page, page, preload, animation)
+  const wanted = new Set<string>()
+  const background = nextBackground(pages, index)
+  if (background && background !== preload.lastPublic?.src) wanted.add(background)
+  for (const actor of pages[index + 1]?.actors ?? []) wanted.add(actor.src)
+  for (const el of images(art)) wanted.delete(el.src)
+
+  const { upcoming } = preload
+  for (const src of upcoming.keys()) if (!wanted.has(src)) upcoming.delete(src)
+  for (const src of wanted) if (!upcoming.has(src)) upcoming.set(src, image(src))
   return paint
 }

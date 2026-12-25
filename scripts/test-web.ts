@@ -671,7 +671,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  assert.ok((await hint()).includes('暂不可用'));
  await screenshot('mobile-missing');
  await page.evaluate(()=>document.querySelector<HTMLButtonElement>('#adv [data-action=replay]')!.click());
- await until(c=>(document.querySelector<HTMLImageElement>('#adv .adv-bg[data-private]')?.naturalWidth??0)>0&&c.adv.dataset.complete==='true');
+ await until(c=>!!document.querySelector('#adv .adv-bg[data-private]:not([hidden])')&&c.adv.dataset.complete==='true');
  const generated=await page.evaluate(()=>new URL(document.querySelector<HTMLImageElement>('#adv .adv-bg[data-private]')!.src).pathname);
  assert.match(generated,/^\/api\/adv\//);
  assert.equal(await page.evaluate(path=>fetch(path,{credentials:'omit'}).then(r=>r.status),generated),401);
@@ -691,20 +691,21 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   Object.assign(root.style,{position:'fixed',inset:'0',zIndex:'100'});
   document.body.append(root);
   const mounted=reader.mountReplay(root,{before:0,opening:null,openingTime:null,openingBackground:null,idleActors:[],turns:[
-   {turn:1,input:'',time:'2026-09-04T08:01:00+09:00',body:'[店外的步道。]\n[走进厨房。]',backgrounds:[generated,'/adv/kitchen-day.png']}
+   {turn:1,input:'',time:'2026-09-04T08:01:00+09:00',body:'[店外的步道。]\n[推开门。]\n[走进厨房。]',backgrounds:[generated,generated,'/adv/kitchen-day.png']}
   ]},'换景',{turn:1,previous:false},{speed:'instant'});
   if(!mounted)throw Error('Missing transition reader');
   return mounted;
  },generated);
- await until(c=>(c.element('transition').querySelector<HTMLImageElement>('.adv-bg[data-private]')?.naturalWidth??0)>0);
- await transitionReader.evaluate(reader=>reader.goTo(1));
+ await until(c=>!!c.element('transition').querySelector('.adv-bg[data-private]:not([hidden])'));
+ await poll(async()=>!!publicImage,'preload the next background across same-scene pages');
+ await transitionReader.evaluate(reader=>{reader.advance();reader.advance()});
  await until(c=>c.element('transition').querySelector<HTMLImageElement>('.adv-bg[hidden]')!=null);
  assert.equal(await web.evaluate(c=>c.element('transition').querySelector<HTMLElement>('.adv-out,[data-private]')===null),true);
  await screenshot('desktop-transition');
  assert(publicImage);
  assert.equal(publicImage.request().resourceType(),'image');
  await publicImage.continue();
- await until(c=>(c.element('transition').querySelector<HTMLImageElement>('.adv-bg')?.naturalWidth??0)>0);
+ await until(c=>!!c.element('transition').querySelector('.adv-bg:not([hidden])'));
  await screenshot('desktop-kitchen');
  await transitionReader.evaluate(reader=>{
   reader.destroy();

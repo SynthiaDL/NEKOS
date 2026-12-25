@@ -412,6 +412,11 @@ test('paused、document.hidden 和零宽舞台停止 rAF 空转，恢复后通�
   env.tick(t0 + 10)
   assert.equal(elapsedCalls.length, 1)
   assert.equal(env.queue.size, 1)
+  // Changing the background with the same actor must not force an extra
+  // WebGL draw or discard the elapsed time on the pending frame.
+  stage.sync()
+  assert.deepEqual(elapsedCalls, [0])
+  assert.equal(env.queue.size, 1)
   env.tick(t0 + 40)
   assert.deepEqual(elapsedCalls, [0, 40])
   assert.equal(env.queue.size, 1)
@@ -565,6 +570,8 @@ test('actor 仅包装授权地址、跨页复用图层、区分退场显隐并�
   const chocolaLayer = stage.actor('chocola', chocolaImg as unknown as HTMLImageElement, true) as unknown as FakeElement
   env.art.append(chocolaLayer)
   stage.sync()
+  assert.equal(draws.get('vanilla'), 1)
+  env.tick(performance.now() + 50)
   assert.equal(draws.get('vanilla'), 2)
   assert.equal(draws.get('chocola') ?? 0, 0)
   assert.equal(chocolaLayer.children[1].hidden, true)

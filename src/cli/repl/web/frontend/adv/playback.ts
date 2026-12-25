@@ -1,5 +1,5 @@
 import { formatLine, playerAction } from '../format.ts'
-import { prepareStage } from './stage.ts'
+import { prepareStage, type StageImages } from './stage.ts'
 import type { IdleSession } from './idle.ts'
 import { readStory, type Page } from './story.ts'
 
@@ -64,7 +64,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
   let frame = 0, last = 0, auto = false, idle = 0, stopped = false
   let furthest = 0, restoreScroll: number | undefined
   let deferredReply: number | undefined
-  const preload = new Map<string, HTMLImageElement>()
+  const preload: StageImages = { upcoming: new Map() }
   const animation = ui.idleSession?.attach(art, ui.idlePaused ?? ui.paused)
   const boundary = () => pages[index + 1]?.turn !== pages[index].turn
   const position = () => ({index, page: pages[index], total: pages.length, boundary: boundary()})
@@ -167,7 +167,6 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     index = next
     furthest = Math.max(furthest, index)
     const page = pages[index]
-    const previous = pages[index - 1] ?? page
     ui.showText()
     ui.onPage(position())
     ui.onOverflow(false)
@@ -176,7 +175,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     cursor = page.silent || ui.speed() === 'instant' ? glyphs.length : mark?.cursor ?? 0
     elapsed = mark?.elapsed ?? 0
     idle = 0
-    paint = prepareStage(art, previous, page, pages[index + 1], preload, animation)
+    paint = prepareStage(art, pages, index, preload, animation)
     visibleCount = -1
     complete = undefined
     restoreScroll = mark?.scroll ?? 0
@@ -219,7 +218,8 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     stopped = true
     animation?.destroy()
     cancelAnimationFrame(frame)
-    preload.clear()
+    preload.upcoming.clear()
+    preload.lastPublic = undefined
   }
 
   function append(rows: unknown, source: 'reply' | 'append' | 'retain' = 'append') {

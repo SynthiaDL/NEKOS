@@ -266,8 +266,14 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
 
     function sync() {
       prune()
-      // Keep the last rendered frame and the initialized player offstage.
-      // A newly preloaded actor can draw before the browser's next paint.
+      // A page change can reuse the last frame without interrupting the
+      // idle clock. Only draw synchronously to reveal a ready actor.
+      const needsFirstFrame = [...visible.values()].some(({model, exiting}) =>
+        !exiting && model.player && model.canvas.hidden)
+      if (!needsFirstFrame) {
+        wake()
+        return
+      }
       cancelAnimationFrame(raf)
       raf = 0
       last = 0

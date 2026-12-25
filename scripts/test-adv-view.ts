@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { pendingLine, replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
 import { type Position, createPlayback, pageAction, pageCue, pageText } from '../src/cli/repl/web/frontend/adv/playback.ts'
-import { prepareStage, renderStage } from '../src/cli/repl/web/frontend/adv/stage.ts'
+import { prepareStage, renderStage, type StageImages } from '../src/cli/repl/web/frontend/adv/stage.ts'
 import { type Page, actorTracks, frameAt, readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 import type { IdleStage } from '../src/cli/repl/web/frontend/adv/idle.ts'
 
@@ -95,13 +95,14 @@ function fakeStage(t: TestContext) {
     src = ''
     className = ''
     hidden = false
-    onload!: () => void
-    onerror!: () => void
+    decoded = Promise.withResolvers<void>()
     dataset: Record<string,string> = {}
     style = { translate:'', opacity:'', setProperty(name:string, value:string) { Reflect.set(this,name,value) } }
     classList = { contains: (key:string) => this.className.split(' ').includes(key) }
     get previousElementSibling(): FakeImage | undefined { return art.children[art.children.indexOf(this)-1] }
-    decode() { return Promise.resolve() }
+    decode() { return this.decoded.promise }
+    async load() { this.decoded.resolve() }
+    async fail() { this.decoded.reject(new Error('decode failed')) }
     remove() { art.children = art.children.filter(el => el !== this) }
   }
   const art = {
@@ -126,7 +127,9 @@ function fakeStage(t: TestContext) {
       else Reflect.deleteProperty(globalThis,name)
     })
   }
-  return { art, element: art as unknown as HTMLElement }
+  const preload: StageImages = { upcoming: new Map() }
+  return { art, element: art as unknown as HTMLElement, preload,
+    pending: (src: string) => preload.upcoming.get(src) as unknown as FakeImage | undefined }
 }
 
 test('旧分镜换人发言不改变立绘外观，微跳与侧移只作用于指定角色并归位', t => {
@@ -136,7 +139,7 @@ test('旧分镜换人发言不改变立绘外观，微跳与侧移只作用于�
     camera: 'normal', cue
   })
   const a = shot('first', true, 'hold'), b = shot('next', false, 'hold')
-  const paint = (from:Page,to:Page) => renderStage(element, from, to, new Map())
+  const paint = (from:Page,to:Page) => renderStage(element, from, to, { upcoming: new Map() })
   const visible = () => art.children.filter(el => el.dataset.actor)
   const styles = () => visible().map(el => ({ ...el.style, ...el.dataset, count:el.dataset.count, camera:el.dataset.camera }))
   paint(a,a)(1)
@@ -171,13 +174,12 @@ test('旧分镜换人发言不改变立绘外观，微跳与侧移只作用于�
   assert.deepEqual(styles(),initial)
 })
 
-test('预载命中和同图翻页复用节点，慢图不会覆盖已切换的页面', t => {
-  const { art, element } = fakeStage(t)
+test('预载命中和同图翻页复用节点，慢图不会覆盖已切换的页面', async t => {
+  const { art, element, preload } = fakeStage(t)
   const a = page('a', [])
-  const preload = new Map()
   renderStage(element, a, a, preload)(1)
   const background = art.children[0]
-  background.onload()
+  await background.load()
   renderStage(element, a, a, preload)(1)
   assert.deepEqual(art.children, [background])
   assert.equal(art.children[0], background)
@@ -191,17 +193,17 @@ test('预载命中和同图翻页复用节点，慢图不会覆盖已切换的�
   renderStage(element, b, c, preload)(1)
   assert.equal(art.children[0], background)
   const current = art.children[1]
-  current.onload()
-  late.onload()
+  await current.load()
+  await late.load()
   assert.deepEqual(art.children, [current])
   assert.equal(current.hidden, false)
 
-  preload.set(a.background, background)
+  assert.equal(preload.lastPublic, background)
   renderStage(element, c, a, preload)(1)
   assert.equal(art.children[0], background)
-  assert.equal(preload.size, 0)
+  assert.equal(preload.lastPublic, current)
   renderStage(element, a, b, preload)(1)
-  art.children[1].onerror()
+  await art.children[1].fail()
   assert.equal(art.children.length, 1)
   assert.ok(art.children[0].hidden)
   renderStage(element, b, { ...a, background: null }, preload)(1)
@@ -209,11 +211,80 @@ test('预载命中和同图翻页复用节点，慢图不会覆盖已切换的�
 
   const privatePage = { ...a, background: '/api/adv/0193210b-abcd-7001-8000-000000000001' }
   renderStage(element, a, privatePage, preload)(1)
-  art.children[0].onload()
+  await art.children[0].load()
   renderStage(element, privatePage, b, preload)(1)
   assert.equal(art.children.length, 1)
   assert.ok(art.children[0].hidden)
   assert.equal(art.children[0].src, b.background)
+})
+
+test('跨过同景对白只预载下一张背景，沿用在途解码，换景后回看无需再加载', async t => {
+  const { art, element, preload, pending } = fakeStage(t)
+  const pages = ['a','a','a','b','b','c','d'].map((name, i) =>
+    ({ ...page(String(i), []), background: '/' + name + '.png' }))
+  const show = (index: number) => prepareStage(element, pages, index, preload)(1)
+  show(0)
+  const a = art.children[0]
+  await a.load()
+  const b = pending('/b.png')
+  assert.ok(b)
+  assert.deepEqual([...preload.upcoming.keys()], ['/b.png'])
+  show(1)
+  assert.equal(pending('/b.png'), b)
+  await b.load()
+  show(2)
+  show(3)
+  assert.deepEqual(art.children, [b])
+  assert.equal(b.hidden, false)
+  assert.equal(preload.lastPublic, a)
+  const c = pending('/c.png')
+  assert.ok(c)
+  show(4)
+  assert.equal(pending('/c.png'), c)
+  show(5)
+  assert.deepEqual(art.children, [b, c])
+  assert.equal(c.hidden, true)
+  assert.equal(preload.lastPublic, b)
+  await c.load()
+  assert.deepEqual(art.children, [c])
+  show(4)
+  assert.equal(art.children[0], b)
+  show(5)
+  assert.equal(art.children[0], c)
+})
+
+test('来回切景复用淡出层，失败的预载到页重试，私有图离场后不复用', async t => {
+  const { art, element, preload, pending } = fakeStage(t)
+  const privateSrc = '/api/adv/0193210b-abcd-7001-8000-000000000001'
+  const pages = ['/a.png','/b.png','/a.png',privateSrc,'/c.png'].map((background, i) =>
+    ({ ...page(String(i), []), background, motion: 'fade' as const }))
+  const show = (index: number) => prepareStage(element, pages, index, preload)
+  show(0)(1)
+  const a = art.children[0]
+  await a.load()
+  await pending('/b.png')!.load()
+  const fade = show(1)
+  fade(.5)
+  assert.equal(art.children[0], a)
+  assert.equal(preload.lastPublic, a)
+  assert.equal(pending('/a.png'), undefined)
+  fade(1)
+  show(2)(1)
+  assert.equal(art.children[0], a)
+  const failed = pending(privateSrc)!
+  await failed.fail()
+  show(3)(1)
+  const privateImage = art.children[0]
+  assert.notEqual(privateImage, failed)
+  assert.equal(art.children.length, 1)
+  await privateImage.load()
+  show(4)(1)
+  assert.equal(art.children.length, 1)
+  assert.equal(art.children[0].src, '/c.png')
+  assert.equal(pending(privateSrc), undefined)
+  assert.notEqual(preload.lastPublic, privateImage)
+  show(3)(1)
+  assert.notEqual(art.children[0], privateImage)
 })
 
 
@@ -416,7 +487,7 @@ test('installPortraits 严格校验待机下界，拒绝非整数、越界或过
 })
 
 test('renderStage 与 prepareStage 兼容待机图层包装，复用内层图片节点并在退场结束时触发 prune', t => {
-  const { art, element } = fakeStage(t)
+  const { art, element, preload } = fakeStage(t)
   const wrappers = new Map<string, {
     firstElementChild: unknown
     dataset: Record<string, string>
@@ -451,17 +522,16 @@ test('renderStage 与 prepareStage 兼容待机图层包装，复用内层图片
     destroy() {}
   }
 
-  const preload = new Map<string, HTMLImageElement>()
   const p1: Page = { ...page('p1', [{ id: 'vanilla', src: '/api/adv/actors/v1/vanilla.png', x: 50, focus: true }]), camera: 'normal', cue: 'cut' }
   const p2: Page = { ...page('p2', [{ id: 'vanilla', src: '/api/adv/actors/v1/vanilla.png', x: 31, focus: false }]), camera: 'normal', cue: 'hold' }
   const p3: Page = { ...page('p3', []), camera: 'empty', cue: 'exit' }
 
   // p1 with future p2: vanilla is wrapped and NOT redundantly preloaded for p2
-  prepareStage(element, p1, p1, p2, preload, mockIdle)(1)
+  prepareStage(element, [p1, p2], 0, preload, mockIdle)(1)
   assert.equal(syncCalls, 1)
   assert.equal(pruneCalls, 0)
   assert.equal(actorCalls.length, 1)
-  assert.equal(preload.has(p2.actors[0].src), false)
+  assert.equal(preload.upcoming.has(p2.actors[0].src), false)
   const firstImg = actorCalls[0][1]
   const firstWrapper = wrappers.get('vanilla')
 
