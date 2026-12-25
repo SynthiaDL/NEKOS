@@ -89,7 +89,12 @@ impl Service {
         })
     }
 
-    pub(super) async fn listen(self, tx: mpsc::Sender<Message>, catalog: WebAssets) -> Result<()> {
+    pub(super) async fn listen(
+        self,
+        tx: mpsc::Sender<Message>,
+        catalog: WebAssets,
+        idle: Option<u32>,
+    ) -> Result<()> {
         // The public catalog is immutable for the lifetime of this listener.
         // Its identity is independent of session switches and pairing secrets.
         let instance = HeaderValue::from_str(&uuid::Uuid::now_v7().to_string())?;
@@ -99,7 +104,7 @@ impl Service {
                 instance,
                 limit_body_time,
             ))
-            .with_state((tx, self.host, catalog));
+            .with_state((tx, self.host, catalog, idle));
         let mut tasks = JoinSet::new();
         loop {
             tokio::select! {
@@ -138,7 +143,12 @@ impl Service {
 }
 
 async fn dispatch(
-    State((tx, host, catalog)): State<(mpsc::Sender<Message>, String, WebAssets)>,
+    State((tx, host, catalog, idle)): State<(
+        mpsc::Sender<Message>,
+        String,
+        WebAssets,
+        Option<u32>,
+    )>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -184,7 +194,7 @@ async fn dispatch(
             ),
             "/content.json" => {
                 return axum::Json(serde_json::json!({
-                    "portraits":catalog.portrait_layout(),"notice":catalog.notice()
+                    "portraits":catalog.portrait_layout(),"notice":catalog.notice(),"idleBottom":idle
                 }))
                 .into_response();
             }

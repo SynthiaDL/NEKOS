@@ -1,0 +1,837 @@
+import assert from 'node:assert/strict'
+import test, { type TestContext } from 'node:test'
+import layoutFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with { type: 'json' }
+import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
+import { createIdleSession, readFrame, type DeviceFactory, type IdleFrame } from '../src/cli/repl/web/frontend/adv/idle.ts'
+import { createDevice, type Device } from '../src/cli/repl/web/frontend/adv/emote.ts'
+
+const base = 'http://localhost:3000/'
+const validFrame: IdleFrame = {
+  eyeX: 600,
+  eyeY: 716,
+  scale: 1.33,
+  timelines: { main: '平常', waiting: '差分用_waiting_loop' }
+}
+
+installPortraits(layoutFixture)
+
+function validPsb(): Uint8Array {
+  const bytes = new Uint8Array(64)
+  bytes[0] = 80 // P
+  bytes[1] = 83 // S
+  bytes[2] = 66 // B
+  bytes[3] = 0
+  return bytes
+}
+
+function psbResponse(frame: IdleFrame = validFrame) {
+  const header = JSON.stringify(frame).replace(/[^\x20-\x7e]/g, ch =>
+    '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'))
+  return new Response(new Uint8Array(validPsb()), {
+    status: 200,
+    headers: { 'x-nekos-idle-frame': header }
+  })
+}
+
+class FakeElement {
+  tag: string
+  className = ''
+  hidden = false
+  src = ''
+  offsetWidth = 600
+  parentElement: FakeElement | null = null
+  children: FakeElement[] = []
+  style: Record<string, string> & {
+    setProperty(name: string, value: string): void
+    removeProperty(name: string): void
+  }
+
+  constructor(tag: string) {
+    this.tag = tag
+    const props = new Map<string, string>()
+    this.style = Object.assign(
+      { visibility: '', maskImage: '', aspectRatio: '' } as Record<string, string>,
+      {
+        setProperty(name: string, value: string) { props.set(name, value) },
+        removeProperty(name: string) { props.delete(name) }
+      }
+    )
+  }
+
+  get firstElementChild(): FakeElement | null {
+    return this.children[0] ?? null
+  }
+
+  append(...nodes: FakeElement[]) {
+    for (const node of nodes) {
+      node.remove()
+      node.parentElement = this
+      this.children.push(node)
+    }
+  }
+
+  remove() {
+    if (!this.parentElement) return
+    this.parentElement.children = this.parentElement.children.filter(child => child !== this)
+    this.parentElement = null
+  }
+}
+
+function setupEnv(t: TestContext) {
+  let nextId = 1
+  const queue = new Map<number, FrameRequestCallback>()
+  let scheduled = 0
+  const doc = {
+    baseURI: base,
+    hidden: false,
+    createElement(tag: string) {
+      return new FakeElement(tag)
+    }
+  }
+  const globals: Record<string, unknown> = {
+    document: doc,
+    devicePixelRatio: 1,
+    requestAnimationFrame(cb: FrameRequestCallback) {
+      scheduled++
+      const id = nextId++
+      queue.set(id, cb)
+      return id
+    },
+    cancelAnimationFrame(id: number) {
+      queue.delete(id)
+    }
+  }
+  for (const [name, value] of Object.entries(globals)) {
+    const prior = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+    t.after(() => {
+      if (prior) Object.defineProperty(globalThis, name, prior)
+      else Reflect.deleteProperty(globalThis, name)
+    })
+  }
+
+  const art = new FakeElement('div')
+  art.offsetWidth = 1280
+
+  function makeImage(id: string, path = '/api/adv/actors/v1/' + id + '.png') {
+    const img = new FakeElement('img')
+    img.src = new URL(path, base).href
+    img.className = 'adv-actor'
+    return img
+  }
+
+  function tick(now: number) {
+    const entries = [...queue.entries()]
+    queue.clear()
+    for (const [, cb] of entries) cb(now)
+  }
+
+  return {
+    doc,
+    art,
+    artEl: art as unknown as HTMLElement,
+    queue,
+    scheduled: () => scheduled,
+    tick,
+    makeImage
+  }
+}
+
+async function flushAsync() {
+  for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve))
+}
+
+test('readFrame 校验命名 JSON 字段范围与时间轴名称，拒绝旧数组和非法控制字符', () => {
+  const asciiHeader = '{"eyeX":600,"eyeY":716,"scale":1.33,"timelines":{"main":"\\u5e73\\u5e38","waiting":"\\u5dee\\u5206\\u7528_waiting_loop"}}'
+  assert.deepEqual(readFrame(asciiHeader), validFrame)
+
+  const edge: IdleFrame = {
+    eyeX: 1200,
+    eyeY: 1800,
+    scale: 20,
+    timelines: { main: 'a'.repeat(128), waiting: 'b' }
+  }
+  assert.deepEqual(readFrame(JSON.stringify(edge)), edge)
+  const extended = {...validFrame, timelines: {main: '𠮷'.repeat(128), waiting: 'loop'}}
+  assert.deepEqual(readFrame(JSON.stringify(extended)), extended)
+  assert.deepEqual(
+    readFrame(JSON.stringify({ ...validFrame, scale: 0.01 })),
+    { ...validFrame, scale: 0.01 }
+  )
+
+  const invalidHeaders: (string | null)[] = [
+    null,
+    '',
+    '{bad-json',
+    'null',
+    '123',
+    '"frame"',
+    JSON.stringify([600, 716, 1.33]),
+    JSON.stringify({ ...validFrame, eyeX: 0 }),
+    JSON.stringify({ ...validFrame, eyeX: -5 }),
+    JSON.stringify({ ...validFrame, eyeX: 1200.1 }),
+    JSON.stringify({ ...validFrame, eyeX: '600' }),
+    JSON.stringify({ ...validFrame, eyeY: 0 }),
+    JSON.stringify({ ...validFrame, eyeY: -1 }),
+    JSON.stringify({ ...validFrame, eyeY: 1800.5 }),
+    JSON.stringify({ ...validFrame, scale: 0 }),
+    JSON.stringify({ ...validFrame, scale: 0.009 }),
+    JSON.stringify({ ...validFrame, scale: 20.01 }),
+    JSON.stringify({ ...validFrame, scale: -1 }),
+    JSON.stringify({ eyeX: 600, eyeY: 716, scale: 1 }),
+    JSON.stringify({ ...validFrame, timelines: null }),
+    JSON.stringify({ ...validFrame, timelines: ['平常', 'waiting'] }),
+    JSON.stringify({ ...validFrame, timelines: { main: '平常' } }),
+    JSON.stringify({ ...validFrame, timelines: { waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { main: '', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { main: '   ', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { main: ' 平常', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { main: '平常 ', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { main: 'a'.repeat(129), waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { main: '𠮷'.repeat(129), waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { main: '\u0085', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { main: '\ud800', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { main: 'a\nb', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { main: 'a\tb', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { main: 'a\x00b', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { main: 'a', waiting: 'b\x7fc' } }),
+    JSON.stringify({ ...validFrame, timelines: { main: 123, waiting: 'w' } })
+  ]
+  for (const bad of invalidHeaders) {
+    assert.throws(() => readFrame(bad), TypeError, String(bad))
+  }
+})
+
+test('八人预载最多并发两份响应体，重复请求去重，切档取消在途并丢弃排队项', async t => {
+  setupEnv(t)
+  const requests: {url: string, signal: AbortSignal, finish(): void}[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const body = Promise.withResolvers<ArrayBuffer>()
+    const response = psbResponse()
+    response.arrayBuffer = () => body.promise
+    const signal = init.signal!
+    signal.addEventListener('abort', () => body.reject(signal.reason), {once:true})
+    requests.push({url, signal, finish: () => body.resolve(new ArrayBuffer(0))})
+    return response
+  })
+  const session = createIdleSession(1600, () => false)
+  const ids = layoutFixture.actors.map(a => a.id)
+  assert.equal(ids.length, 8)
+  session.preload(ids)
+  session.preload(ids)
+  await flushAsync()
+  assert.deepEqual(requests.map(r => r.url), ids.slice(0, 2).map(id => '/api/adv/idle/v1/' + id + '.psb'))
+  requests[1].finish()
+  await flushAsync()
+  assert.equal(requests.length, 3)
+  assert.equal(requests[2].url, '/api/adv/idle/v1/' + ids[2] + '.psb')
+  session.destroy()
+  await flushAsync()
+  assert(requests[0].signal.aborted && requests[2].signal.aborted)
+  assert.equal(requests.length, 3)
+})
+
+test('初始减少动态时只挂静态层，下载中暂停或失败后能重试原角色并恢复当前页', async t => {
+  const env = setupEnv(t)
+  let reduced = true, downloads = 0, draws = 0
+  const first = Promise.withResolvers<Response>()
+  t.mock.method(globalThis, 'fetch', async () => {
+    downloads++
+    if (downloads === 1) return first.promise
+    if (downloads === 2) return new Response(null, {status:503})
+    return psbResponse()
+  })
+  const session = createIdleSession(1600, () => reduced, async () => ({
+    resize() {}, destroy() {},
+    open() { return { finish() {}, draw() { draws++ } } }
+  }))
+  const preload = () => session.preload(['vanilla'])
+  preload()
+  const stage = session.attach(env.artEl)
+  const img = env.makeImage('vanilla')
+  const layer = stage.actor('vanilla', img as unknown as HTMLImageElement, false) as unknown as FakeElement
+  env.art.append(layer)
+  stage.sync()
+  assert.equal(downloads, 0)
+  assert.equal(layer.children[1].hidden, true)
+  reduced = false
+  preload()
+  reduced = true
+  first.resolve(psbResponse())
+  await flushAsync()
+  assert.equal(draws, 0)
+  reduced = false
+  preload()
+  await flushAsync()
+  assert.equal(downloads, 2)
+  assert.equal(img.style.visibility, '')
+  preload()
+  await flushAsync()
+  env.tick(performance.now())
+  assert.equal(draws, 1)
+  assert.equal(layer.children[1].hidden, false)
+  preload()
+  assert.equal(downloads, 3)
+  session.destroy()
+})
+
+test('单次驱动初始化失败后原角色和后续角色都可正常加载并绘制', async t => {
+  const env = setupEnv(t)
+  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+
+  let openDeviceCalls = 0
+  const openedFrames: IdleFrame[] = []
+  let drawCalls = 0
+  let destroyCalls = 0
+
+  const fakeOpenDevice: DeviceFactory = async () => {
+    openDeviceCalls++
+    if (openDeviceCalls === 1) throw Error('transient driver failure')
+    const device: Device = {
+      resize() {},
+      destroy() { destroyCalls++ },
+      open(_data, frame) {
+        openedFrames.push(frame)
+        return {
+          finish() {},
+          draw() { drawCalls++ }
+        }
+      }
+    }
+    return device
+  }
+
+  const session = createIdleSession(1600, () => false, fakeOpenDevice)
+  session.preload(['chocola'])
+  await flushAsync()
+  assert.equal(openDeviceCalls, 1)
+  assert.equal(openedFrames.length, 0)
+
+  session.preload(['chocola', 'vanilla'])
+  await flushAsync()
+  assert.equal(openDeviceCalls, 2)
+  assert.deepEqual(openedFrames, [validFrame, validFrame])
+
+  const stage = session.attach(env.artEl, () => false)
+  const img = env.makeImage('vanilla')
+  const layer = stage.actor('vanilla', img as unknown as HTMLImageElement, false) as unknown as FakeElement
+  env.art.append(layer)
+  stage.sync()
+  assert.equal(drawCalls, 1)
+  assert.equal(layer.children[1].hidden, false)
+  assert.equal(img.style.visibility, 'hidden')
+
+  session.destroy()
+  assert.equal(destroyCalls, 1)
+})
+
+test('createDevice 尚在途时调用 destroy，resolved 后立即释放 ready.destroy 且不创建播放器', async t => {
+  setupEnv(t)
+  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+
+  const deferred = Promise.withResolvers<Device>()
+  let openDeviceCalls = 0
+  let capturedSignal: AbortSignal | undefined
+  let destroyCount = 0
+  let openCount = 0
+
+  const fakeOpenDevice: DeviceFactory = (_url, _source, signal) => {
+    openDeviceCalls++
+    capturedSignal = signal
+    return deferred.promise
+  }
+
+  const session = createIdleSession(1600, () => false, fakeOpenDevice)
+  session.preload(['chocola', 'vanilla'])
+  await flushAsync()
+  assert.equal(openDeviceCalls, 1)
+  assert.equal(capturedSignal?.aborted, false)
+
+  session.destroy()
+  assert.equal(capturedSignal?.aborted, true)
+
+  deferred.resolve({
+    resize() {},
+    destroy() { destroyCount++ },
+    open() {
+      openCount++
+      return { finish() {}, draw() {} }
+    }
+  })
+  await flushAsync()
+
+  assert.equal(destroyCount, 1)
+  assert.equal(openCount, 0)
+})
+
+test('paused、document.hidden 和零宽舞台停止 rAF 空转，恢复后通过 wake 重启绘制并限帧', async t => {
+  const env = setupEnv(t)
+  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+
+  const elapsedCalls: number[] = []
+  const fakeOpenDevice: DeviceFactory = async () => ({
+    resize() {},
+    destroy() {},
+    open() {
+      return {
+        finish() {},
+        draw(ms) { elapsedCalls.push(ms) }
+      }
+    }
+  })
+
+  const session = createIdleSession(1600, () => false, fakeOpenDevice)
+  session.preload(['vanilla'])
+  await flushAsync()
+
+  let paused = true
+  const stage = session.attach(env.artEl, () => paused)
+  const img = env.makeImage('vanilla')
+  const layer = stage.actor('vanilla', img as unknown as HTMLImageElement, false) as unknown as FakeElement
+  env.art.append(layer)
+
+  // Paused during initial sync -> no draw and no rAF spin loop
+  stage.sync()
+  assert.equal(elapsedCalls.length, 0)
+  assert.equal(env.queue.size, 0)
+  stage.wake()
+  assert.equal(env.queue.size, 0)
+
+  // Unpause + wake -> renders and schedules next frame
+  paused = false
+  stage.wake()
+  assert.equal(env.queue.size, 1)
+  const t0 = performance.now() + 1000
+  env.tick(t0)
+  assert.deepEqual(elapsedCalls, [0])
+  assert.equal(env.queue.size, 1)
+  assert.equal(layer.children[1].hidden, false)
+  assert.equal(img.style.visibility, 'hidden')
+
+  // 30fps throttle: 10ms later skips draw while keeping rAF alive; 40ms draws
+  env.tick(t0 + 10)
+  assert.equal(elapsedCalls.length, 1)
+  assert.equal(env.queue.size, 1)
+  env.tick(t0 + 40)
+  assert.deepEqual(elapsedCalls, [0, 40])
+  assert.equal(env.queue.size, 1)
+
+  // Tab hidden -> stops rAF without spinning
+  env.doc.hidden = true
+  env.tick(t0 + 80)
+  assert.equal(elapsedCalls.length, 2)
+  assert.equal(env.queue.size, 0)
+  stage.wake()
+  assert.equal(env.queue.size, 0)
+
+  // Tab visible -> wake resumes cleanly with reset elapsed=0
+  env.doc.hidden = false
+  stage.wake()
+  assert.equal(env.queue.size, 1)
+  env.tick(t0 + 500)
+  assert.deepEqual(elapsedCalls, [0, 40, 0])
+  assert.equal(env.queue.size, 1)
+
+  // Zero-width art (e.g. portrait rotate overlay) -> stops rAF without spinning
+  env.art.offsetWidth = 0
+  env.tick(t0 + 540)
+  assert.equal(elapsedCalls.length, 3)
+  assert.equal(env.queue.size, 0)
+
+  // Art visible again -> wake resumes cleanly
+  env.art.offsetWidth = 1280
+  stage.wake()
+  assert.equal(env.queue.size, 1)
+  env.tick(t0 + 600)
+  assert.deepEqual(elapsedCalls, [0, 40, 0, 0])
+
+  session.destroy()
+  assert.equal(env.queue.size, 0)
+})
+
+test('reduced() 隐藏画布、恢复静态立绘且不空转 rAF，关闭后可恢复绘制', async t => {
+  const env = setupEnv(t)
+  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+
+  let draws = 0
+  const fakeOpenDevice: DeviceFactory = async () => ({
+    resize() {},
+    destroy() {},
+    open() {
+      return { finish() {}, draw() { draws++ } }
+    }
+  })
+
+  let isReduced = false
+  const session = createIdleSession(1600, () => isReduced, fakeOpenDevice)
+  session.preload(['vanilla'])
+  await flushAsync()
+
+  const stage = session.attach(env.artEl, () => false)
+  const img = env.makeImage('vanilla')
+  const layer = stage.actor('vanilla', img as unknown as HTMLImageElement, false) as unknown as FakeElement
+  env.art.append(layer)
+  stage.sync()
+  assert.equal(draws, 1)
+  assert.equal(layer.children[1].hidden, false)
+  assert.equal(img.style.visibility, 'hidden')
+  assert.equal(env.queue.size, 1)
+
+  // Enabling reduced motion on queued tick hides canvas and halts rAF
+  isReduced = true
+  env.tick(performance.now() + 1000)
+  assert.equal(draws, 1)
+  assert.equal(layer.children[1].hidden, true)
+  assert.equal(img.style.visibility, '')
+  assert.equal(env.queue.size, 0)
+
+  // Calling wake while reduced does not schedule rAF
+  stage.wake()
+  assert.equal(env.queue.size, 0)
+
+  // Disabling reduced motion resumes drawing via wake
+  isReduced = false
+  stage.wake()
+  assert.equal(env.queue.size, 1)
+  env.tick(performance.now() + 2000)
+  assert.equal(draws, 2)
+  assert.equal(layer.children[1].hidden, false)
+  assert.equal(img.style.visibility, 'hidden')
+
+  // Enabling reduced motion + immediate wake cancels queued rAF and hides canvas immediately
+  isReduced = true
+  stage.wake()
+  assert.equal(env.queue.size, 0)
+  assert.equal(layer.children[1].hidden, true)
+  assert.equal(img.style.visibility, '')
+
+  session.destroy()
+})
+
+test('actor 仅包装授权地址、跨页复用图层、区分退场显隐并在 prune 时清理离场画布', async t => {
+  const env = setupEnv(t)
+  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+
+  const draws = new Map<string, number>()
+  let nextActor = ''
+  const fakeOpenDevice: DeviceFactory = async () => ({
+    resize() {},
+    destroy() {},
+    open(_data, _frame, target) {
+      const tag = nextActor
+      return {
+        finish() {},
+        draw() {
+          draws.set(tag, (draws.get(tag) ?? 0) + 1)
+          void target
+        }
+      }
+    }
+  })
+
+  const session = createIdleSession(1600, () => false, fakeOpenDevice)
+  nextActor = 'vanilla'
+  session.preload(['vanilla'])
+  await flushAsync()
+  nextActor = 'chocola'
+  session.preload(['chocola'])
+  await flushAsync()
+
+  const stage = session.attach(env.artEl, () => false)
+
+  // Non-authorized image URL stays unwrapped
+  const external = env.makeImage('vanilla', '/assets/vanilla.png')
+  assert.equal(stage.actor('vanilla', external as unknown as HTMLImageElement, false), external)
+
+  // Authorized image gets wrapped and reused across pages
+  const vanillaImg = env.makeImage('vanilla')
+  const vanillaLayer = stage.actor('vanilla', vanillaImg as unknown as HTMLImageElement, false) as unknown as FakeElement
+  assert.equal(vanillaLayer.tag, 'div')
+  assert.equal(vanillaLayer.className, 'adv-actor')
+  assert.equal(vanillaLayer.style.aspectRatio, '1200/1800')
+  assert.equal(vanillaImg.className, '')
+  assert.equal(vanillaLayer.children[0], vanillaImg)
+  assert.equal(stage.actor('vanilla', vanillaImg as unknown as HTMLImageElement, false), vanillaLayer)
+
+  env.art.append(vanillaLayer)
+  stage.sync()
+  assert.equal(draws.get('vanilla'), 1)
+  assert.equal(vanillaLayer.children[1].hidden, false)
+
+  // Exiting actor whose canvas is ALREADY visible continues drawing during exit
+  assert.equal(stage.actor('vanilla', vanillaImg as unknown as HTMLImageElement, true), vanillaLayer)
+  // Exiting actor whose canvas is STILL hidden is suppressed so it does not pop in mid-exit
+  const chocolaImg = env.makeImage('chocola')
+  const chocolaLayer = stage.actor('chocola', chocolaImg as unknown as HTMLImageElement, true) as unknown as FakeElement
+  env.art.append(chocolaLayer)
+  stage.sync()
+  assert.equal(draws.get('vanilla'), 2)
+  assert.equal(draws.get('chocola') ?? 0, 0)
+  assert.equal(chocolaLayer.children[1].hidden, true)
+  assert.equal(chocolaImg.style.visibility, '')
+
+  // Removing exiting layers from art and calling prune detaches canvases and restores visibility
+  const vanillaCanvas = vanillaLayer.children[1]
+  vanillaLayer.remove()
+  chocolaLayer.remove()
+  stage.prune()
+  assert.equal(vanillaCanvas.parentElement, null)
+  assert.equal(vanillaImg.style.visibility, '')
+  stage.sync()
+  assert.equal(env.queue.size, 0)
+
+  session.destroy()
+})
+
+test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 draw 不调用 gl.getError', async t => {
+  let lost = false
+  let loseContextCalls = 0
+  let getErrorCalls = 0
+  const timelines: [string, number][] = []
+  const memoryAttempts: number[] = []
+  const canvasListeners = new Map<string, ((event: Event) => void)[]>()
+
+  class FakeWebGL {
+    NO_ERROR = 0
+    VERTEX_SHADER = 1
+    FRAGMENT_SHADER = 2
+    LINK_STATUS = 3
+    ARRAY_BUFFER = 4
+    STATIC_DRAW = 5
+    FRAMEBUFFER = 6
+    SCISSOR_TEST = 7
+    BLEND = 8
+    STENCIL_TEST = 9
+    FLOAT = 10
+    TEXTURE0 = 11
+    TEXTURE_2D = 12
+    TEXTURE_MIN_FILTER = 13
+    TEXTURE_MAG_FILTER = 14
+    LINEAR = 15
+    TEXTURE_WRAP_S = 16
+    TEXTURE_WRAP_T = 17
+    CLAMP_TO_EDGE = 18
+    TRIANGLES = 19
+    drawingBufferWidth = 256
+    drawingBufferHeight = 384
+
+    isContextLost() { return lost }
+    getError() { getErrorCalls++; return 0 }
+    getExtension(name: string) {
+      if (name !== 'WEBGL_lose_context') return null
+      return { loseContext() { lost = true; loseContextCalls++ } }
+    }
+    createProgram() { return {} }
+    createShader() { return {} }
+    shaderSource() {}
+    compileShader() {}
+    attachShader() {}
+    deleteShader() {}
+    bindAttribLocation() {}
+    linkProgram() {}
+    getProgramParameter() { return true }
+    createBuffer() { return {} }
+    bindBuffer() {}
+    bufferData() {}
+    bindFramebuffer() {}
+    viewport() {}
+    disable() {}
+    useProgram() {}
+    enableVertexAttribArray() {}
+    vertexAttribPointer() {}
+    activeTexture() {}
+    bindTexture() {}
+    texParameteri() {}
+    drawArrays() {}
+  }
+
+  const fakeGl = new FakeWebGL()
+  const fakeScript = {
+    src: '',
+    onload: null as (() => void) | null,
+    onerror: null as (() => void) | null,
+    createDevice(config: { TOTAL_MEMORY: number }) {
+      memoryAttempts.push(config.TOTAL_MEMORY)
+      if (config.TOTAL_MEMORY === 1024 ** 3) throw new RangeError('OOM')
+      return {
+        GL: {
+          init() {},
+          createContext() { return 1 },
+          makeContextCurrent() {},
+          contexts: [undefined, { GLctx: fakeGl }]
+        },
+        EmoteDevice_Initialize() {},
+        EmoteDevice_Finish() {},
+        EmoteDevice_ChangeFrameBufferSize() {},
+        EmoteDevice_SetMaskMode() {},
+        EmoteDevice_SetProtectTranslucentTextureColor() {},
+        EmoteDevice_SetMaskRegionClipping() {},
+        EmoteDevice_CreateEmoteTexture2() { return 7 },
+        EmoteDevice_DeleteEmoteTexture2() {},
+        EmoteDevice_GetEmoteTexture2Tex() { return {} },
+        EmotePlayer_Initialize() { return 11 },
+        EmotePlayer_GetCharaProfile() { return 0 },
+        EmotePlayer_SetMeshDivisionRatio() {},
+        EmotePlayer_SetCoord() {},
+        EmotePlayer_SetScale() {},
+        EmotePlayer_SetColor() {},
+        EmotePlayer_SetVariable() {},
+        EmotePlayer_PlayTimeline(_id: number, name: string, flags: number) { timelines.push([name, flags]) },
+        EmotePlayer_Update() {},
+        EmotePlayer_DrawToTexture2() {},
+        EmotePlayer_Finish() {}
+      }
+    },
+    remove() {}
+  }
+
+  let frames = 0
+  const fakeDoc = {
+    body: { append() { frames++ } },
+    head: {
+      append(node: typeof fakeScript) {
+        queueMicrotask(() => node.onload?.())
+      }
+    },
+    createElement(tag: string) {
+      if (tag === 'iframe') return {contentDocument: fakeDoc, remove() { frames-- }}
+      if (tag === 'script') return fakeScript
+      return {
+        width: 0,
+        height: 0,
+        getContext(kind: string) {
+          return kind === 'webgl' ? fakeGl : null
+        },
+        addEventListener(type: string, fn: (event: Event) => void) {
+          const list = canvasListeners.get(type) ?? []
+          list.push(fn)
+          canvasListeners.set(type, list)
+        },
+        removeEventListener(type: string, fn: (event: Event) => void) {
+          canvasListeners.set(type, (canvasListeners.get(type) ?? []).filter(item => item !== fn))
+        }
+      }
+    }
+  }
+
+  for (const [name, value] of Object.entries({ document: fakeDoc, WebGLRenderingContext: FakeWebGL })) {
+    const prior = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+    t.after(() => {
+      if (prior) Object.defineProperty(globalThis, name, prior)
+      else Reflect.deleteProperty(globalThis, name)
+    })
+  }
+
+  const controller = new AbortController()
+  const device = await createDevice('/api/adv/idle/v1/vanilla.js', { width: 1200, height: 1800 }, controller.signal)
+  assert.equal(frames, 1)
+  assert.deepEqual(memoryAttempts, [1024 ** 3, 512 * 1024 * 1024])
+
+  const drawImageCalls: number[] = []
+  const target = {
+    width: 0,
+    height: 0,
+    getContext(kind: string) {
+      if (kind !== '2d') return null
+      return { globalCompositeOperation: '', drawImage() { drawImageCalls.push(1) } }
+    }
+  } as unknown as HTMLCanvasElement
+
+  const customFrame: IdleFrame = {
+    eyeX: 500,
+    eyeY: 600,
+    scale: 1.2,
+    timelines: { main: 'base_idle', waiting: 'blink_loop' }
+  }
+  device.resize(512)
+  const player = device.open(validPsb(), customFrame, target)
+  assert.deepEqual(timelines, [['base_idle', 1], ['blink_loop', 3]])
+
+  // Hot-path draw must not call gl.getError()
+  const errorsBeforeDraw = getErrorCalls
+  player.draw(16)
+  player.draw(33)
+  assert.equal(getErrorCalls, errorsBeforeDraw)
+  assert.equal(drawImageCalls.length, 2)
+
+  // webglcontextlost immediately prevents further draws
+  let prevented = false
+  for (const listener of canvasListeners.get('webglcontextlost') ?? []) {
+    listener({ preventDefault() { prevented = true } } as unknown as Event)
+  }
+  assert.equal(prevented, true)
+  assert.throws(() => player.draw(16), /待机绘制失败/)
+
+  player.finish()
+  device.destroy()
+  assert.equal(frames, 0)
+  assert.equal(loseContextCalls, 1)
+  assert.equal((canvasListeners.get('webglcontextlost') ?? []).length, 0)
+})
+
+test('createDevice 初始化失败时立即释放 WebGL 上下文并移除监听', async t => {
+  let lost = false
+  let loseContextCalls = 0
+  const canvasListeners = new Map<string, ((event: Event) => void)[]>()
+
+  class FakeWebGL {
+    isContextLost() { return lost }
+    getExtension(name: string) {
+      if (name !== 'WEBGL_lose_context') return null
+      return { loseContext() { lost = true; loseContextCalls++ } }
+    }
+  }
+  const fakeGl = new FakeWebGL()
+  let frames = 0
+  let pending = false
+  const fakeDoc = {
+    body: { append() { frames++ } },
+    head: {
+      append(node: { onerror: (() => void) | null }) {
+        if (!pending) queueMicrotask(() => node.onerror?.())
+      }
+    },
+    createElement(tag: string) {
+      if (tag === 'iframe') return {contentDocument: fakeDoc, remove() { frames-- }}
+      if (tag === 'script') return { src: '', onload: null, onerror: null, remove() {} }
+      return {
+        getContext() { return fakeGl },
+        addEventListener(type: string, fn: (event: Event) => void) {
+          const list = canvasListeners.get(type) ?? []
+          list.push(fn)
+          canvasListeners.set(type, list)
+        },
+        removeEventListener(type: string, fn: (event: Event) => void) {
+          canvasListeners.set(type, (canvasListeners.get(type) ?? []).filter(item => item !== fn))
+        }
+      }
+    }
+  }
+
+  for (const [name, value] of Object.entries({ document: fakeDoc, WebGLRenderingContext: FakeWebGL })) {
+    const prior = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+    t.after(() => {
+      if (prior) Object.defineProperty(globalThis, name, prior)
+      else Reflect.deleteProperty(globalThis, name)
+    })
+  }
+
+  const controller = new AbortController()
+  await assert.rejects(
+    createDevice('/api/adv/idle/v1/broken.js', { width: 1200, height: 1800 }, controller.signal),
+    /待机驱动不可用/
+  )
+  assert.equal(loseContextCalls, 1)
+  assert.equal((canvasListeners.get('webglcontextlost') ?? []).length, 0)
+  assert.equal(frames, 0)
+  pending = true
+  lost = false
+  const loading = createDevice('/api/adv/idle/v1/slow.js', {width:1200, height:1800}, controller.signal)
+  assert.equal(frames, 1)
+  controller.abort()
+  await assert.rejects(loading, /待机驱动不可用/)
+  assert.equal(frames, 0)
+  assert.equal(loseContextCalls, 2)
+})

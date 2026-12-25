@@ -56,12 +56,18 @@ body.adv-host {
   position:absolute; height:98%; bottom:0; max-width:none;
   transform:translateX(-50%)
 }
+.adv-actor > :is(img,canvas) { position:absolute; inset:0; width:100%; height:100% }
 /* Each directed shot shares a crop in the source canvas coordinate system. */
 .adv-actor:is([data-camera=normal],[data-camera=group],[data-camera=near]) {
   --limit:var(--max-height);
   height:min(var(--limit),calc((100cqh - var(--headroom)) * var(--canvas-height) / var(--crop)));
   bottom:auto; top:var(--headroom);
   transform:translate(-50%,calc(-100% * var(--anchor) / var(--canvas-height)))
+}
+/* Use a common crop even when only some actors have a live layer. */
+.adv-art:has(canvas:not([hidden])) .adv-actor[data-camera=group] {
+  --cover:calc((100cqh - var(--headroom)) * var(--canvas-height) / (var(--idle-bottom) - var(--anchor)));
+  --limit:clamp(var(--max-height),var(--cover),calc(1.2 * var(--max-height)))
 }
 /* On short screens keep the lower face clear of the dialogue controls. */
 .adv-actor[data-camera=normal][data-count="2"] {

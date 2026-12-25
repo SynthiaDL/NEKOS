@@ -1,6 +1,7 @@
 import { paragraphs } from './adv/paragraphs.ts'
 import { catalogId } from './adv/background.ts'
 import { framing } from './adv/direction.ts'
+import { portraits } from './adv/portraits.ts'
 
 // Decode Web service responses before publishing anything to subscribers.
 export class InvalidResponse extends TypeError {}
@@ -98,6 +99,13 @@ function direction(input: unknown, pages: number) {
   })
 }
 
+function idleActors(value: unknown) {
+  if (!Array.isArray(value) || value.length > portraits.actors.size) invalid()
+  const ids = value.map(text)
+  if (new Set(ids).size !== ids.length || ids.some(id => !portraits.actors.has(id))) invalid()
+  return ids
+}
+
 export function historyPage(value: unknown, end: number) {
   const data = record(value)
   const before = count(data.before)
@@ -114,7 +122,8 @@ export function historyPage(value: unknown, end: number) {
   if ((end > 0 && !turns.length) || before + turns.length !== end || turns.some((row, i) => row.turn !== before + i + 1)) invalid()
   const opening = optional(data.opening), openingTime = optional(data.openingTime)
   if (!!opening !== !!openingTime || (before > 0 && opening !== null)) invalid()
-  return {before, opening, openingTime, openingBackground: background(data.openingBackground, false), turns}
+  return {before, opening, openingTime, openingBackground: background(data.openingBackground, false), turns,
+    idleActors: idleActors(data.idleActors)}
 }
 export type HistoryPage = ReturnType<typeof historyPage>
 

@@ -1,4 +1,4 @@
-version = 31
+version = 32
 content = "content/nekopara/pack.toml"
 databases = { nekopara = ".nekos/nekos_v4.sqlite3" }
 
@@ -156,14 +156,22 @@ client = { backend = "antigravity", model = "gemini-4-hydrogen-low", reasoning_e
 # A second, parallel model call for the full local cast only. No PNGs are sent.
 # if_installed skips an absent set. required rejects absence. disabled skips loading.
 [adv.direction]
-mode = "disabled"
+mode = "if_installed"
 on_failure = "neutral"
 client = { backend = "antigravity", model = "gemini-4-hydrogen-low", reasoning_effort = "low" }
 
+# Optional local E-mote idle library per pack id.
+# required also requires ADV, direction and the complete static cast.
+# if_installed skips an absent library. disabled skips loading.
+[adv.direction.idle]
+mode = "if_installed"
+libraries = { nekopara = ".nekos/emote/nekopara" }
+
 # Requires ADV selection and an authenticated managed Codex backend.
-# Each attempt uses an isolated process. Check quotas before opting in.
+# Enabled by default, including forecasts. Check quotas before playing.
+# Disable images to keep automatic selection of bundled backgrounds only.
 [adv.images]
-enabled = false
+enabled = true
 selection_file = "prompts/adv/discover.txt"
 instructions_file = "prompts/adv/paint.txt"
 codex_model = "gpt-6.2-sol"
@@ -171,7 +179,7 @@ reasoning_effort = "medium"
 
 # Forecasts consume a subset of the process budget. Waiting never blocks text.
 [adv.images.policy]
-predict = false
+predict = true
 max_places = 64
 max_new = 3
 concurrency = 2
@@ -181,4 +189,4 @@ forecast_budget = 4
 max_attempts = 2
 retry_seconds = 3
 timeout_seconds = 150
-wait_seconds = 8
+wait_seconds = 30

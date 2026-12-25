@@ -34,7 +34,9 @@ pub fn install(dir: &Path, catalog: &Catalog) -> Arc<Portraits> {
         let name = actor["id"].as_str().unwrap();
         std::fs::write(dir.join(format!("{name}.png")), &buffer).unwrap();
     }
-    Portraits::read(catalog, dir, Installation::Required)
-        .unwrap()
-        .unwrap()
+    Arc::new(
+        Portraits::read(catalog, dir, Installation::Required)
+            .unwrap()
+            .unwrap(),
+    )
 }

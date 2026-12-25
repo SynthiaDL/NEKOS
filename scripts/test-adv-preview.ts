@@ -5,7 +5,7 @@ import { bindBackgrounds, type BackgroundChange } from './adv-backgrounds.ts'
 import { preview, tour } from './adv-preview.ts'
 import { bundle as buildWeb } from './build-web.ts'
 import { checkPortraitCatalog } from './adv-portraits.ts'
-import { portraitPack } from '../src/cli/repl/web/frontend/adv/portraits.ts'
+import { installPortraits, portraitPack } from '../src/cli/repl/web/frontend/adv/portraits.ts'
 import { historyPage } from '../src/cli/repl/web/frontend/boundary.ts'
 
 function portraitFixture() {
@@ -102,13 +102,14 @@ test('拒绝未知背景、无效或重复切换和倒序', () => {
 })
 
 test('背景清单、预览与历史地址使用相同的内置编号边界', async () => {
+  installPortraits(checkPortraitCatalog(portraitFixture()))
   const samples = new URL('../tests/fixtures/adv-background-ids.json', import.meta.url)
   const cases: [string, boolean][] = JSON.parse(await readFile(samples, 'utf8'))
   for (const [id, accepted] of cases) {
     const entry = {id, title:'测试', place:'room', caption:'空镜', condition:'日间', reference:null}
     const preview = () => tour({scenes:{demo:id}, backgrounds:[entry]}, 'demo')
     const openingBackground = '/adv/' + id + '.png'
-    const history = () => historyPage({before:0, opening:'开场', openingTime:'09:00', openingBackground, turns:[]}, 0)
+    const history = () => historyPage({before:0, opening:'开场', openingTime:'09:00', openingBackground, turns:[], idleActors:[]}, 0)
     if (accepted) {
       assert.equal(preview().pages[0].background, './assets/' + id + '.png')
       assert.equal(history().openingBackground, openingBackground)

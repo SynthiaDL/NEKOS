@@ -9,8 +9,9 @@
     "check": "node scripts/check-typescript.ts && tsc --noEmit && tsc -p tsconfig.node.json",
     "build": "npm run check && node scripts/build-web.ts",
     "preview:ui": "node scripts/ui-preview.ts",
+    "emote:import": "node scripts/import-emote.ts",
     "art": "node tools/character/workbench.ts",
-    "test": "node --conditions=browser --conditions=development --test scripts/test-web-client.ts && node --test scripts/test-check-typescript.ts scripts/test-web-boundary.ts scripts/test-web-reader.ts scripts/test-adv-view.ts scripts/test-adv-preview.ts scripts/test-ui-preview.ts tools/adv/test-replay.ts tools/character/board/test-board.ts tools/character/test-*.ts"
+    "test": "node --conditions=browser --conditions=development --test scripts/test-web-client.ts && node --test scripts/test-check-typescript.ts scripts/test-emote.ts scripts/test-web-boundary.ts scripts/test-web-reader.ts scripts/test-adv-idle.ts scripts/test-adv-view.ts scripts/test-adv-preview.ts scripts/test-ui-preview.ts tools/adv/test-replay.ts tools/character/board/test-board.ts tools/character/test-*.ts"
   },
   "dependencies": {
     "@kobalte/core": "^2.1.1",

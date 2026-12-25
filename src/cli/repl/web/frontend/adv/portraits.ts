@@ -65,16 +65,38 @@ export function portraitPack(pack: PortraitCatalog) {
 // One immutable catalog per loaded client. The service worker never caches pack data.
 export let portraits: ReturnType<typeof portraitPack>
 
-export function installPortraits(catalog: PortraitCatalog) {
-  portraits = portraitPack(catalog)
+export function maxAnchorY(pack: PortraitCatalog): number {
+  let max = 0
+  for (const lens of Object.values(pack.lenses)) max = Math.max(max, lens.anchorY)
+  for (const actor of pack.actors) {
+    if (actor.pairFrame) max = Math.max(max, actor.pairFrame.anchorY)
+    if (actor.nearFrame) max = Math.max(max, actor.nearFrame.anchorY)
+  }
+  return max
+}
+
+export let idleBottom: number | undefined
+export function installPortraits(catalog: PortraitCatalog, bottom?: unknown) {
+  const pack = portraitPack(catalog)
+  let nextBottom: number | undefined
+  if (bottom !== undefined && bottom !== null) {
+    if (typeof bottom !== 'number' || !Number.isInteger(bottom) ||
+        bottom <= maxAnchorY(catalog) || bottom > catalog.canvas.height ||
+        bottom * 100 <= catalog.canvas.height * 7) {
+      throw new TypeError('待机下界无效')
+    }
+    nextBottom = bottom
+  }
+  portraits = pack
+  idleBottom = nextBottom
 }
 
 export async function loadContent() {
   const response = await fetch('/content.json', { cache:'no-store', mode:'same-origin' })
   if (!response.ok) throw Error('无法读取作品信息')
-  const { portraits: layout, notice } = await response.json()
+  const { portraits: layout, notice, idleBottom: bottom } = await response.json()
   if (typeof notice !== 'string' || !notice.trim()) throw Error('缺少作品说明')
-  installPortraits(layout)
+  installPortraits(layout, bottom)
   // The standalone preview has no paired state endpoint.
   return {notice, host:response.headers.get('X-NEKOS-Host')}
 }

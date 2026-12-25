@@ -281,3 +281,233 @@ async fn published_page_handles_bounds_and_opening() {
     assert_eq!(first_json["openingBackground"], "/adv/living-morning.png");
     assert_eq!(first_json["turns"].as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn idle_asset_enforces_branch_auth_gzip_negotiation_and_page_includes_earlier_idle_actors() {
+    use nekos::components::scenes::SceneFile;
+    use nekos_contracts::persistence::{CommitBatch, Document};
+    use std::collections::BTreeMap;
+
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = crate::cli::repl::tests::offline_runtime(&dir.path().join("view.db")).await;
+    let scene = SceneFile::new(
+        2,
+        "la-soleil-friday".into(),
+        "测试场景".into(),
+        "2026-01-01T00:00:00Z".into(),
+        "开场前情".into(),
+    )
+    .check()
+    .unwrap();
+    let session =
+        nekos::components::sessions::create_session_from_scene(runtime.storage(), &scene, "嘉祥")
+            .await
+            .unwrap();
+
+    for seq in 1..=16u64 {
+        let boundary = runtime.storage().boundary(&session.id).await.unwrap();
+        let narrative = Document::encode(
+            "nekos.narrative",
+            2,
+            &json!({"elapsed_minutes": 1, "narrative": format!("body-{seq}")}),
+        )
+        .unwrap();
+        let background = Document::encode(
+            "nekos.adv.backgrounds",
+            1,
+            &json!({
+                "status": "selected",
+                "start": "living-morning",
+                "input_pages": 1,
+                "pages": 2,
+                "changes": []
+            }),
+        )
+        .unwrap();
+        let second_frame = if seq == 1 {
+            json!({
+                "actors": [
+                    {"id": "chocola", "x": 31, "focus": true},
+                    {"id": "shigure", "x": 69, "focus": true}
+                ],
+                "camera": "normal",
+                "cue": "enter"
+            })
+        } else {
+            json!({"actors": [], "camera": "empty", "cue": "hold"})
+        };
+        let direction = Document::encode(
+            "nekos.adv.direction",
+            1,
+            &json!({
+                "status": "directed",
+                "viewpoint": "嘉祥",
+                "input_pages": 1,
+                "frames": [
+                    {"actors": [], "camera": "empty", "cue": "cut"},
+                    second_frame
+                ]
+            }),
+        )
+        .unwrap();
+        runtime
+            .storage()
+            .commit_batch(CommitBatch {
+                expected: boundary,
+                turn_id: format!("t-{seq}"),
+                request_id: format!("req-{seq}"),
+                attempt_id: format!("att-{seq}"),
+                turn_sequence: seq,
+                user_input: format!("in-{seq}"),
+                end_time: "2026-01-01T00:01:00Z".into(),
+                usage: vec![],
+                documents: vec![narrative, background, direction],
+            })
+            .await
+            .unwrap();
+    }
+
+    let snapshot = runtime.session_snapshot(&session.id).await.unwrap();
+    assert!(snapshot.adv.permits_actor("chocola"));
+    assert!(snapshot.adv.permits_actor("shigure"));
+    assert!(!snapshot.adv.permits_actor("vanilla"));
+
+    let frame_json = r#"{"eyeX":600.0,"eyeY":400.0,"scale":1.2,"timelines":{"main":"\u901a\u5e38","waiting":"\u5f85\u6a5f"}}"#;
+    let model_bytes: Arc<[u8]> = Arc::from(b"fake-gzip-psb".as_slice());
+    let driver_bytes: Arc<[u8]> = Arc::from(b"export const driver = 1;".as_slice());
+
+    let published = Published {
+        opening_time: snapshot.opening_time,
+        story: Some(snapshot.story),
+        adv: snapshot.adv,
+        portraits: Some(PortraitAssets::Synthetic {
+            static_actors: BTreeMap::from([
+                ("chocola".into(), vec![1, 2, 3]),
+                ("shigure".into(), vec![4, 5, 6]),
+                ("vanilla".into(), vec![7, 8, 9]),
+            ]),
+            idle: BTreeMap::from([
+                (
+                    "chocola".into(),
+                    IdlePayload {
+                        frame_json: frame_json.into(),
+                        model: Arc::clone(&model_bytes),
+                        driver: Arc::clone(&driver_bytes),
+                    },
+                ),
+                (
+                    "vanilla".into(),
+                    IdlePayload {
+                        frame_json: frame_json.into(),
+                        model: Arc::clone(&model_bytes),
+                        driver: Arc::clone(&driver_bytes),
+                    },
+                ),
+            ]),
+        }),
+        ..Published::empty(crate::catalog_fixture::catalog())
+    };
+
+    // Unauthorized actors return 404 for both model and driver.
+    assert_eq!(
+        published
+            .idle_asset("vanilla", IdleAsset::Model { accepts_gzip: true })
+            .status(),
+        Code::NOT_FOUND
+    );
+    assert_eq!(
+        published.idle_asset("vanilla", IdleAsset::Driver).status(),
+        Code::NOT_FOUND
+    );
+    assert_eq!(
+        published
+            .idle_asset("azuki", IdleAsset::Model { accepts_gzip: true })
+            .status(),
+        Code::NOT_FOUND
+    );
+
+    // Branch-permitted actor with static portrait but no idle library returns 204.
+    assert_eq!(
+        published
+            .idle_asset("shigure", IdleAsset::Model { accepts_gzip: true })
+            .status(),
+        Code::NO_CONTENT
+    );
+    assert_eq!(
+        published.idle_asset("shigure", IdleAsset::Driver).status(),
+        Code::NO_CONTENT
+    );
+
+    // Missing gzip negotiation returns 406 with Vary: accept-encoding.
+    let not_acceptable = published.idle_asset(
+        "chocola",
+        IdleAsset::Model {
+            accepts_gzip: false,
+        },
+    );
+    assert_eq!(not_acceptable.status(), Code::NOT_ACCEPTABLE);
+    assert_eq!(
+        not_acceptable.headers().get(header::VARY).unwrap(),
+        "accept-encoding"
+    );
+
+    // Valid gzip request returns 200 with headers and exact payload.
+    let model_resp = published.idle_asset("chocola", IdleAsset::Model { accepts_gzip: true });
+    assert_eq!(model_resp.status(), Code::OK);
+    assert_eq!(
+        model_resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/octet-stream"
+    );
+    assert_eq!(
+        model_resp.headers().get(header::CONTENT_ENCODING).unwrap(),
+        "gzip"
+    );
+    assert_eq!(
+        model_resp.headers().get(header::VARY).unwrap(),
+        "accept-encoding"
+    );
+    let raw_header = model_resp
+        .headers()
+        .get("x-nekos-idle-frame")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(raw_header.is_ascii());
+    let parsed_frame: Value = serde_json::from_str(raw_header).unwrap();
+    assert_eq!(
+        parsed_frame["eyeX"].as_f64().unwrap().to_bits(),
+        600.0_f64.to_bits()
+    );
+    assert_eq!(
+        parsed_frame["eyeY"].as_f64().unwrap().to_bits(),
+        400.0_f64.to_bits()
+    );
+    assert_eq!(
+        parsed_frame["scale"].as_f64().unwrap().to_bits(),
+        1.2_f64.to_bits()
+    );
+    assert_eq!(parsed_frame["timelines"]["main"], "通常");
+    assert_eq!(parsed_frame["timelines"]["waiting"], "待機");
+    let body = to_bytes(model_resp.into_body(), 65_536).await.unwrap();
+    assert_eq!(body.as_ref(), model_bytes.as_ref());
+
+    // Driver returns 200 with JS content type.
+    let driver_resp = published.idle_asset("chocola", IdleAsset::Driver);
+    assert_eq!(driver_resp.status(), Code::OK);
+    assert_eq!(
+        driver_resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "text/javascript; charset=utf-8"
+    );
+    let driver_body = to_bytes(driver_resp.into_body(), 65_536).await.unwrap();
+    assert_eq!(driver_body.as_ref(), driver_bytes.as_ref());
+
+    // Latest 15-turn window (turns 2..=16) still advertises chocola from turn 1 in idleActors,
+    // while excluding unauthorized vanilla and idle-less shigure.
+    let latest = published.page(16);
+    assert_eq!(latest.status(), Code::OK);
+    let latest_json: Value =
+        serde_json::from_slice(&to_bytes(latest.into_body(), 65_536).await.unwrap()).unwrap();
+    assert_eq!(latest_json["before"], json!(1));
+    assert_eq!(latest_json["turns"].as_array().unwrap().len(), 15);
+    assert_eq!(latest_json["idleActors"], json!(["chocola"]));
+}

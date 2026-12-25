@@ -27,6 +27,11 @@ pub(super) struct WireRequest {
 }
 
 pub(super) enum Action {
+    IdleModel {
+        id: String,
+        accepts_gzip: bool,
+    },
+    IdleDriver(String),
     Portrait(String),
     Pair(String),
     Logout,
@@ -47,6 +52,11 @@ pub(super) enum Action {
 }
 
 enum UncheckedAction {
+    IdleModel {
+        id: String,
+        accepts_gzip: bool,
+    },
+    IdleDriver(String),
     Portrait(String),
     Pair(String),
     Logout,
@@ -135,6 +145,10 @@ impl Request<Unchecked, UncheckedAction> {
             UncheckedAction::Events => Action::Events,
             UncheckedAction::Image(id) => Action::Image(id),
             UncheckedAction::Portrait(id) => Action::Portrait(id),
+            UncheckedAction::IdleModel { id, accepts_gzip } => {
+                Action::IdleModel { id, accepts_gzip }
+            }
+            UncheckedAction::IdleDriver(id) => Action::IdleDriver(id),
             UncheckedAction::History(end, version) => Action::History(end, version),
             UncheckedAction::Export(version) => Action::Export(version),
             UncheckedAction::Cancel(id) => Action::Cancel(id),
@@ -178,6 +192,89 @@ fn extract_cookie(headers: &HeaderMap) -> Option<&str> {
         (Some(value), None) => Some(value),
         _ => None,
     }
+}
+
+fn parse_qvalue(raw: &str) -> Option<f64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (whole, frac) = match trimmed.split_once('.') {
+        Some((w, f)) => (w, Some(f)),
+        None => (trimmed, None),
+    };
+    match whole {
+        "0" => {
+            if let Some(f) = frac
+                && (f.len() > 3 || !f.bytes().all(|b| b.is_ascii_digit()))
+            {
+                return None;
+            }
+        }
+        "1" => {
+            if let Some(f) = frac
+                && (f.len() > 3 || !f.bytes().all(|b| b == b'0'))
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    trimmed.parse::<f64>().ok()
+}
+
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    let mut explicit_gzip: Option<bool> = None;
+    let mut wildcard: Option<bool> = None;
+    for value in headers.get_all(header::ACCEPT_ENCODING) {
+        let Ok(text) = value.to_str() else {
+            continue;
+        };
+        for item in text.split(',') {
+            let mut parts = item.split(';');
+            let coding = parts.next().map_or("", str::trim);
+            let is_gzip =
+                coding.eq_ignore_ascii_case("gzip") || coding.eq_ignore_ascii_case("x-gzip");
+            let is_wildcard = coding == "*";
+            if !is_gzip && !is_wildcard {
+                continue;
+            }
+            let mut q = 1.0_f64;
+            let mut valid = true;
+            let mut saw_q = false;
+            for param in parts {
+                let Some((k, v)) = param.split_once('=') else {
+                    valid = false;
+                    break;
+                };
+                if k.trim().eq_ignore_ascii_case("q") {
+                    if saw_q {
+                        valid = false;
+                        break;
+                    }
+                    saw_q = true;
+                    let Some(parsed) = parse_qvalue(v) else {
+                        valid = false;
+                        break;
+                    };
+                    q = parsed;
+                } else {
+                    valid = false;
+                    break;
+                }
+            }
+            if !valid {
+                continue;
+            }
+            let allowed = q > 0.0;
+            if is_gzip {
+                explicit_gzip = Some(explicit_gzip.map_or(allowed, |prev| prev && allowed));
+            } else if is_wildcard {
+                wildcard = Some(wildcard.map_or(allowed, |prev| prev && allowed));
+            }
+        }
+    }
+    explicit_gzip.or(wildcard).unwrap_or(false)
 }
 
 pub(super) fn decode(
@@ -234,13 +331,23 @@ pub(super) fn decode(
             UncheckedAction::State(id)
         }
         (Method::GET, "/api/events") => UncheckedAction::Events,
-        (Method::GET, path) if path.starts_with("/api/adv/actors/") => {
-            let id = path
-                .strip_prefix("/api/adv/actors/v1/")
-                .and_then(|file| file.strip_suffix(".png"))
-                .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase()))
-                .ok_or_else(invalid)?;
-            UncheckedAction::Portrait(id.to_owned())
+        (Method::GET, path)
+            if path.starts_with("/api/adv/actors/") || path.starts_with("/api/adv/idle/") =>
+        {
+            let (prefix, file) = path.rsplit_once('/').ok_or_else(invalid)?;
+            let (id, ext) = file.split_once('.').ok_or_else(invalid)?;
+            if id.is_empty() || !id.bytes().all(|b| b.is_ascii_lowercase()) {
+                return Err(invalid());
+            }
+            match (prefix, ext) {
+                ("/api/adv/actors/v1", "png") => UncheckedAction::Portrait(id.to_owned()),
+                ("/api/adv/idle/v1", "psb") => UncheckedAction::IdleModel {
+                    id: id.to_owned(),
+                    accepts_gzip: accepts_gzip(headers),
+                },
+                ("/api/adv/idle/v1", "js") => UncheckedAction::IdleDriver(id.to_owned()),
+                _ => return Err(invalid()),
+            }
         }
         (Method::GET, path) if path.starts_with("/api/adv/") => {
             let id = path

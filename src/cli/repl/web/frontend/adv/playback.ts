@@ -1,5 +1,6 @@
 import { formatLine, playerAction } from '../format.ts'
 import { prepareStage } from './stage.ts'
+import type { IdleSession } from './idle.ts'
 import { readStory, type Page } from './story.ts'
 
 const durations = { cut: 0, step: 400, slow: 760, fade: 350 }
@@ -36,11 +37,13 @@ export function pageText(page: Line) {
 }
 
 type Surface = {
+  idleSession?: IdleSession
   art: HTMLElement
   words: HTMLElement
   speed(): Speed
   reduced(): boolean
   paused(): boolean
+  idlePaused?: () => boolean
   visible(): boolean
   showText(): void
   onPage(position: Position): void
@@ -62,6 +65,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
   let furthest = 0, restoreScroll: number | undefined
   let deferredReply: number | undefined
   const preload = new Map<string, HTMLImageElement>()
+  const animation = ui.idleSession?.attach(art, ui.idlePaused ?? ui.paused)
   const boundary = () => pages[index + 1]?.turn !== pages[index].turn
   const position = () => ({index, page: pages[index], total: pages.length, boundary: boundary()})
 
@@ -74,7 +78,9 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
   function wake() {
     cancelAnimationFrame(frame)
     last = performance.now()
-    if (stopped || ui.paused()) return
+    if (stopped) return
+    animation?.wake()
+    if (ui.paused()) return
     if (deferredReply !== undefined) {
       goTo(deferredReply)
       return
@@ -170,7 +176,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     cursor = page.silent || ui.speed() === 'instant' ? glyphs.length : mark?.cursor ?? 0
     elapsed = mark?.elapsed ?? 0
     idle = 0
-    paint = prepareStage(art, previous, page, pages[index + 1], preload)
+    paint = prepareStage(art, previous, page, pages[index + 1], preload, animation)
     visibleCount = -1
     complete = undefined
     restoreScroll = mark?.scroll ?? 0
@@ -211,6 +217,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
 
   function destroy() {
     stopped = true
+    animation?.destroy()
     cancelAnimationFrame(frame)
     preload.clear()
   }

@@ -5,8 +5,8 @@ use crate::components::{
     writing::CheckedTurnDraft,
 };
 pub use boundary::{
-    Binding, Cache, Catalog, Checked, CheckedTrack, Failure, Installation, Job, Painting, Policy,
-    Portraits, Settings, Timeline,
+    Binding, Cache, Catalog, Checked, CheckedTrack, Failure, IdleFrame, IdlePortrait,
+    IdleTimelines, Installation, Job, Painting, Policy, Portraits, Settings, Timeline,
 };
 pub(crate) use boundary::{Direction, ImageLease};
 use nekos_inference::types::{CallInput, CallOptions, StructuredRequest};

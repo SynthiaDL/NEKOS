@@ -1662,6 +1662,7 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             }
         )?;
         if let Some(d) = &adv.direction {
+            writeln!(out, "  本地动态待机可用 {} 人", d.idle_actors)?;
             writeln!(
                 out,
                 "  立绘分镜 {}:{}，与判景并行，失败时{}",

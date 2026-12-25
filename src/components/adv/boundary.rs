@@ -10,7 +10,7 @@ use crate::components::{
     error::{Error, Result},
     persistence,
 };
-pub use cast::{Installation, Portraits};
+pub use cast::{IdleFrame, IdlePortrait, IdleTimelines, Installation, Portraits};
 pub(crate) use direction::Direction;
 use nekos_contracts::{persistence::Document, state::Unchecked};
 use nekos_inference::types::SchemaValue;

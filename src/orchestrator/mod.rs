@@ -1295,6 +1295,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             }),
             adv: self.clients.adv.as_ref().map(|binding| DebugAdvConfig {
                 direction: binding.director.as_ref().map(|d| DebugDirectionConfig {
+                    idle_actors: d.portraits.idle_actor_ids().count(),
                     binding: DebugModelBinding::from_client(d.client.as_ref()),
                     failure: d.failure,
                 }),
@@ -1550,6 +1551,7 @@ pub struct DebugConfigInfo {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugDirectionConfig {
+    pub idle_actors: usize,
     pub binding: DebugModelBinding,
     pub failure: crate::components::adv::Failure,
 }

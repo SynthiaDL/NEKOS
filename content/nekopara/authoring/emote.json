@@ -1,0 +1,68 @@
+{
+  "bottom": 2600,
+  "timelines": {
+    "main": "平常",
+    "waiting": "差分用_waiting_loop"
+  },
+  "idle": {
+    "chocola": {
+      "model": "chocola-maid",
+      "eyeX": 1200,
+      "eyeY": 716,
+      "scale": 1.33
+    },
+    "vanilla": {
+      "model": "vanilla-maid",
+      "eyeX": 1200,
+      "eyeY": 844,
+      "scale": 1.33
+    },
+    "azuki": {
+      "model": "azuki-maid",
+      "eyeX": 1200,
+      "eyeY": 926,
+      "scale": 1.36
+    },
+    "cinnamon": {
+      "model": "cinnamon-maid",
+      "eyeX": 1200,
+      "eyeY": 847,
+      "scale": 1.32
+    },
+    "maple": {
+      "model": "maple-maid",
+      "eyeX": 1200,
+      "eyeY": 698,
+      "scale": 1.33
+    },
+    "coconut": {
+      "model": "coconut-maid",
+      "eyeX": 1200,
+      "eyeY": 606,
+      "scale": 1.31
+    },
+    "fraise": {
+      "model": "fraise-maid-a",
+      "eyeX": 1200,
+      "eyeY": 902,
+      "scale": 1.34
+    },
+    "shigure": {
+      "model": "shigure-maid-a",
+      "eyeX": 1200,
+      "eyeY": 985,
+      "scale": 1.33
+    }
+  },
+  "shigure": {
+    "maid-a": "制服a",
+    "maid-b": "制服b",
+    "casual-a": "私服a",
+    "casual-b": "私服b",
+    "casual-a-headband": "私服aハチマキ",
+    "casual-b-headband": "私服bハチマキ",
+    "dress-a": "ドレスa",
+    "ex-casual-a": "ex私服a",
+    "ex-casual-b": "ex私服b"
+  }
+}

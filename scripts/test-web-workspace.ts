@@ -70,7 +70,7 @@ export async function checkWorkspaceChange(source:Page, url:string) {
             body:i===0?passage:
               i===1?'['+title()+'的灯亮了。]':'[来客推门走了进来。]',
           }))
-          return route.fulfill({json:{opening:null,openingTime:null,openingBackground:null,before:0,turns}})
+          return route.fulfill({json:{idleActors:[],opening:null,openingTime:null,openingBackground:null,before:0,turns}})
         }
         case '/api/events': return route.fulfill({status:204})
         case '/api/command': {

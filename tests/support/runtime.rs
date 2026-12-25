@@ -74,6 +74,28 @@ impl RuntimeFixture {
                 }
             }
         }
+        if let Some(libraries) = file
+            .get_mut("adv")
+            .and_then(|v| v.get_mut("direction"))
+            .and_then(|v| v.get_mut("idle"))
+            .and_then(|v| v.get_mut("libraries"))
+            .and_then(toml::Value::as_table_mut)
+        {
+            for (pack, value) in libraries {
+                if let Some(path) = value.as_str()
+                    && !path.is_empty()
+                    && !Path::new(path).is_absolute()
+                {
+                    *value = self
+                        .directory
+                        .path()
+                        .join(format!("idle-{pack}"))
+                        .to_str()
+                        .unwrap()
+                        .into();
+                }
+            }
+        }
         RuntimeConfigFile::parse(&toml::to_string(&file).unwrap())
     }
 

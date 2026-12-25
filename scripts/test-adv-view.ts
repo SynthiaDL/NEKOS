@@ -1,11 +1,12 @@
-import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
+import { idleBottom, installPortraits, maxAnchorY } from '../src/cli/repl/web/frontend/adv/portraits.ts'
 import layoutFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { pendingLine, replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
 import { type Position, createPlayback, pageAction, pageCue, pageText } from '../src/cli/repl/web/frontend/adv/playback.ts'
-import { renderStage } from '../src/cli/repl/web/frontend/adv/stage.ts'
+import { prepareStage, renderStage } from '../src/cli/repl/web/frontend/adv/stage.ts'
 import { type Page, actorTracks, frameAt, readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
+import type { IdleStage } from '../src/cli/repl/web/frontend/adv/idle.ts'
 
 const base = 'http://localhost:3000/reader/'
 const actor = (id: string, x: number) => ({ id, src: './assets/' + id + '.png', x, focus: true })
@@ -100,6 +101,7 @@ function fakeStage(t: TestContext) {
     style = { translate:'', opacity:'', setProperty(name:string, value:string) { Reflect.set(this,name,value) } }
     classList = { contains: (key:string) => this.className.split(' ').includes(key) }
     get previousElementSibling(): FakeImage | undefined { return art.children[art.children.indexOf(this)-1] }
+    decode() { return Promise.resolve() }
     remove() { art.children = art.children.filter(el => el !== this) }
   }
   const art = {
@@ -379,4 +381,105 @@ test('回看保留已读范围，载入更早历史恢复位置，收到新回�
   next.append(turn(10),'retain')
   assert.equal(next.current(),'9-input-0')
   next.destroy()
+})
+
+test('installPortraits 严格校验待机下界，拒绝非整数、越界或过浅下界并暴露 maxAnchorY', t => {
+  t.after(() => installPortraits(layoutFixture))
+  assert.equal(maxAnchorY(layoutFixture), 100)
+
+  installPortraits(layoutFixture, undefined)
+  assert.equal(idleBottom, undefined)
+  installPortraits(layoutFixture, null)
+  assert.equal(idleBottom, undefined)
+  installPortraits(layoutFixture, 1600)
+  assert.equal(idleBottom, 1600)
+  installPortraits(layoutFixture, 1800)
+  assert.equal(idleBottom, 1800)
+  installPortraits(layoutFixture, 127)
+  assert.equal(idleBottom, 127)
+
+  // 1800 * 7% = 126, so bottom <= 126 fails the 7% gradient bound even when > anchorY (100)
+  for (const invalid of [0, -1, 99, 100, 126, 1801, 1.5, NaN, Infinity, '1600', true, {}]) {
+    assert.throws(() => installPortraits(layoutFixture, invalid), TypeError, String(invalid))
+  }
+  assert.equal(idleBottom, 127)
+
+  const custom = structuredClone(layoutFixture) as typeof layoutFixture & {
+    actors: (typeof layoutFixture.actors[number] & { pairFrame?: { anchorY: number, crop: number }, nearFrame?: { anchorY: number, crop: number } })[]
+  }
+  custom.actors[0].pairFrame = { anchorY: 260, crop: 800 }
+  custom.actors[1].nearFrame = { anchorY: 320, crop: 550 }
+  assert.equal(maxAnchorY(custom), 320)
+  assert.throws(() => installPortraits(custom, 320), TypeError)
+  installPortraits(custom, 321)
+  assert.equal(idleBottom, 321)
+})
+
+test('renderStage 与 prepareStage 兼容待机图层包装，复用内层图片节点并在退场结束时触发 prune', t => {
+  const { art, element } = fakeStage(t)
+  const wrappers = new Map<string, {
+    firstElementChild: unknown
+    dataset: Record<string, string>
+    style: Record<string, string> & { setProperty(name: string, value: string): void }
+    remove(): void
+  }>()
+  const actorCalls: [string, unknown, boolean][] = []
+  let syncCalls = 0
+  let pruneCalls = 0
+
+  const mockIdle: IdleStage = {
+    actor(id, img, exiting) {
+      actorCalls.push([id, img, exiting])
+      const existing = wrappers.get(id)
+      if (existing && existing.firstElementChild === img) return existing as unknown as HTMLElement
+      const wrapper = {
+        firstElementChild: img,
+        dataset: {} as Record<string, string>,
+        style: Object.assign({ translate: '', opacity: '', left: '', zIndex: '' } as Record<string, string>, {
+          setProperty(name: string, value: string) { Reflect.set(this, name, value) }
+        }),
+        remove() {
+          art.children = art.children.filter(el => el !== (wrapper as unknown))
+        }
+      }
+      wrappers.set(id, wrapper)
+      return wrapper as unknown as HTMLElement
+    },
+    sync() { syncCalls++ },
+    prune() { pruneCalls++ },
+    wake() {},
+    destroy() {}
+  }
+
+  const preload = new Map<string, HTMLImageElement>()
+  const p1: Page = { ...page('p1', [{ id: 'vanilla', src: '/api/adv/actors/v1/vanilla.png', x: 50, focus: true }]), camera: 'normal', cue: 'cut' }
+  const p2: Page = { ...page('p2', [{ id: 'vanilla', src: '/api/adv/actors/v1/vanilla.png', x: 31, focus: false }]), camera: 'normal', cue: 'hold' }
+  const p3: Page = { ...page('p3', []), camera: 'empty', cue: 'exit' }
+
+  // p1 with future p2: vanilla is wrapped and NOT redundantly preloaded for p2
+  prepareStage(element, p1, p1, p2, preload, mockIdle)(1)
+  assert.equal(syncCalls, 1)
+  assert.equal(pruneCalls, 0)
+  assert.equal(actorCalls.length, 1)
+  assert.equal(preload.has(p2.actors[0].src), false)
+  const firstImg = actorCalls[0][1]
+  const firstWrapper = wrappers.get('vanilla')
+
+  // p2 reuses the exact unwrapped <img> and wrapper node
+  renderStage(element, p1, p2, preload, mockIdle)(1)
+  assert.equal(syncCalls, 2)
+  assert.equal(actorCalls.length, 2)
+  assert.equal(actorCalls[1][1], firstImg)
+  assert.equal(art.children.includes(firstWrapper as unknown as typeof art.children[number]), true)
+
+  // p3 exits vanilla: prune fires only once progress reaches 1 and removes wrapper
+  const exitPaint = renderStage(element, p2, p3, preload, mockIdle)
+  assert.equal(syncCalls, 3)
+  assert.equal(actorCalls[2][2], true)
+  exitPaint(0.5)
+  assert.equal(pruneCalls, 0)
+  assert.equal(art.children.includes(firstWrapper as unknown as typeof art.children[number]), true)
+  exitPaint(1)
+  assert.equal(pruneCalls, 1)
+  assert.equal(art.children.includes(firstWrapper as unknown as typeof art.children[number]), false)
 })

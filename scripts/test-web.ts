@@ -181,11 +181,19 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await screenshot('desktop-start');
  const publicContent=await page.evaluate(async()=>{
   const res=await fetch('/content.json');
-  const data:{notice:string; portraits:unknown}=await res.json();
+  const data:{notice:string; portraits:unknown; idleBottom:number|null}=await res.json();
   return {cache:res.headers.get('cache-control'),data};
  });
  assert.equal(publicContent.cache,'no-store');
- assert.deepEqual(Object.keys(publicContent.data).sort(),['notice','portraits']);
+ assert.deepEqual(Object.keys(publicContent.data).sort(),['idleBottom','notice','portraits']);
+ const dynamic=process.env.NEKOS_TEST_EMOTE==='1';
+ const automaticModels:string[]=[]
+ const trackModels=(request:{url():string})=>{
+  const path=new URL(request.url()).pathname
+  if(path.startsWith('/api/adv/idle/v1/'))automaticModels.push(path)
+ }
+ page.on('request',trackModels)
+ assert.equal(publicContent.data.idleBottom!==null,dynamic);
  const {canvas}=checkPortraitCatalog(publicContent.data.portraits);
  assert.equal(publicContent.data.notice,(await readFile(new URL('../content/nekopara/NOTICE.md',import.meta.url),'utf8')).trim());
  await page.locator('#menu').click();
@@ -208,6 +216,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await until(c=>c.state().then(state=>state.session?.count===0&&!c.button('mode').disabled&&!c.draft.disabled&&!state.active));
  assert.equal(await web.evaluate(c=>c.state().then(s=>!document.body.innerText.includes(s.session!.id.slice(-8)))),true);
  await web.evaluate(c=>c.typeDraft('模式切换保留草稿'));
+ assert.deepEqual(automaticModels,[]);
  await page.locator('#mode').click();
  await until(c=>c.adv.dataset.ready==='yes'&&c.adv.dataset.complete==='true');
  const clock=page.locator('#adv .adv-head time');
@@ -253,7 +262,11 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  const catalog:{backgrounds:{id:string}[]}=JSON.parse(await readFile(new URL('../content/nekopara/assets/backgrounds/manifest.json',import.meta.url),'utf8'));
  for(const {id} of catalog.backgrounds){
   const path='/adv/'+id+'.png';
-  assert.equal(await page.evaluate(path=>fetch(path).then(r=>r.ok&&r.headers.get('content-type')==='image/png'),path),true,path);
+  assert.equal(await page.evaluate(async path=>{
+   const response=await fetch(path)
+   await response.body?.cancel()
+   return response.ok&&response.headers.get('content-type')==='image/png'
+  },path),true,path);
  }
  assert.equal(await page.evaluate(()=>document.querySelector<HTMLSelectElement>('[data-speed]')!.selectedOptions[0].text),'标准');
  await web.evaluate(c=>c.button('menu').click());
@@ -397,6 +410,11 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await until(c=>!c.draft.disabled&&c.draft.value==='');
  await until(c=>c.adv.dataset.page==='1-input-0'&&c.adv.dataset.complete==='true');
  assert.equal(await page.locator('[data-pending-reply]').count(),0);
+ // Only the last page includes Vanilla. The model and driver must be
+ // requested before the reader advances to her first appearance.
+ assert.equal(await page.locator('#adv .adv-actor').count(),0)
+ if(dynamic)await poll(async()=>automaticModels.length>=2,'preload before first appearance')
+ assert.deepEqual(automaticModels,dynamic?['/api/adv/idle/v1/vanilla.psb','/api/adv/idle/v1/vanilla.js']:[])
  assert.equal(await clock.innerText(),'9 月 4 日 08:01');
  assert.equal(await web.evaluate(c=>c.composer.hidden&&document.querySelector<HTMLElement>('#adv .adv-name')!.textContent==='嘉祥'),true);
  assert.equal(await page.evaluate(()=>document.querySelector<HTMLElement>('#adv .adv-line')!.textContent),'早安');
@@ -418,12 +436,73 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await until(c=>c.adv.dataset.complete==='true'&&document.querySelector<HTMLElement>('#adv .adv-line')!.textContent.includes('欢迎回来'));
  assert.equal(await page.evaluate(()=>document.querySelector<HTMLElement>('#adv .adv-name')!.textContent),'香草');
  await poll(()=>page.evaluate(({width,height})=>{
-  const actor=document.querySelector<HTMLImageElement>('#adv .adv-actor[data-actor=vanilla]');
+  const actor=document.querySelector<HTMLImageElement>('#adv img.adv-actor[data-actor=vanilla], #adv .adv-actor[data-actor=vanilla] img');
   return actor?.naturalWidth===width&&actor.naturalHeight===height;
  },canvas));
  assert.equal(await page.locator('#adv .adv-actor').getAttribute('data-camera'),'normal')
+ if(dynamic){
+  const canvas=page.locator('#adv .adv-actor canvas:not([hidden])')
+  await canvas.waitFor({state:'visible'})
+  const first=await canvas.elementHandle()
+  assert(first)
+  await page.emulateMedia({reducedMotion:'reduce'})
+  const fallback=page.locator('#adv .adv-actor img')
+  await fallback.waitFor({state:'visible'})
+  await page.locator('#adv [data-action=replay]').click()
+  await until(c=>c.adv.dataset.page==='1-1'&&c.adv.dataset.complete==='true')
+  assert(await fallback.evaluate(img=>{
+   const box=img.getBoundingClientRect(),layer=img.parentElement!.getBoundingClientRect()
+   return box.width>0&&Math.abs(box.left-layer.left)<1&&Math.abs(box.top-layer.top)<1
+  }))
+  await screenshot('mobile-static-fallback')
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  await canvas.waitFor({state:'visible'})
+  assert(await first.evaluate(node=>node===document.querySelector('#adv .adv-actor canvas:not([hidden])')))
+  await page.keyboard.press('ArrowLeft')
+  await until(c=>c.adv.dataset.page==='1-0'&&!document.querySelector('#adv .adv-actor'))
+  await page.keyboard.press('ArrowRight')
+  await until(c=>c.adv.dataset.page==='1-1'&&c.adv.dataset.complete==='true')
+  assert(await first.evaluate(node=>node===document.querySelector('#adv .adv-actor canvas:not([hidden])')))
+  await page.locator('#mode').click()
+  await until(c=>!c.story.hidden)
+  await web.evaluate(c=>c.button('mode').click())
+  await canvas.waitFor({state:'visible'})
+  assert(await first.evaluate(node=>node===document.querySelector('#adv .adv-actor canvas:not([hidden])')))
+  await first.dispose()
+  assert.equal(automaticModels.length,2)
+ }
+ page.off('request',trackModels)
  assert.equal(await page.evaluate(()=>fetch('/api/adv/actors/v1/azuki.png').then(r=>r.status)),404)
- const info=await page.evaluate(()=>fetch('/api/adv/actors/v1/vanilla.png').then(r=>[r.status,r.headers.get('cache-control')]))
+ for (const ext of ['psb','js']) {
+  const statuses=await page.evaluate(async ext=>Promise.all(['azuki','vanilla'].map(async id=>{
+   const response=await fetch('/api/adv/idle/v1/'+id+'.'+ext)
+   await response.body?.cancel()
+   return [response.status,response.headers.get('cache-control')]
+  })),ext)
+  assert.deepEqual(statuses,[[404,'no-store'],[dynamic?200:204,'no-store']])
+ }
+ if(dynamic){
+  const sprite=page.locator('#adv .adv-actor[data-actor=vanilla] canvas:not([hidden])')
+  await sprite.waitFor({state:'visible',timeout:15000})
+  const sample=()=>sprite.evaluate((canvas:HTMLCanvasElement)=>{
+   const copy=document.createElement('canvas')
+   copy.width=96
+   copy.height=144
+   const ctx=copy.getContext('2d')!
+   ctx.drawImage(canvas,0,0,copy.width,copy.height)
+   const data=ctx.getImageData(0,0,copy.width,copy.height).data
+   return Array.from(data.filter((_,index)=>index%4===3))
+  })
+  const first=await sample()
+  assert(first.some(alpha=>alpha>128))
+  await poll(async()=>(await sample()).some((alpha,i)=>alpha!==first[i]),'idle motion')
+  await screenshot('idle-vanilla')
+ }
+ const info=await page.evaluate(async()=>{
+  const response=await fetch('/api/adv/actors/v1/vanilla.png')
+  await response.body?.cancel()
+  return [response.status,response.headers.get('cache-control')]
+ })
  assert.deepEqual(info,[200,'no-store'])
  assert.equal(await page.evaluate(()=>fetch('/adv/actors/v1/vanilla.png').then(r=>r.status)),404)
  await background('shop-day');
@@ -481,8 +560,13 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await page.locator('#hint').fill('看看早晨的街道');
  await page.keyboard.press('Control+Enter');
  await until(c=>c.state().then(state=>state.active?.cancel===true&&!c.element('cancel').hidden&&state.active.phase!=='处理中'));
+ automaticModels.length=0
+ page.on('request',trackModels)
  await visit();
  await until(c=>c.state().then(state=>state.active?.cancel===true&&document.querySelector<HTMLTextAreaElement>('#draft')?.disabled===true));
+ if(dynamic)await poll(async()=>automaticModels.length>=2,'preload when opening save')
+ page.off('request',trackModels)
+ assert.deepEqual(automaticModels,dynamic?['/api/adv/idle/v1/vanilla.psb','/api/adv/idle/v1/vanilla.js']:[])
  assert.equal(await page.locator('#size').inputValue(),'22');
  assert.equal(await page.locator('#theme').inputValue(),'light');
  await until(c=>c.adv.dataset.ready==='yes'&&c.story.hidden);
@@ -606,7 +690,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   root.id='transition';
   Object.assign(root.style,{position:'fixed',inset:'0',zIndex:'100'});
   document.body.append(root);
-  const mounted=reader.mountReplay(root,{before:0,opening:null,openingTime:null,openingBackground:null,turns:[
+  const mounted=reader.mountReplay(root,{before:0,opening:null,openingTime:null,openingBackground:null,idleActors:[],turns:[
    {turn:1,input:'',time:'2026-09-04T08:01:00+09:00',body:'[店外的步道。]\n[走进厨房。]',backgrounds:[generated,'/adv/kitchen-day.png']}
   ]},'换景',{turn:1,previous:false},{speed:'instant'});
   if(!mounted)throw Error('Missing transition reader');
@@ -781,8 +865,12 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true);
  await web.evaluate(c=>c.button('mode').click());
  await touchViewport(390,844);
+ automaticModels.length=0;
+ page.on('request',trackModels);
  await visit();
  await until(c=>c.state().then(state=>state.session?.count===16&&!!document.getElementById('pages')&&!c.pages.textContent.includes('早安')&&c.element('subtitle').textContent.endsWith('第 16 回合')&&!c.story.hidden));
+ assert.deepEqual(automaticModels,[]);
+ page.off('request',trackModels);
  await page.context().setOffline(true);
  await until(c=>!c.connected());
  await web.evaluate(c=>{c.story.scrollTop=0});

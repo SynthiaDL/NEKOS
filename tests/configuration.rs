@@ -1,4 +1,6 @@
 use nekos_inference::types::StructuredClient;
+#[path = "support/adv_portraits.rs"]
+mod adv_portraits;
 mod common;
 use common::RuntimeFixture;
 use nekos::config::Error as ConfigError;
@@ -2371,8 +2373,6 @@ fn backend_settings_reject_cross_backend_work_dir_and_profile_dir_overlap() {
 
 #[test]
 fn direction_requires_its_own_instructions_and_model_only_with_an_installed_edition() {
-    #[path = "support/adv_portraits.rs"]
-    mod portraits;
     let fixture = RuntimeFixture::new();
     let mut file: toml::Value = toml::from_str(RUNTIME).unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -2406,7 +2406,7 @@ fn direction_requires_its_own_instructions_and_model_only_with_an_installed_edit
             .prepare_selected_client(nekos::config::StartupClient::AdvDirection)
             .is_err()
     );
-    portraits::install(dir.path(), &common::catalog_fixture::catalog());
+    adv_portraits::install(dir.path(), &common::catalog_fixture::catalog());
     assert!(format!("{:#}", resolve_diagnostic(&file)).contains("missing-direction.txt"));
     common::custom_pack(&mut file, dir.path(), |p| {
         p["portrait_directory"] = dir.path().display().to_string().into();
@@ -2665,4 +2665,185 @@ fn portrait_metadata_is_checked_even_without_private_pngs() {
         let err = format!("{:#}", resolve_diagnostic(&runtime));
         assert!(err.contains("立绘清单") && err.contains("actors."), "{err}");
     }
+}
+
+#[test]
+fn required_idle_cannot_be_skipped_by_an_absent_or_disabled_static_cast() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut file: toml::Value = toml::from_str(RUNTIME).unwrap();
+    common::custom_pack(&mut file, dir.path(), |pack| {
+        pack["portrait_directory"] = dir.path().join("absent-cast").display().to_string().into();
+    });
+    file["adv"]["enabled"] = true.into();
+    file["adv"]["direction"]["mode"] = "if_installed".into();
+    file["adv"]["direction"]["idle"]["mode"] = "if_installed".into();
+    let fixture = RuntimeFixture::new();
+    fixture
+        .parse(&toml::to_string(&file).unwrap())
+        .unwrap()
+        .resolve(Path::new(common::RUNTIME_PATH))
+        .unwrap();
+
+    file["adv"]["direction"]["idle"]["mode"] = "required".into();
+    let err = format!("{:#}", resolve_diagnostic(&file));
+    assert!(
+        err.contains("portrait_directory") && err.contains("absent-cast"),
+        "{err}"
+    );
+
+    for (enabled, mode) in [(false, "if_installed"), (true, "disabled")] {
+        file["adv"]["enabled"] = enabled.into();
+        file["adv"]["direction"]["mode"] = mode.into();
+        let err = format!("{:#}", resolve_diagnostic(&file));
+        assert!(
+            err.contains("required idle library needs ADV") && err.contains("field idle"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn direction_idle_configuration_is_explicit_validated_and_attributed() {
+    let fixture = RuntimeFixture::new();
+    let base: toml::Value = toml::from_str(RUNTIME).unwrap();
+    let resolve = |f: &toml::Value| {
+        fixture
+            .parse(&toml::to_string(f).unwrap())
+            .unwrap()
+            .resolve(Path::new(common::RUNTIME_PATH))
+    };
+
+    // Missing [adv.direction.idle] fails parse.
+    let mut missing_section = base.clone();
+    remove_field(&mut missing_section["adv"]["direction"], "idle");
+    assert!(
+        fixture
+            .parse(&toml::to_string(&missing_section).unwrap())
+            .is_err()
+    );
+
+    // PackFile no longer accepts emote_directory.
+    let pack_dir = tempfile::tempdir().unwrap();
+    let mut with_legacy_pack_emote = base.clone();
+    common::custom_pack(&mut with_legacy_pack_emote, pack_dir.path(), |p| {
+        p.as_table_mut()
+            .unwrap()
+            .insert("emote_directory".into(), "legacy".into());
+    });
+    assert!(
+        format!("{:#}", resolve_diagnostic(&with_legacy_pack_emote)).contains("emote_directory")
+    );
+
+    // Empty path or empty/padded pack key in libraries fails even when adv or direction/idle is disabled.
+    for (enabled, dir_mode, idle_mode) in [
+        (false, "disabled", "disabled"),
+        (true, "disabled", "disabled"),
+        (true, "if_installed", "disabled"),
+    ] {
+        for (key, value) in [
+            ("fixture", ""),
+            ("", "some-dir"),
+            ("   ", "some-dir"),
+            (" fixture", "some-dir"),
+            ("fixture ", "some-dir"),
+        ] {
+            let mut bad = base.clone();
+            bad["adv"]["enabled"] = enabled.into();
+            bad["adv"]["direction"]["mode"] = dir_mode.into();
+            bad["adv"]["direction"]["idle"]["mode"] = idle_mode.into();
+            let libs = bad["adv"]["direction"]["idle"]["libraries"]
+                .as_table_mut()
+                .unwrap();
+            libs.clear();
+            libs.insert(key.into(), value.into());
+            let err = format!("{:#}", resolve_diagnostic(&bad));
+            assert!(
+                err.contains("configuration field direction")
+                    && err.contains("configuration field idle")
+                    && err.contains("configuration field libraries"),
+                "enabled={enabled}, dir={dir_mode}, idle={idle_mode}, {key:?}={value:?}: {err}"
+            );
+        }
+    }
+
+    // Install synthetic static portraits so direction loads and reaches idle resolution.
+    let work = tempfile::tempdir().unwrap();
+    let portrait_dir = work.path().join("cast");
+    adv_portraits::install(&portrait_dir, &common::catalog_fixture::catalog());
+    let corrupt_idle = work.path().join("corrupt-idle");
+    std::fs::create_dir_all(&corrupt_idle).unwrap();
+    std::fs::write(corrupt_idle.join("manifest.json"), b"{not json").unwrap();
+    let absent_idle = work.path().join("absent-idle");
+
+    let mut active = base.clone();
+    active["adv"]["enabled"] = true.into();
+    active["adv"]["direction"]["mode"] = "required".into();
+    common::custom_pack(&mut active, work.path(), |p| {
+        p["portrait_directory"] = portrait_dir.display().to_string().into();
+    });
+
+    // mode = "disabled" skips a corrupt directory.
+    active["adv"]["direction"]["idle"]["mode"] = "disabled".into();
+    active["adv"]["direction"]["idle"]["libraries"]
+        .as_table_mut()
+        .unwrap()
+        .insert("fixture".into(), corrupt_idle.display().to_string().into());
+    resolve(&active).unwrap();
+
+    // mode = "if_installed" skips absent mapping and absent directory.
+    active["adv"]["direction"]["idle"]["mode"] = "if_installed".into();
+    active["adv"]["direction"]["idle"]["libraries"]
+        .as_table_mut()
+        .unwrap()
+        .clear();
+    resolve(&active).unwrap();
+
+    active["adv"]["direction"]["idle"]["libraries"]
+        .as_table_mut()
+        .unwrap()
+        .insert("fixture".into(), absent_idle.display().to_string().into());
+    resolve(&active).unwrap();
+
+    // mode = "if_installed" fails with file path and attributes to direction.idle (not portrait_directory)
+    // when the configured directory exists and is corrupt.
+    active["adv"]["direction"]["idle"]["libraries"]
+        .as_table_mut()
+        .unwrap()
+        .insert("fixture".into(), corrupt_idle.display().to_string().into());
+    let corrupt_err = format!("{:#}", resolve_diagnostic(&active));
+    assert!(
+        corrupt_err.contains("manifest.json")
+            && corrupt_err.contains("configuration field direction")
+            && corrupt_err.contains("configuration field idle")
+            && !corrupt_err.contains("portrait_directory"),
+        "{corrupt_err}"
+    );
+
+    // mode = "required" fails when pack is absent from libraries or directory is absent.
+    active["adv"]["direction"]["idle"]["mode"] = "required".into();
+    active["adv"]["direction"]["idle"]["libraries"]
+        .as_table_mut()
+        .unwrap()
+        .clear();
+    let missing_key_err = format!("{:#}", resolve_diagnostic(&active));
+    assert!(
+        missing_key_err.contains("missing idle library for pack fixture")
+            && missing_key_err.contains("configuration field direction")
+            && missing_key_err.contains("configuration field idle")
+            && missing_key_err.contains("configuration field libraries"),
+        "{missing_key_err}"
+    );
+
+    active["adv"]["direction"]["idle"]["libraries"]
+        .as_table_mut()
+        .unwrap()
+        .insert("fixture".into(), absent_idle.display().to_string().into());
+    let missing_dir_err = format!("{:#}", resolve_diagnostic(&active));
+    assert!(
+        missing_dir_err.contains("absent-idle")
+            && missing_dir_err.contains("configuration field direction")
+            && missing_dir_err.contains("configuration field idle")
+            && !missing_dir_err.contains("portrait_directory"),
+        "{missing_dir_err}"
+    );
 }

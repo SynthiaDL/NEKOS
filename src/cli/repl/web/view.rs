@@ -13,6 +13,58 @@ use super::{
 use nekos::components::context::StoryContext;
 use std::io::Write as _;
 
+#[derive(Clone, Copy)]
+pub(super) enum IdleAsset {
+    Model { accepts_gzip: bool },
+    Driver,
+}
+
+#[derive(Clone)]
+struct IdlePayload {
+    frame_json: String,
+    model: Arc<[u8]>,
+    driver: Arc<[u8]>,
+}
+
+enum PortraitAssets {
+    Loaded(Arc<nekos::components::adv::Portraits>),
+    #[cfg(test)]
+    Synthetic {
+        static_actors: std::collections::BTreeMap<String, Vec<u8>>,
+        idle: std::collections::BTreeMap<String, IdlePayload>,
+    },
+}
+
+impl PortraitAssets {
+    fn get(&self, id: &str) -> Option<&[u8]> {
+        match self {
+            Self::Loaded(portraits) => portraits.get(id),
+            #[cfg(test)]
+            Self::Synthetic { static_actors, .. } => static_actors.get(id).map(Vec::as_slice),
+        }
+    }
+
+    fn idle_actor_ids(&self) -> Vec<&str> {
+        match self {
+            Self::Loaded(portraits) => portraits.idle_actor_ids().collect(),
+            #[cfg(test)]
+            Self::Synthetic { idle, .. } => idle.keys().map(String::as_str).collect(),
+        }
+    }
+
+    fn idle_for_actor(&self, id: &str) -> Option<IdlePayload> {
+        match self {
+            Self::Loaded(portraits) => portraits.idle_for_actor(id).map(|idle| IdlePayload {
+                frame_json: idle.frame().header_json(),
+                model: idle.model(),
+                driver: idle.driver(),
+            }),
+            #[cfg(test)]
+            Self::Synthetic { idle, .. } => idle.get(id).cloned(),
+        }
+    }
+}
+
 pub(super) const BUSY_SAVE: &str =
     "这个存档正在另一处使用。请选择其他存档，或关闭那边的故事后再试。";
 
@@ -137,7 +189,7 @@ pub(super) struct Published {
     choices: Option<nekos::components::options::CheckedStoredOptions>,
     opening_time: Option<String>,
     adv: Arc<nekos::components::adv::Timeline>,
-    portraits: Option<Arc<nekos::components::adv::Portraits>>,
+    portraits: Option<PortraitAssets>,
     images: Option<nekos::orchestrator::ImageAccess>,
 }
 impl Published {
@@ -180,7 +232,7 @@ impl Published {
             choices: snapshot.options,
             opening_time: snapshot.opening_time,
             adv: snapshot.adv,
-            portraits: executor.portraits(),
+            portraits: executor.portraits().map(PortraitAssets::Loaded),
             images: Some(executor.image_access()),
         })
     }
@@ -238,6 +290,47 @@ impl Published {
         }
     }
 
+    // Called only after pairing. Authorize the requested actor against the
+    // current published branch on every read, including shared driver reads.
+    pub fn idle_asset(&self, id: &str, kind: IdleAsset) -> Response {
+        if !self.adv.permits_actor(id) {
+            return Code::NOT_FOUND.into_response();
+        }
+        let Some(assets) = self.portraits.as_ref().filter(|p| p.get(id).is_some()) else {
+            return Code::NOT_FOUND.into_response();
+        };
+        let Some(IdlePayload {
+            frame_json,
+            model,
+            driver,
+        }) = assets.idle_for_actor(id)
+        else {
+            return Code::NO_CONTENT.into_response();
+        };
+        match kind {
+            IdleAsset::Model {
+                accepts_gzip: false,
+            } => (Code::NOT_ACCEPTABLE, [(header::VARY, "accept-encoding")]).into_response(),
+            IdleAsset::Model { accepts_gzip: true } => (
+                [
+                    (header::CONTENT_TYPE, "application/octet-stream"),
+                    (header::CONTENT_ENCODING, "gzip"),
+                    (header::VARY, "accept-encoding"),
+                    (
+                        header::HeaderName::from_static("x-nekos-idle-frame"),
+                        frame_json.as_str(),
+                    ),
+                ],
+                axum::body::Bytes::from_owner(model),
+            )
+                .into_response(),
+            IdleAsset::Driver => (
+                [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                axum::body::Bytes::from_owner(driver),
+            )
+                .into_response(),
+        }
+    }
     pub fn portrait(&self, id: &str) -> Option<&[u8]> {
         if !self.adv.permits_actor(id) {
             return None;
@@ -272,7 +365,16 @@ impl Published {
         } else {
             None
         };
+        // The visible history window can omit earlier appearances. A prefetch
+        // hint never grants access. Both asset endpoints recheck the branch.
+        let idle_actors: Vec<_> = self
+            .portraits
+            .iter()
+            .flat_map(PortraitAssets::idle_actor_ids)
+            .filter(|id| self.adv.permits_actor(id))
+            .collect();
         Json(json!({
+            "idleActors":idle_actors,
             "before":start,
             "opening":(start==0).then_some(&story.scene_context),
             "openingTime":(start==0).then_some(&self.opening_time),

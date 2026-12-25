@@ -11,8 +11,10 @@ import { ReadingHelp } from './ReadingHelp.tsx'
 import { pendingLine } from './pages.ts'
 import { createPlayback, pageAction, pageCue, pageText, type Bookmark, type Playback, type Position, type Speed } from './playback.ts'
 import { readStory, type Page } from './story.ts'
+import type { IdleSession } from './idle.ts'
 
 export type Options = {
+  idleSession?: IdleSession
   initialIndex?: number
   initialReply?: boolean
   bookmark?: Bookmark
@@ -134,6 +136,7 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
     player.setAuto(false)
     setRows(pages.slice(0, player.furthest() + 1))
     log.show('end')
+    player.wake()
     const body = log.scrollElement()
     if (previous) {
       body.scrollTop = body.scrollHeight - previous.distance
@@ -241,6 +244,7 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
       const { signal } = controller
       root.addEventListener('keydown', keydown, {signal})
       document.addEventListener('visibilitychange', () => player.wake(), {signal})
+      reduced.addEventListener('change', () => player.wake(), {signal})
       portrait.addEventListener('change', () => {
         if (portrait.matches) {
           if (log.isOpen()) log.close()
@@ -361,9 +365,12 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
   const dispose = render(View, root)
   const getSpeed = () => speed.value as Speed
   speed.value = options.speed ?? preferredSpeed(reduced.matches)
+  const idlePaused = () => suspended || log.isOpen() || guide.isOpen() || document.hidden || portrait.matches
   player = createPlayback(title, pages, {
+    idleSession: options.idleSession,
     art, words, speed: getSpeed, reduced: () => reduced.matches,
-    paused: () => suspended || !!pendingWords || hidden || log.isOpen() || guide.isOpen() || document.hidden || portrait.matches,
+    paused: () => idlePaused() || !!pendingWords || hidden,
+    idlePaused,
     visible: () => !hidden,
     showText() { hidden = false; root.classList.remove('adv-hidden') },
     onPage(position) {
@@ -390,11 +397,24 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
     },
     onAuto: setAuto, onEnd: options.onEnd, onEarlier: options.onEarlier
   })
-  const observer = new ResizeObserver(() => player.measure())
+  let artVisible = false
+  const observer = new ResizeObserver(entries => {
+    for (const entry of entries) {
+      if (entry.target === words) player.measure()
+      else if (entry.target === art) {
+        const shown = art.offsetWidth > 0
+        if (shown !== artVisible) {
+          artVisible = shown
+          player.wake()
+        }
+      }
+    }
+  })
   try {
     if (options.initialReply && pages[index].origin === 'input') player.goTo(index)
     else player.start(index, options.bookmark)
     observer.observe(words)
+    observer.observe(art)
     root.dataset.ready = 'yes'
     if (options.log) queueMicrotask(() => { if (!disposed && !portrait.matches) history(options.log) })
   } catch (error) {

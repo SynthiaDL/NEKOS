@@ -548,7 +548,7 @@ fn usage_summaries_include_cached_and_write_tokens() {
 
 // These tests execute commands without a terminal. Unexpected model calls fail locally.
 #[derive(Clone, Copy)]
-struct OfflineClient;
+pub(in crate::cli::repl) struct OfflineClient;
 impl nekos_inference::types::StructuredClient for OfflineClient {
     fn model_name(&self) -> &'static str {
         "offline"
@@ -599,7 +599,7 @@ fn repl_component_config() -> ReplComponentConfig {
     }
 }
 
-async fn offline_runtime(
+pub(in crate::cli::repl) async fn offline_runtime(
     path: &Path,
 ) -> nekos::orchestrator::Orchestrator<OfflineClient, OfflineClient, nekos_inference::InferenceClient>
 {
@@ -1607,7 +1607,24 @@ fn debug_state_and_config_and_planning_render_details() {
                     allow_solo: true,
                 },
         }),
-        adv: None,
+        adv: Some(nekos::orchestrator::DebugAdvConfig {
+            direction: Some(nekos::orchestrator::DebugDirectionConfig {
+                idle_actors: 8,
+                binding: DebugModelBinding {
+                    backend: "dir_backend".into(),
+                    model: "dir_model".into(),
+                },
+                failure: nekos::components::adv::Failure::Neutral,
+            }),
+            image_model: None,
+            image_effort: None,
+            policy: None,
+            binding: DebugModelBinding {
+                backend: "adv_backend".into(),
+                model: "adv_model".into(),
+            },
+            failure: nekos::components::adv::Failure::Neutral,
+        }),
         options: nekos::orchestrator::DebugOptionsConfig {
             enabled: true,
             option_count: 3,
@@ -1644,6 +1661,9 @@ fn debug_state_and_config_and_planning_render_details() {
         "伏笔设定: 候选数=5, 活跃上限=30, 定时休眠上限=40, history=compact(limit=65000, retain=8)",
         "普通人物动机: 直接准入=3，需核验现场依据=4",
         "伏笔回收: 写手直接切入，退避阶梯=[3, 6, 12]",
+        "ADV 背景判定已启用，绑定 adv_backend:adv_model，失败时保留正文并使用中性底色",
+        "  本地动态待机可用 8 人",
+        "  立绘分镜 dir_backend:dir_model，与判景并行，失败时保留背景和正文",
     ] {
         assert!(
             config_str.contains(expected),
@@ -4073,7 +4093,24 @@ async fn web_browser_fixture() {
             Box::new(WebModel),
             "fixture direction".into(),
             nekos::components::adv::Failure::Abort,
-            adv_portraits::install(&dir.path().join("cast"), &catalog),
+            if std::env::var("NEKOS_TEST_EMOTE").as_deref() == Ok("1") {
+                use nekos::components::adv::{Installation, Portraits};
+                let portraits = std::sync::Arc::new(
+                    Portraits::read(
+                        &catalog,
+                        Path::new("content/nekopara/assets/characters/v1"),
+                        Installation::Required,
+                    )
+                    .unwrap()
+                    .unwrap()
+                    .with_idle(Path::new(".nekos/emote/nekopara"), Installation::Required)
+                    .unwrap(),
+                );
+                assert_eq!(portraits.idle_actor_ids().count(), 8);
+                portraits
+            } else {
+                adv_portraits::install(&dir.path().join("cast"), &catalog)
+            },
         )
         .unwrap();
     let runtime = fixture_runtime(

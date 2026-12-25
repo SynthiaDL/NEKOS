@@ -227,6 +227,10 @@ impl Controller {
                     .keep_alive(sse::KeepAlive::default())
                     .into_response()
             }
+            Action::IdleModel { id, accepts_gzip } => self
+                .published
+                .idle_asset(&id, view::IdleAsset::Model { accepts_gzip }),
+            Action::IdleDriver(id) => self.published.idle_asset(&id, view::IdleAsset::Driver),
             Action::Portrait(id) => match self.published.portrait(&id) {
                 Some(bytes) => {
                     ([(header::CONTENT_TYPE, "image/png")], bytes.to_vec()).into_response()
@@ -323,7 +327,8 @@ impl Service {
             last: json!({"notice": executor.initial_warning.take().map(|_| view::BUSY_SAVE)}),
         };
         let (tx, mut rx) = mpsc::channel(32);
-        let server = self.listen(tx, runtime.catalog().clone());
+        let idle = runtime.portraits().and_then(|p| p.idle_bottom());
+        let server = self.listen(tx, runtime.catalog().clone(), idle);
         tokio::pin!(server);
         let mut ctrl_c_enabled = true;
         loop {

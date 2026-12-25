@@ -8,10 +8,21 @@ import { readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 
 installPortraits(layoutFixture)
 
+test('待机预载可覆盖历史窗口外的入镜角色，拒绝缺失、重复、未知和路径输入', () => {
+  const page = {before: 0, opening: null, openingTime: null, openingBackground: null, turns: []}
+  assert.throws(() => historyPage(page, 0), TypeError)
+  const read = (idleActors: unknown) => historyPage({...page, idleActors}, 0).idleActors
+  assert.deepEqual(read(['vanilla','azuki']), ['vanilla','azuki'])
+  assert.deepEqual(read([]), [])
+  for (const invalid of [undefined,null,'vanilla',['vanilla','vanilla'],['none'],['../vanilla'],[1]]) {
+    assert.throws(() => read(invalid), TypeError)
+  }
+})
+
 test('立绘按实际分页落位，保留画外署名，禁止越界、错位和无效焦点', () => {
   const both = [{id:'chocola',x:30,focus:false},{id:'vanilla',x:70,focus:true}]
   const cut = {camera:'normal',cue:'cut',actors:both}
-  const history = (direction: unknown) => historyPage({before:5,opening:null,openingTime:null,openingBackground:null,turns:[
+  const history = (direction: unknown) => historyPage({before:5,opening:null,openingTime:null,openingBackground:null,idleActors:[],turns:[
     {turn:6,time:'10:10',input:'早',body:'[厨房里\n有声音。]\n红豆：*隔门*好啦！',backgrounds:null,direction}
   ]},6)
   const frames = [cut,cut,{...cut,cue:'look'}]
@@ -34,7 +45,7 @@ test('多人合影经过历史及预览边界，保留八人顺序，切回双�
   const group = (n: number) => ({camera:'group',cue:'cut',actors:cast.slice(0,n)})
   const oldPair = {camera:'normal',cue:'cut',actors:[{...cast[3],x:30},{...cast[4],x:70}]}
   const shots = [group(5),group(6),group(7),group(8),oldPair]
-  const history = (direction: unknown) => historyPage({before:0,opening:null,openingTime:null,openingBackground:null,turns:[
+  const history = (direction: unknown) => historyPage({before:0,opening:null,openingTime:null,openingBackground:null,idleActors:[],turns:[
     {turn:1,time:'10:00',input:'',body:'[集合。]\n[又来了一人。]\n[站好。]\n[合影。]\n[两人看照片。]',backgrounds:null,direction}
   ]},1)
   const {pages} = readStory({title:'合影',pages:replayPages(history(shots))},'https://localhost/')
@@ -127,7 +138,7 @@ test('存档和场景读取分叉信息与简介，拒绝错误字段类型', ()
 
 test('历史窗口仅接受连续且止于请求位置的回合', () => {
   const row = (turn: number) => ({turn, time: '09:00', input: '问候', body: '早安。', backgrounds: null})
-  const data = {before: 1, turns: [row(2), row(3)], opening: null, openingTime: null, openingBackground: null}
+  const data = {before: 1, turns: [row(2), row(3)], opening: null, openingTime: null, openingBackground: null, idleActors: []}
   assert.deepEqual(historyPage(data, 3), data)
   assert.throws(() => historyPage(data, 4), TypeError)
   assert.throws(() => historyPage({...data, turns: [row(2),row(2)]}, 3), TypeError)
@@ -147,7 +158,7 @@ test('判景和 Web 对空行、换行、跨段旁白与未闭合方括号使用
 test('跨历史窗口逐页取图，未知地点清空背景，拒绝路径越界和错位', async () => {
   const {replayPages} = await import('../src/cli/repl/web/frontend/adv/pages.ts')
   const row = {turn:17,time:'09:00',input:'甲：走吧。',body:'[出门。\n\n到达。]\n乙：*回头*走吧。'}
-  const history = (backgrounds: unknown) => historyPage({before:16,opening:null,openingTime:null,openingBackground:null,turns:[{...row, backgrounds}]},17)
+  const history = (backgrounds: unknown) => historyPage({before:16,opening:null,openingTime:null,openingBackground:null,idleActors:[],turns:[{...row, backgrounds}]},17)
   const frames = ['/adv/shop-day.png', null, '/adv/street-day.png']
   assert.deepEqual(replayPages(history(frames)).map(p => p.background), frames)
   for (const bad of [frames.slice(1), [], 'x', [null,null,'/adv/../secret.png'],
@@ -156,7 +167,7 @@ test('跨历史窗口逐页取图，未知地点清空背景，拒绝路径越�
 
 test('仅允许按服务器分配的图片身份读取私图，不接受目录、查询串或私有开场图', () => {
   const url = '/api/adv/01941dbc-9c75-7032-929f-e15f2fa42121'
-  const page = {before:0,opening:'开场',openingTime:'08:00',openingBackground:null,
+  const page = {before:0,opening:'开场',openingTime:'08:00',openingBackground:null,idleActors:[],
     turns:[{turn:1,time:'09:00',input:'',body:'抵达。',backgrounds:[url]}]}
   assert.deepEqual(historyPage(page,1),page)
   assert.throws(()=>historyPage({...page,openingTime:null},1),TypeError)

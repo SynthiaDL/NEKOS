@@ -1,5 +1,6 @@
 """Offline checks for scene asset packaging. Run with python scripts/test_scene_assets.py."""
 import json
+import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -179,7 +180,17 @@ class ReleaseContentTests(unittest.TestCase):
             with ZipFile(output) as archive:
                 files = set(archive.namelist())
                 self.assertIn("runtime.toml", files)
+                images = tomllib.loads(archive.read("runtime.toml").decode("utf-8"))["adv"]["images"]
+                self.assertIs(images["enabled"], True)
+                self.assertIs(images["policy"]["predict"], True)
                 self.assertIn((PACK / "pack.toml").as_posix(), files)
+                self.assertFalse(any(
+                    p.startswith((".nekos/", "NEKOPARA-Emote-Assets/"))
+                    or "/.nekos/" in p
+                    or "NEKOPARA-Emote-Assets/" in p
+                    or p.endswith((".psb", ".psb.gz", "FreeMoteDriver.js"))
+                    for p in files
+                ))
                 self.assertIn((PACK / "NOTICE.md").as_posix(), files)
                 license_path = PACK / "LICENSE.md"
                 self.assertEqual(archive.read(license_path.as_posix()), (root / license_path).read_bytes())

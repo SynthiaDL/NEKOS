@@ -1,5 +1,6 @@
 import { actorTracks, frameAt, type Page } from './story.ts'
 import { portraits } from './portraits.ts'
+import type { IdleStage } from './idle.ts'
 
 type Preload = Map<string, HTMLImageElement>
 
@@ -23,10 +24,14 @@ function image(src: string) {
   return el
 }
 
-export function renderStage(art: HTMLElement, previous: Page, page: Page, preload: Preload) {
+function images(art: HTMLElement) {
+  return Array.from(art.children, el => (el.firstElementChild ?? el) as HTMLImageElement)
+}
+
+export function renderStage(art: HTMLElement, previous: Page, page: Page, preload: Preload, animation?: IdleStage) {
   // Keep a decoded node when two adjacent pages use the same asset, even
   // when the HTTP server sends Cache-Control: no-store.
-  const old = Array.from(art.children) as HTMLImageElement[]
+  const old = images(art)
   const current = new Map(old.filter(el => !el.dataset.failed).map(el => [el.src, el]))
   function take(src: string, cls: string) {
     const pending = preload.get(src)
@@ -52,7 +57,8 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
   const currentShot = portraits.shot(page.camera, page.actors)
   const lastShot = before === page ? currentShot : portraits.shot(before.camera, before.actors)
   const actors = actorTracks(before, page).map(track => {
-    const el = take(track.actor.src, 'adv-actor')
+    const img = take(track.actor.src, 'adv-actor')
+    const el = animation?.actor(track.actor.id, img, track.exit) ?? img
     el.dataset.actor = track.actor.id
     const frame = track.exit ? before : page
     const shot = track.exit ? lastShot : currentShot
@@ -74,6 +80,7 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
     return { el, track, pair: shot?.pair }
   })
   art.replaceChildren(layer)
+  animation?.sync()
   return (progress: number) => {
     if (from) {
       if (progress >= 1 && (!bg || !bg.hidden || bg.dataset.failed === 'yes')) from.remove()
@@ -96,14 +103,15 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
       el.style.translate = move || lift ? move + 'cqw ' + lift + 'cqh' : ''
       if (track.exit && progress === 1) el.remove()
     }
+    if (progress === 1 && actors.some(({track}) => track.exit)) animation?.prune()
   }
 }
 
-export function prepareStage(art: HTMLElement, previous: Page, page: Page, future: Page | undefined, preload: Preload) {
-  const paint = renderStage(art, previous, page, preload)
+export function prepareStage(art: HTMLElement, previous: Page, page: Page, future: Page | undefined, preload: Preload, animation?: IdleStage) {
+  const paint = renderStage(art, previous, page, preload, animation)
   preload.clear()
   if (future) {
-    const current = new Set(Array.from(art.children, el => (el as HTMLImageElement).src))
+    const current = new Set(images(art).map(el => el.src))
     for (const src of [future.background, ...future.actors.map(a => a.src)]) {
       if (!src || current.has(src) || preload.has(src)) continue
       const img = image(src)

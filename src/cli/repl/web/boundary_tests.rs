@@ -34,6 +34,86 @@ fn wire(headers: HeaderMap, method: Method, path: &str, body: &[u8]) -> WireRequ
 }
 
 #[test]
+fn idle_paths_require_pairing_and_never_accept_model_names_or_paths() {
+    for extension in ["psb", "js"] {
+        let path = format!("/api/adv/idle/v1/shigure.{extension}");
+        let request = wire(headers(), Method::GET, &path, &[]);
+        assert_eq!(
+            decode(&request, "localhost", |_| false)
+                .err()
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        match decode(&request, "localhost", |_| true)
+            .unwrap()
+            .into_action()
+        {
+            Action::IdleModel { id, accepts_gzip } if extension == "psb" => {
+                assert_eq!(id, "shigure");
+                assert!(!accepts_gzip);
+            }
+            Action::IdleDriver(id) if extension == "js" => assert_eq!(id, "shigure"),
+            _ => panic!("wrong idle asset"),
+        }
+    }
+    for bad in [
+        "../s.js",
+        "Shigure.psb",
+        "shigure-maid-a.psb",
+        "%2e.js",
+        "a.js.js",
+        "a.png",
+        "a.psb.gz",
+        "s/a.js",
+    ] {
+        let req = wire(
+            headers(),
+            Method::GET,
+            &format!("/api/adv/idle/v1/{bad}"),
+            &[],
+        );
+        assert_eq!(
+            decode(&req, "localhost", |_| true).err().unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+}
+
+#[test]
+fn idle_model_parses_accept_encoding_for_gzip() {
+    for (accept_values, expected) in [
+        (&[][..], false),
+        (&["gzip"][..], true),
+        (&["GZIP"][..], true),
+        (&["x-gzip"][..], true),
+        (&["br, gzip;q=0.8"][..], true),
+        (&["*"][..], true),
+        (&["gzip;q=0"][..], false),
+        (&["gzip; q=0.0"][..], false),
+        (&["gzip; q=0.000"][..], false),
+        (&["*, gzip;q=0"][..], false),
+        (&["*;q=0"][..], false),
+        (&["br, deflate"][..], false),
+        (&["gzip;q=invalid"][..], false),
+        (&["br", "gzip;q=0.5"][..], true),
+    ] {
+        let mut h = headers();
+        for value in accept_values {
+            h.append(header::ACCEPT_ENCODING, value.parse().unwrap());
+        }
+        let req = wire(h, Method::GET, "/api/adv/idle/v1/chocola.psb", &[]);
+        match decode(&req, "localhost", |_| true).unwrap().into_action() {
+            Action::IdleModel { id, accepts_gzip } => {
+                assert_eq!(id, "chocola");
+                assert_eq!(accepts_gzip, expected, "accept={accept_values:?}");
+            }
+            _ => panic!("expected IdleModel"),
+        }
+    }
+}
+
+#[test]
 fn portrait_paths_are_paired_and_restrict_the_edition_and_actor_key() {
     let path = "/api/adv/actors/v1/vanilla.png";
     let request = wire(headers(), Method::GET, path, &[]);

@@ -1,4 +1,6 @@
 use super::{Error, Result};
+mod idle;
+pub use idle::{IdleFrame, IdleTimelines};
 use serde::Deserialize;
 const LIMIT: u64 = 12 * 1024 * 1024;
 use std::{
@@ -235,6 +237,18 @@ impl Cast<Checked> {
             .iter()
             .find(|a| a.name == label || a.aliases.iter().any(|n| n == label))
     }
+    pub(super) fn max_anchor_y(&self) -> u32 {
+        self.lenses
+            .values()
+            .map(|l| l.anchor_y)
+            .chain(
+                self.actors
+                    .iter()
+                    .flat_map(|a| a.pair_frame.iter().chain(&a.near_frame).map(|c| c.anchor_y)),
+            )
+            .max()
+            .unwrap_or(0)
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -246,14 +260,33 @@ pub enum Installation {
 }
 
 // This local edition is never linked into the binary or exposed by the public asset server.
+pub struct IdlePortrait {
+    frame: IdleFrame,
+    model: Arc<[u8]>,
+    driver: Arc<[u8]>,
+}
+
+impl IdlePortrait {
+    pub fn frame(&self) -> &IdleFrame {
+        &self.frame
+    }
+    pub fn model(&self) -> Arc<[u8]> {
+        Arc::clone(&self.model)
+    }
+    pub fn driver(&self) -> Arc<[u8]> {
+        Arc::clone(&self.driver)
+    }
+}
+
 pub struct Portraits {
     pack: String,
     cast: Arc<Cast>,
     images: BTreeMap<String, Vec<u8>>,
+    idle: Option<idle::Library>,
 }
 
 impl Portraits {
-    pub fn read(catalog: &Catalog, dir: &Path, mode: Installation) -> Result<Option<Arc<Self>>> {
+    pub fn read(catalog: &Catalog, dir: &Path, mode: Installation) -> Result<Option<Self>> {
         if mode == Installation::Disabled {
             return Ok(None);
         }
@@ -295,17 +328,39 @@ impl Portraits {
                 catalog.cast.actors.len()
             )));
         }
-        Ok(Some(Arc::new(Self {
+        Ok(Some(Self {
             pack: catalog.id().to_owned(),
             cast: catalog.cast.clone(),
+            idle: None,
             images,
-        })))
+        }))
+    }
+    pub fn with_idle(mut self, root: &Path, mode: Installation) -> Result<Self> {
+        self.idle = idle::Library::read(root, &self.pack, &self.cast, mode)?;
+        Ok(self)
     }
     pub(crate) fn matches_catalog(&self, catalog: &Catalog) -> bool {
         self.pack == catalog.id() && self.cast == catalog.cast
     }
     pub fn get(&self, id: &str) -> Option<&[u8]> {
         self.images.get(id).map(Vec::as_slice)
+    }
+    pub fn idle_actor_ids(&self) -> impl Iterator<Item = &str> {
+        self.idle
+            .iter()
+            .flat_map(|lib| lib.actors.keys().map(String::as_str))
+    }
+    pub fn idle_bottom(&self) -> Option<u32> {
+        Some(self.idle.as_ref()?.bottom)
+    }
+    pub fn idle_for_actor(&self, id: &str) -> Option<IdlePortrait> {
+        let lib = self.idle.as_ref()?;
+        let actor = lib.actors.get(id)?;
+        Some(IdlePortrait {
+            frame: actor.frame.clone(),
+            model: Arc::clone(&actor.gzip),
+            driver: Arc::clone(&lib.driver),
+        })
     }
 }
 

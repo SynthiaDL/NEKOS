@@ -15,3 +15,15 @@
 [作品入口](../../pack.toml)可以指定其他安装目录。缺少整套素材、只安装部分文件以及要求必装的处理见[自动立绘](../../../../docs/user/web.md#自动立绘)。更换素材需要重启主机。请不要把不同版本的原画覆盖到旧版身份下，旧回合会继续引用原身份。
 
 [作品包](../../pack.toml)采用上述清单与其中列出的透明 PNG。打包时只收取该版清单中的同名文件。旧[内部版](v1-internal/manifest.json)和额外图片不随包分发。参考图、候选和检查点留在制作工作区。演出接入不授予正式资产验收或发布资格。设计依据见[La Soleil 立绘标准](../../authoring/la-soleil.md)。
+
+## 本地 E-mote 待机
+
+在仓库根目录运行 `npm run emote:import -- --psbuild <PsBuild.exe 的路径>`。默认从 `worklog/emote-sources/NekoWebShow` 读取型号目录、展示数据、模型压缩包和 FreeMote SDK，从 `worklog/emote-sources/NEKOPARA Collection Emote/vol_extra_emote` 读取时雨原件，输出至 `.nekos/emote/nekopara/`。也可用 `npm run emote:import -- --help` 查看输入与输出路径选项。仅使用已取得相应用途授权的本地素材和可信工具。上游项目、SDK 和角色美术的许可分别适用。
+
+[离线导入器](../../../../scripts/import-emote.ts)核对单模型压缩包，在临时目录转换时雨副本，保留来源和许可说明。导入器会检查最终压缩文件、驱动和清单的大小。超限时终止安装，原库保持不变。重新安装成功后，旧库备份在 `worklog/`。默认的导入源、本地库与备份目录均由 Git 忽略。
+
+导入不包含音频、背景或 NekoWebShow 网页播放器。导入后的型号库包含其他服装和 Milk，运行时按 [runtime.toml](../../../../runtime.toml) 的配置加载，仅读取[待机映射](../../authoring/emote.json)选中的八人女仆装。
+
+女仆装以早期画风为准。巧克力、香草、红豆、桂、枫和椰子使用 NekoWebShow 标为原版的型号，时雨使用 Extra。草莓缺少同画风的女仆装，保留现有 La Soleil 制服。上游的原版标记用于区分美术版本，无法据此确定具体出自哪一卷。
+
+[待机映射](../../authoring/emote.json)同时声明主循环与等待循环时间轴（`timelines`），其中的眼线锚点、缩放和共用取景下界都以当前 PNG 画布为参照。型号自身的眼部参考点有差异，换装后应复核实际眼线、耳尖和下缘。修改后重新导入、重启主机并刷新阅读器。运行时无需访问上游目录或调用转换工具。

@@ -11,7 +11,7 @@ use std::{
 
 mod databases;
 
-pub const RUNTIME_CONFIG_VERSION: u32 = 31;
+pub const RUNTIME_CONFIG_VERSION: u32 = 32;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -75,10 +75,18 @@ struct ImagesFile {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct IdleFile {
+    mode: crate::components::adv::Installation,
+    libraries: BTreeMap<String, PathBuf>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DirectionFile {
     mode: crate::components::adv::Installation,
     on_failure: crate::components::adv::Failure,
     client: ClientFile,
+    idle: IdleFile,
 }
 
 #[derive(Deserialize)]
@@ -100,6 +108,8 @@ impl AdvFile {
         pack: &PackFile,
         catalog: &crate::components::adv::Catalog,
     ) -> Result<Option<crate::components::adv::Binding<super::ClientConfig>>> {
+        use crate::components::adv::Installation;
+
         if self.instructions_file.as_os_str().is_empty() {
             return Err(Error::InvalidConfiguration(
                 "empty instructions_file".into(),
@@ -113,12 +123,32 @@ impl AdvFile {
             ));
         }
         let direction = self.direction;
+        if direction.idle.mode == Installation::Required
+            && (!self.enabled || direction.mode == Installation::Disabled)
+        {
+            return Err(Error::InvalidConfiguration(
+                "required idle library needs ADV and portrait direction enabled".into(),
+            )
+            .at_field("mode")
+            .at_field("idle")
+            .at_field("direction"));
+        }
         if pack.portrait_directory.as_os_str().is_empty()
             || pack.direction_file.as_os_str().is_empty()
         {
             return Err(Error::InvalidConfiguration(
                 "empty direction directory or instructions_file".into(),
             ));
+        }
+        for (pack_id, dir) in &direction.idle.libraries {
+            if pack_id.is_empty() || pack_id.trim() != pack_id || dir.as_os_str().is_empty() {
+                return Err(Error::InvalidConfiguration(
+                    "empty or padded idle library pack id or path".into(),
+                )
+                .at_field("libraries")
+                .at_field("idle")
+                .at_field("direction"));
+            }
         }
         if !self.enabled {
             return Ok(None);
@@ -158,21 +188,42 @@ impl AdvFile {
         let binding = settings
             .bind(self.client.into_config())
             .map_err(|e| Error::from(e).at_file(&path))?;
+        // A required idle library cannot operate without the full static cast.
+        let portrait_mode = if direction.idle.mode == Installation::Required {
+            Installation::Required
+        } else {
+            direction.mode
+        };
         let Some(portraits) = crate::components::adv::Portraits::read(
             catalog,
             &root.join(&pack.portrait_directory),
-            direction.mode,
+            portrait_mode,
         )
         .map_err(|e| Error::from(e).at_field("portrait_directory"))?
         else {
             return Ok(Some(binding));
+        };
+        let portraits = match (direction.idle.mode, direction.idle.libraries.get(&pack.id)) {
+            (Installation::Disabled, _) | (Installation::IfInstalled, None) => portraits,
+            (Installation::Required, None) => {
+                return Err(Error::InvalidConfiguration(format!(
+                    "missing idle library for pack {}",
+                    pack.id
+                ))
+                .at_field("libraries")
+                .at_field("idle")
+                .at_field("direction"));
+            }
+            (mode, Some(dir)) => portraits
+                .with_idle(&base.join(dir), mode)
+                .map_err(|e| Error::from(e).at_field("idle").at_field("direction"))?,
         };
         let instructions = super::files::read_path(&root.join(&pack.direction_file))?;
         Ok(Some(binding.with_direction(
             direction.client.into_config(),
             instructions,
             direction.on_failure,
-            portraits,
+            std::sync::Arc::new(portraits),
         )?))
     }
 }
