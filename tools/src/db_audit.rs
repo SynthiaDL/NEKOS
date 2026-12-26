@@ -223,6 +223,7 @@ struct StageRow {
     input_bytes: u64,
     output_non_empty: bool,
     setup_candidates_empty: bool,
+    adv_image_reference: Option<String>,
     usage_json: String,
     usage: Result<Usage, String>,
     duration_ms: u64,
@@ -760,6 +761,8 @@ fn load_stages(
         let usage = serde_json::from_str::<Usage>(&raw.usage_json).map_err(|err| err.to_string());
         let setup_candidates_empty =
             raw.stage == "drama_setups" && setup_output_has_no_usable_candidates(&raw.output);
+        let adv_image_reference =
+            (raw.stage == "adv_image").then(|| adv_image_output_reference(&raw.output)).flatten();
         let context_diagnostic =
             if raw.backend == "local" && raw.model == "context_guard" && !raw.replayed_warning {
                 serde_json::from_str(&raw.output).ok()
@@ -781,6 +784,7 @@ fn load_stages(
                 .map_or(0, |s| u64::try_from(s.len()).unwrap_or(u64::MAX)),
             output_non_empty: !raw.output.is_empty(),
             setup_candidates_empty,
+            adv_image_reference,
             usage_json: raw.usage_json,
             usage,
             duration_ms,
@@ -1691,7 +1695,8 @@ fn detect_prompt_injection_anomalies(stages: &[StageRow], anomalies: &mut Vec<An
     let mut version_samples: VersionSamples<'_> = BTreeMap::new();
 
     for stage in stages {
-        if stage.session_reused != Some(false) {
+        // Multimodal adv_image calls attach an inline PNG omitted from text input_bytes.
+        if stage.session_reused != Some(false) || stage.adv_image_reference.is_some() {
             continue;
         }
         let Some(instructions_bytes) = stage.instructions_bytes else {
@@ -2021,6 +2026,7 @@ fn audit_compaction_estimator(
                 stage.stage.as_str(),
                 "history_prewarm" | "ephemeral_base_sync"
             )
+            || stage.adv_image_reference.is_some()
             || stage.session_reused != Some(false)
             || !stage.has_input
         {
@@ -2115,6 +2121,19 @@ fn setup_output_has_no_usable_candidates(output: &str) -> bool {
             .and_then(serde_json::Value::as_str)
             .is_some_and(|s| !s.trim().is_empty())
     })
+}
+
+fn adv_image_output_reference(output: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(output)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("reference")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+        })
 }
 
 fn flush_cold_start_run(run: &[&StageRow], anomalies: &mut Vec<Anomaly>) {

@@ -1,15 +1,17 @@
-use super::{Change, Checked, Data, Error, Result, Unchecked};
+use super::{Catalog, Change, Checked, Data, Error, Result, Timeline, Unchecked, catalog::Camera};
 pub(crate) use cache::{CacheSnapshot, ImageLease};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     num::{NonZeroU64, NonZeroUsize},
+    sync::Arc,
 };
 use uuid::Uuid;
 mod cache;
 pub use cache::Cache;
 
 pub(super) const EXPANDED: &str = "nekos.adv.scenery";
+pub(super) const VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -157,13 +159,25 @@ impl Painting<Checked> {
         &self.effort
     }
     pub fn prompt(&self, job: &Job) -> String {
-        let v = &job.place.visual;
+        let v = &job.location.place.visual;
         format!(
             "{}\n\n{}",
             self.instructions,
-            serde_json::json!({"space":v.space,"condition":v.condition})
+            serde_json::json!({"mode":v.mode,"space":v.space,"condition":v.condition})
         )
     }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Mode {
+    NewPlace,
+    NewAngle,
+    Variation,
+}
+
+fn nullable_text(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    <Option<String> as schemars::JsonSchema>::json_schema(generator)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
@@ -171,7 +185,13 @@ impl Painting<Checked> {
 struct Visual {
     id: String,
     title: String,
-    space: String,
+    mode: Mode,
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schemars(required, schema_with = "nullable_text")]
+    reference: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schemars(required, schema_with = "nullable_text")]
+    space: Option<String>,
     condition: String,
 }
 
@@ -186,7 +206,11 @@ impl Visual {
         {
             return Err("地点标识无效");
         }
-        for (text, max) in [(&self.title, 48), (&self.space, 240), (&self.condition, 60)] {
+        let fields = [(&self.title, 48), (&self.condition, 60)];
+        for (text, max) in fields
+            .into_iter()
+            .chain(self.space.iter().map(|s| (s, 240)))
+        {
             if text.is_empty()
                 || text.trim() != text
                 || text.chars().count() > max
@@ -216,14 +240,16 @@ impl Expanded {
     pub(super) fn into_extension(
         self,
         policy: &Policy<Checked>,
-        count: usize,
+        timeline: &Timeline,
     ) -> Result<(Vec<Change>, Extension)> {
         let policy = &policy.limits;
         if self.additions.len()
-            > policy
-                .max_new
-                .get()
-                .min(policy.max_places.get().saturating_sub(count))
+            > policy.max_new.get().min(
+                policy
+                    .max_places
+                    .get()
+                    .saturating_sub(timeline.registry.len()),
+            )
             || self.predictions.len() > policy.max_new.get()
             || (!policy.predict && !self.predictions.is_empty())
         {
@@ -232,17 +258,30 @@ impl Expanded {
         let additions = self
             .additions
             .into_iter()
-            .map(|visual| Place {
-                visual,
-                asset: Uuid::now_v7(),
+            .map(|mut visual| {
+                // A model may refer to the currently displayed variation.
+                // Persist only the canonical image ID for the camera.
+                if let Some(id) = &mut visual.reference {
+                    *id = timeline
+                        .registry
+                        .camera(&timeline.assets, id)
+                        .ok_or_else(|| Error::InvalidModelOutput("未登记的参考背景".into()))?
+                        .base
+                        .clone();
+                }
+                Ok(Place {
+                    visual,
+                    asset: Uuid::now_v7(),
+                })
             })
-            .collect();
+            .collect::<Result<_>>()?;
         Ok((
             self.changes,
             Extension {
                 additions,
                 predictions: self.predictions,
                 jobs: BTreeMap::new(),
+                start_camera: None,
             },
         ))
     }
@@ -255,9 +294,75 @@ struct Place {
     asset: Uuid,
 }
 
+#[derive(Clone)]
+pub(crate) enum ImageReference {
+    Builtin(Arc<[u8]>),
+    Local(Uuid),
+}
+
+impl std::fmt::Debug for ImageReference {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Builtin(bytes) => f.debug_tuple("Builtin").field(&bytes.len()).finish(),
+            Self::Local(id) => f.debug_tuple("Local").field(id).finish(),
+        }
+    }
+}
+
+// This graph is built only from checked ancestors on the current branch.
+// Sharing each node avoids copying source chains into every later job.
+#[derive(Debug)]
+struct Source {
+    image: ImageReference,
+    previous: Option<Arc<Location>>,
+}
+
+#[derive(Debug)]
+struct Location {
+    place: Place,
+    camera: Arc<Camera>,
+    source: Option<Source>,
+}
+
+impl Location {
+    fn resolve(
+        place: &Place,
+        registry: &Registry,
+        catalog: &Catalog,
+    ) -> std::result::Result<Self, &'static str> {
+        let v = &place.visual;
+        v.check()?;
+        let new_camera = |site: &str, space: &str| {
+            Arc::new(Camera {
+                site: site.into(),
+                base: v.id.clone(),
+                space: space.into(),
+                view: None,
+            })
+        };
+        let (camera, source) = match (v.mode, v.reference.as_deref(), v.space.as_deref()) {
+            (Mode::NewPlace, None, Some(space)) => (new_camera(&v.id, space), None),
+            (Mode::NewAngle, Some(id), Some(space)) => {
+                let (original, source) = registry.source(catalog, id)?;
+                (new_camera(&original.site, space), Some(source))
+            }
+            (Mode::Variation, Some(id), None) => {
+                let (original, source) = registry.source(catalog, id)?;
+                (original, Some(source))
+            }
+            _ => return Err("出图类型与参考背景或空间说明不匹配"),
+        };
+        Ok(Self {
+            place: place.clone(),
+            camera,
+            source,
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Job {
-    place: Place,
+    location: Arc<Location>,
     predicted: bool,
     url: String,
 }
@@ -266,17 +371,33 @@ impl Job {
         format!("/api/adv/{id}")
     }
     pub fn id(&self) -> Uuid {
-        self.place.asset
+        self.location.place.asset
+    }
+    pub(crate) fn reference(&self) -> Option<&ImageReference> {
+        self.location.source.as_ref().map(|s| &s.image)
+    }
+    pub(crate) fn reference_id(&self) -> Option<&str> {
+        self.location.place.visual.reference.as_deref()
     }
     pub fn predicted(&self) -> bool {
         self.predicted
     }
     pub(crate) fn permits_player(&self, player: &str) -> bool {
-        let visual = &self.place.visual;
-        player.is_empty() || !(visual.space.contains(player) || visual.condition.contains(player))
+        player.is_empty()
+            || std::iter::successors(Some(self.location.as_ref()), |p| {
+                p.source.as_ref()?.previous.as_deref()
+            })
+            .all(|p| {
+                let visual = &p.place.visual;
+                !visual
+                    .space
+                    .as_ref()
+                    .is_some_and(|space| space.contains(player))
+                    && !visual.condition.contains(player)
+            })
     }
     pub fn title(&self) -> &str {
-        &self.place.visual.title
+        &self.location.place.visual.title
     }
 }
 
@@ -287,6 +408,9 @@ pub(super) struct Extension {
     predictions: Vec<String>,
     #[serde(skip)]
     jobs: BTreeMap<String, Job>,
+    // A first-page cut may not schedule the preceding image.
+    #[serde(skip)]
+    start_camera: Option<Arc<Camera>>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -299,20 +423,22 @@ impl Extension {
     pub(super) fn resolve(
         &mut self,
         registry: &Registry,
+        catalog: &Catalog,
         start: &str,
         changes: &[Change],
     ) -> std::result::Result<(), &'static str> {
+        self.start_camera = registry.places.get(start).map(|p| p.camera.clone());
         let mut fresh = BTreeMap::new();
         let mut assets = BTreeSet::new();
         for place in &self.additions {
-            place.visual.check()?;
+            let location = Location::resolve(place, registry, catalog)?;
             let id = &place.visual.id;
             if place.asset.get_version_num() != 7
                 || place.asset.get_variant() != uuid::Variant::RFC4122
                 || registry.assets.contains(&place.asset)
                 || !assets.insert(place.asset)
                 || registry.places.contains_key(id)
-                || fresh.insert(id.as_str(), place).is_some()
+                || fresh.insert(id.as_str(), Arc::new(location)).is_some()
             {
                 return Err("地点或图片标识重复");
             }
@@ -337,17 +463,17 @@ impl Extension {
             return Err("新增地点未引用");
         }
         for (id, predicted) in targets {
-            let place = registry
+            let location = registry
                 .places
                 .get(id)
-                .or_else(|| fresh.get(id).copied())
+                .or_else(|| fresh.get(id))
                 .ok_or("未登记的地点")?;
             self.jobs.insert(
                 id.into(),
                 Job {
-                    place: place.clone(),
+                    location: location.clone(),
                     predicted,
-                    url: Job::image_url(place.asset),
+                    url: Job::image_url(location.place.asset),
                 },
             );
         }
@@ -362,11 +488,38 @@ impl Extension {
     pub(super) fn url(&self, id: &str) -> Option<&str> {
         self.jobs.get(id).map(|j| j.url.as_str())
     }
+    pub(super) fn camera(&self, id: &str, start: &str) -> Option<&Camera> {
+        if id == start {
+            self.start_camera.as_deref()
+        } else {
+            self.jobs.get(id).map(|j| j.location.camera.as_ref())
+        }
+    }
+    pub(super) fn summarize(&self, summary: &mut String) {
+        use std::fmt::Write;
+        for place in &self.additions {
+            let v = &place.visual;
+            let kind = match v.mode {
+                Mode::NewPlace => "新地点",
+                Mode::NewAngle => "新机位",
+                Mode::Variation => "环境差分",
+            };
+            let usage = if self.jobs[&v.id].predicted() {
+                "预测"
+            } else {
+                "新增"
+            };
+            let _ = write!(summary, "，{usage}{kind} {}", v.id);
+            if let Some(id) = &v.reference {
+                let _ = write!(summary, "（底图 {id}）");
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Registry {
-    places: BTreeMap<String, Place>,
+    places: BTreeMap<String, Arc<Location>>,
     assets: BTreeSet<Uuid>,
 }
 impl Registry {
@@ -374,12 +527,52 @@ impl Registry {
         self.places.len()
     }
     pub(super) fn catalog(&self) -> impl Serialize + '_ {
-        self.places.values().map(|p| &p.visual).collect::<Vec<_>>()
+        self.places
+            .values()
+            .map(|p| {
+                let v = &p.place.visual;
+                p.camera.entry(&v.id, &v.title, &v.condition, true)
+            })
+            .collect::<Vec<_>>()
+    }
+    fn camera<'a>(&'a self, catalog: &'a Catalog, id: &str) -> Option<&'a Arc<Camera>> {
+        self.places
+            .get(id)
+            .map(|p| &p.camera)
+            .or_else(|| catalog.image(id).map(|i| &i.camera))
+    }
+    fn source(
+        &self,
+        catalog: &Catalog,
+        id: &str,
+    ) -> std::result::Result<(Arc<Camera>, Source), &'static str> {
+        let camera = self.camera(catalog, id).ok_or("未登记的参考背景")?;
+        if camera.base != id {
+            return Err("参考背景不是该机位底图");
+        }
+        let source = if let Some(local) = self.places.get(id) {
+            Source {
+                image: ImageReference::Local(local.place.asset),
+                previous: Some(local.clone()),
+            }
+        } else {
+            let bytes = catalog
+                .image(id)
+                .and_then(|i| catalog.background(&i.url))
+                .ok_or("内置底图丢失")?;
+            Source {
+                image: ImageReference::Builtin(bytes),
+                previous: None,
+            }
+        };
+        Ok((camera.clone(), source))
     }
     pub(super) fn add(&mut self, extension: &Extension) {
         for place in &extension.additions {
             self.assets.insert(place.asset);
-            self.places.insert(place.visual.id.clone(), place.clone());
+            let id = &place.visual.id;
+            self.places
+                .insert(id.clone(), extension.jobs[id].location.clone());
         }
     }
 }

@@ -314,6 +314,12 @@ impl Record {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SceneCut {
+    Angle,
+    Room,
+}
+
 impl CheckedTrack {
     pub fn frames(&self) -> Option<impl Serialize + '_> {
         match self.direction.as_ref()? {
@@ -324,20 +330,31 @@ impl CheckedTrack {
     pub(crate) fn without_direction(&mut self) {
         self.direction = Some(Record::Unavailable {});
     }
-    // Resolve room changes only after both independent requests have finished.
-    // Lighting changes within the same room keep the blocking.
-    fn room_changes(&self) -> Vec<usize> {
+    // Compare the actual cameras, including returns to an existing angle.
+    // A forecast or a lighting variant alone never changes the blocking.
+    fn scene_cuts(&self) -> Vec<(usize, SceneCut)> {
         let Data::Selected { start, changes, .. } = &self.data else {
             return vec![];
         };
-        let mut current = start;
         let mut cuts = vec![];
+        let camera = |id: &str| {
+            self.state
+                .image(id)
+                .map(|image| image.camera.as_ref())
+                .or_else(|| self.extension.as_ref()?.camera(id, start))
+        };
+        let mut current = camera(start);
         for change in changes {
-            let same = matches!((self.state.image(current),self.state.image(&change.background)),(Some(a),Some(b)) if a.place==b.place);
-            if !same {
-                cuts.push(change.page);
+            let next = camera(&change.background);
+            match (current, next) {
+                (Some(a), Some(b)) if a.site == b.site => {
+                    if a.base != b.base {
+                        cuts.push((change.page, SceneCut::Angle));
+                    }
+                }
+                _ => cuts.push((change.page, SceneCut::Room)),
             }
-            current = &change.background;
+            current = next;
         }
         cuts
     }
@@ -357,7 +374,9 @@ impl Blocking {
     }
 
     fn remember(&mut self, frame: &Frame) {
-        if frame.camera != Camera::Near {
+        // Holding a shot or reacting after an angle change keeps the visible
+        // positions, but must not reinstate the old camera's ordering constraint.
+        if frame.camera != Camera::Near && matches!(frame.cue, Cue::Cut | Cue::Enter | Cue::Exit) {
             self.order = frame.actors.iter().map(|a| a.id.clone()).collect();
         }
     }
@@ -404,9 +423,9 @@ impl Timeline {
             self.blocking.clear();
             self.blocking.viewpoint = Some(viewpoint.clone());
         }
-        let changes = track.room_changes();
+        let mut cuts = track.scene_cuts().into_iter().peekable();
         for (index, frame) in frames.iter().enumerate() {
-            if changes.binary_search(&(index + 1)).is_ok() {
+            if cuts.next_if(|(page, _)| *page == index + 1).is_some() {
                 self.blocking.clear();
             }
             self.blocking.remember(frame);
@@ -514,7 +533,7 @@ impl Direction {
     ) -> crate::Result<Option<String>> {
         let answer: Answer = SchemaValue::new(value).check(schema, STAGE)?.decode()?;
         let (record, diagnostic) = self
-            .compile(&answer, &track.room_changes())
+            .compile(&answer, &track.scene_cuts())
             .map_err(|e| Error::InvalidModelOutput(e.into()))?;
         track.direction = Some(record);
         Ok(diagnostic)
@@ -522,7 +541,7 @@ impl Direction {
     fn compile(
         mut self,
         answer: &Answer,
-        changes: &[usize],
+        changes: &[(usize, SceneCut)],
     ) -> Result<(Record, Option<String>), &'static str> {
         let total = self.pages.len();
         let mut last = 0;
@@ -547,7 +566,7 @@ impl Direction {
                 known.insert(member.id.as_str());
             }
         }
-        let mut rooms = changes.iter().copied().peekable();
+        let mut cuts = changes.iter().copied().peekable();
         let mut frames = Vec::with_capacity(total);
         for (i, line) in self.pages.iter().enumerate() {
             let p = i + 1;
@@ -559,7 +578,11 @@ impl Direction {
                     known.insert(member.id.as_str());
                 }
             }
-            let reset = rooms.next_if_eq(&p).is_some();
+            let cut = cuts.next_if(|(page, _)| *page == p).map(|(_, kind)| kind);
+            if cut.is_some() {
+                blocking.clear();
+            }
+            let reset = cut == Some(SceneCut::Room);
             frame.cue = Cue::Hold;
             for slot in &mut frame.actors {
                 slot.focus = true;
@@ -572,10 +595,11 @@ impl Direction {
                 frame.apply(cast, edit)?;
             }
             if reset {
-                blocking.clear();
                 if !current.is_some_and(|e| matches!(e.op, Op::Cut | Op::Near | Op::In)) {
                     frame = Frame::empty();
                 }
+                frame.cue = Cue::Cut;
+            } else if cut == Some(SceneCut::Angle) && matches!(frame.cue, Cue::Enter | Cue::Exit) {
                 frame.cue = Cue::Cut;
             }
             if current.is_some() {

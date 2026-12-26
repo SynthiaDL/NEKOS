@@ -19,7 +19,7 @@ const backgrounds = join(content, 'assets/backgrounds')
 const json = async (file: string) => JSON.parse(await readFile(file, 'utf8'))
 
 type Background = {
-  id: string; place: string; condition: string; title: string; caption: string; reference: string | null
+  id: string; place: string; condition: string; title: string; caption: string; reference: string | null; view?: string | null
 }
 type Tour = { scenes: Record<string, string>; backgrounds: Background[] }
 
@@ -28,9 +28,12 @@ export function tour(bundle: Tour, scene: string) {
   const first = bundle.scenes[scene]
   const entries = new Map<string, Background>()
   for (const entry of bundle.backgrounds) {
-    const {id, place, condition, title, caption} = entry
+    const {id, place, condition, title, caption, reference, view} = entry
     if (!catalogId(id) || entries.has(id) ||
-        ![id, place, condition, title, caption].every(s => typeof s === 'string' && s.trim())) {
+        ![id, place, condition, title, caption].every(s => typeof s === 'string' && s.trim()) ||
+        place.startsWith('local-') ||
+        (view !== undefined && view !== null &&
+         (typeof view !== 'string' || !view.trim() || reference !== null))) {
       throw new Error('背景条目无效或重复')
     }
     entries.set(id, entry)

@@ -1,5 +1,6 @@
 //! Test-only JSON-RPC peer used by the app-server integration tests.
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use nekos_test_fakes::{
     FakeBackend, assert_isolated_environment, build_structured_payload, handle_version_flag,
     load_control, next_turn_control, run_auth_hooks, sidecar_path, write_evidence,
@@ -215,6 +216,21 @@ fn main() {
             "turn/start" if image_fixture.exists() => {
                 assert_eq!(params["threadId"], "image-thread");
                 assert!(params.get("outputSchema").is_none());
+                let input = params["input"].as_array().unwrap();
+                assert_eq!(input[0]["type"], "text");
+                assert!(input[0]["text"].is_string());
+                assert!(matches!(input.len(), 1 | 2));
+                let reference = input.get(1).map(|item| {
+                    assert_eq!(item["type"], "image");
+                    let data = item["url"]
+                        .as_str()
+                        .unwrap()
+                        .strip_prefix("data:image/png;base64,")
+                        .expect("expected inline PNG");
+                    let bytes = STANDARD.decode(data).unwrap();
+                    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+                    bytes
+                });
                 let (control, turn) = next_turn_control(&invoked);
                 if let Some(dir) = control.evidence_dir {
                     write_evidence(
@@ -222,6 +238,9 @@ fn main() {
                         "request.json",
                         &json!({"start":last_thread,"turn":params}),
                     );
+                    if let Some(bytes) = reference {
+                        std::fs::write(dir.join("reference.png"), bytes).unwrap();
+                    }
                 }
                 if let Some(ready) = turn.ready_file {
                     write_ready_marker(&ready);

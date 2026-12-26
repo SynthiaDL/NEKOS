@@ -38,6 +38,7 @@
     {
       "id": "living-morning",
       "place": "living",
+      "view": "左侧窗边餐桌，中央通往卧室的走廊，右侧沙发。",
       "condition": "早晨",
       "title": "二楼起居室",
       "caption": "长桌旁的椅垫各有花色，沙发扶手上搭着手织毯。",
@@ -46,6 +47,7 @@
     {
       "id": "bedroom-morning",
       "place": "bedroom",
+      "view": "左侧港景窗和书桌，中央衣柜，右侧床铺。",
       "condition": "早晨",
       "title": "二楼主卧（嘉祥与时雨）",
       "caption": "晨光透过侧窗，落在书桌旁的地毯上，蓝白格棉被翻起一角。",
@@ -62,6 +64,7 @@
     {
       "id": "upstairs-hall",
       "place": "upstairs-hall",
+      "view": "沿走廊看向尽头的储物柜，两侧是卧室门。",
       "condition": "室内灯光",
       "title": "二楼走廊",
       "caption": "木门上挂着各自的小饰物，墙边的矮柜收着相册和编织篮。",
@@ -70,6 +73,7 @@
     {
       "id": "twins-bedroom",
       "place": "twins-bedroom",
+      "view": "双床并排，床头靠墙，窗边有书架。",
       "condition": "室内灯光",
       "title": "二楼卧室（巧克力与香草）",
       "caption": "鲸鲨布偶卧在浅蓝色棉被上，旁边的粉色棉被上坐着布兔。",
@@ -78,6 +82,7 @@
     {
       "id": "azuki-coconut-bedroom",
       "place": "azuki-coconut-bedroom",
+      "view": "房内左右两张床，窗下是书桌。",
       "condition": "室内灯光",
       "title": "二楼卧室（红豆与椰子）",
       "caption": "书桌两侧，一床是赤陶红细格被套，另一床是藏青条纹被套。",
@@ -86,6 +91,7 @@
     {
       "id": "maple-cinnamon-bedroom",
       "place": "maple-cinnamon-bedroom",
+      "view": "两床前后错开，窗下是电子琴，右侧有吉他和衣柜。",
       "condition": "室内灯光",
       "title": "二楼卧室（枫与桂）",
       "caption": "两床棉被一紫一蓝，窗下放着电子琴，吉他立在唱片架旁。",
@@ -94,6 +100,7 @@
     {
       "id": "stairs-day",
       "place": "stairs",
+      "view": "楼梯折向平台，左侧方窗，右侧扶手。",
       "condition": "白天",
       "title": "楼梯间",
       "caption": "不同花色的拖鞋收在楼梯旁，光从窗边照上木台阶。",
@@ -102,6 +109,7 @@
     {
       "id": "shop-day",
       "place": "shop",
+      "view": "从柜台朝客席内墙，右侧临街长窗和软座，左侧拱门。柜台与展示柜在画外。",
       "condition": "白天",
       "title": "一楼营业区",
       "caption": "阳光从临街的长窗照进来，拱门旁挂着两幅手绘洋菓子图。",
@@ -110,6 +118,7 @@
     {
       "id": "kitchen-day",
       "place": "kitchen",
+      "view": "沿两排操作台之间的过道望向前厅双扇门，左侧是窗和水池，右侧是冷藏柜。",
       "condition": "白天",
       "title": "一楼厨房",
       "caption": "厨房的工具架上挂着打蛋器和筛子，墙边夹着几张蛋糕草图。",
@@ -118,6 +127,7 @@
     {
       "id": "wash-passage",
       "place": "wash-passage",
+      "view": "沿过道望向营业区，一侧是检修盖板，另一侧是盥洗区门。",
       "condition": "室内灯光",
       "title": "一楼盥洗区外走道",
       "caption": "盥洗区门外铺着吸水垫，壁柜里叠着几种颜色的浴巾。",
@@ -126,6 +136,7 @@
     {
       "id": "washroom",
       "place": "washroom",
+      "view": "左侧为洗手台和镜子，右侧是木门。",
       "condition": "室内灯光",
       "title": "一楼卫生间",
       "caption": "洗手台旁的漱口杯各有颜色，毛巾搭在墙边的横杆上。",
@@ -134,6 +145,7 @@
     {
       "id": "bath",
       "place": "bath",
+      "view": "沿墙是浴缸和淋浴区，前方铺浅灰地砖。",
       "condition": "室内灯光",
       "title": "一楼浴室",
       "caption": "花洒旁的架子上排着一组洗护瓶，矮凳边收着浅蓝色水盆。",
@@ -142,6 +154,7 @@
     {
       "id": "street-day",
       "place": "street",
+      "view": "从街对面望向店面入口、临街大窗和楼上住宅。",
       "condition": "白天",
       "title": "临街店面",
       "caption": "从街对面能看见店面的大窗户和楼上的住宅。",
@@ -150,6 +163,7 @@
     {
       "id": "shopping-street-day",
       "place": "shopping-street",
+      "view": "沿步行街望向远处，两侧有店铺橱窗和行道树。",
       "condition": "白天",
       "title": "商业街",
       "caption": "树影落在石板路上，两旁的店铺一路延伸到街道尽头。",

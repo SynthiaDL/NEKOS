@@ -16,7 +16,7 @@ use nekos_contracts::{persistence::Document, state::Unchecked};
 use nekos_inference::types::SchemaValue;
 pub(super) use scenery::expanded_schema;
 pub use scenery::{Cache, Job, Painting, Policy};
-pub(crate) use scenery::{CacheSnapshot, ImageLease};
+pub(crate) use scenery::{CacheSnapshot, ImageLease, ImageReference};
 use scenery::{EXPANDED, ExpandedTrack, Extension, Registry};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -234,7 +234,7 @@ impl Track {
                 return Err("起图或分页与本轮不符");
             }
             if let Some(ext) = &mut self.extension {
-                ext.resolve(registry, start, changes)?;
+                ext.resolve(registry, assets, start, changes)?;
             }
             let mut last = 0;
             let mut current = start.as_str();
@@ -274,8 +274,7 @@ impl Selection<'_> {
         let checked = SchemaValue::new(value).check(schema, "adv_selection")?;
         let (changes, extension) = if let Some(paint) = self.painting {
             let expanded: scenery::Expanded = checked.decode()?;
-            let (changes, extension) =
-                expanded.into_extension(paint.policy(), self.timeline.registry.len())?;
+            let (changes, extension) = expanded.into_extension(paint.policy(), self.timeline)?;
             (changes, Some(extension))
         } else {
             let answer: Answer = checked.decode()?;
@@ -332,7 +331,7 @@ impl CheckedTrack {
         if let Some(extension) = &self.extension {
             return Ok(Document::encode(
                 EXPANDED,
-                VERSION,
+                scenery::VERSION,
                 &ExpandedTrack {
                     route: self.data.clone(),
                     locations: extension.clone(),
@@ -414,6 +413,9 @@ impl CheckedTrack {
             use std::fmt::Write;
             let _ = write!(summary, "，第 {} 页 → {}", change.page, change.background);
         }
+        if let Some(extension) = &self.extension {
+            extension.summarize(&mut summary);
+        }
         summary
     }
 }
@@ -445,7 +447,7 @@ impl Timeline {
         self.assets.opening_background(scene)
     }
     pub fn background_urls(&self) -> impl Iterator<Item = &str> {
-        self.assets.images().iter().map(|image| image.url.as_str())
+        self.assets.urls()
     }
     pub fn get(&self, id: &str) -> Option<&CheckedTrack> {
         self.tracks.get(id)
@@ -541,7 +543,7 @@ impl Timeline {
                     (doc.decode(VERSION)?, None)
                 }
                 (None, Some(doc)) => {
-                    let expanded: ExpandedTrack = doc.decode(VERSION)?;
+                    let expanded: ExpandedTrack = doc.decode(scenery::VERSION)?;
                     if !matches!(expanded.route, Data::Selected { .. }) {
                         return Err(invalid("无效的地点记录"));
                     }

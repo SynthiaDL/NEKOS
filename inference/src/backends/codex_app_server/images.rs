@@ -5,6 +5,7 @@ use super::{
     push_zero_tool_cli_overrides, zero_tool_config,
 };
 use crate::{Error, Result, backends::environment::PreparedEnvironment, types::ModelMetrics};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use nekos_contracts::Usage;
 use serde_json::{Value, json};
 use std::{
@@ -59,6 +60,36 @@ fn configure(command: &mut Command) {
 
 fn invalid(reason: &str) -> Error {
     Error::AppServer(reason.to_owned())
+}
+
+fn turn_input(prompt: &str, reference: Option<&[u8]>, limit: u64) -> Result<Value> {
+    let mut input = vec![json!({"type":"text","text":prompt,"text_elements":[]})];
+    if let Some(bytes) = reference {
+        if bytes.len() as u64 > limit || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err(invalid("invalid PNG reference or image exceeds byte limit"));
+        }
+        // The peer never needs access to the caller's files or their paths.
+        let mut url = String::from("data:image/png;base64,");
+        STANDARD.encode_string(bytes, &mut url);
+        let mut image = json!({"type":"image"});
+        image["url"] = Value::String(url);
+        input.push(image);
+    }
+    Ok(Value::Array(input))
+}
+
+// Provider error text can echo the input, including the entire data URL.
+const CONTEXT_REJECTED: &str = "image request exceeded provider context limit";
+
+fn image_rpc_error(error: Error) -> Error {
+    match error {
+        Error::AppServer(_) => invalid("image RPC rejected"),
+        Error::ContextLimit(mut limit) => {
+            limit.detail = CONTEXT_REJECTED.into();
+            Error::ContextLimit(limit)
+        }
+        other => other,
+    }
 }
 
 fn read_image(root: &Path, path: &Path, limit: u64) -> Result<Vec<u8>> {
@@ -132,6 +163,7 @@ impl ImageClient {
     pub async fn generate(
         &self,
         prompt: &str,
+        reference: Option<&[u8]>,
         timeout: Duration,
         limit: u64,
         stop: &CancellationToken,
@@ -152,6 +184,7 @@ impl ImageClient {
             biased;
             () = stop.cancelled() => Err(Error::Incomplete("image cancelled".into())),
             result = super::bounded("image generation",timeout,async {
+                let input = turn_input(prompt, reference, limit)?;
                 let peer = rpc.connect(configure).await?;
                 metrics.cli_version.clone_from(&peer.cli_version);
                 let start = rpc.request_on(&peer,"thread/start",json!({
@@ -165,7 +198,7 @@ impl ImageClient {
                 before_submit()?;
                 submitted = true;
                 metrics.request_attempts = 1;
-                let path = self.run(&rpc,&peer,&thread,prompt,&mut usage,&mut metrics).await?;
+                let path = self.run(&rpc,&peer,&thread,input,&mut usage,&mut metrics).await?;
                 let root = self.output.clone();
                 tokio::task::spawn_blocking(move||read_image(&root,&path,limit)).await?
             }) => result,
@@ -192,22 +225,17 @@ impl ImageClient {
         rpc: &Rpc,
         peer: &Process,
         thread: &str,
-        prompt: &str,
+        input: Value,
         usage: &mut Usage,
         metrics: &mut ModelMetrics,
     ) -> Result<PathBuf> {
         let mut events = peer.events.subscribe();
+        let mut params = json!({"threadId":thread, "model":self.model, "effort":self.effort});
+        params["input"] = input;
         let reply = rpc
-            .request_on(
-                peer,
-                "turn/start",
-                json!({
-                    "threadId":thread, "model":self.model, "effort":self.effort,
-                    "input":[{"type":"text","text":prompt,"text_elements":[]}]
-                }),
-                Some((&self.model, self.policy)),
-            )
-            .await?;
+            .request_on(peer, "turn/start", params, Some((&self.model, self.policy)))
+            .await
+            .map_err(image_rpc_error)?;
         let turn =
             find_string(&reply, &["turn", "id"]).ok_or_else(|| invalid("missing image turn"))?;
         let mut observe = |p: &Value| {
@@ -292,7 +320,7 @@ impl ImageClient {
                                     "codex-app-server",
                                     &self.model,
                                     Some(self.policy),
-                                    detail,
+                                    CONTEXT_REJECTED,
                                 ),
                             )));
                         }
@@ -320,3 +348,7 @@ impl ImageClient {
         outcome
     }
 }
+
+#[cfg(test)]
+#[path = "images_tests.rs"]
+mod tests;

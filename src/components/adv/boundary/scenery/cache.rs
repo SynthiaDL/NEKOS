@@ -1,3 +1,4 @@
+use super::ImageReference;
 use crate::Result;
 use std::{
     collections::BTreeSet,
@@ -111,7 +112,7 @@ impl Cache {
         }
         Ok(snapshot)
     }
-    pub fn read(&self, id: Uuid) -> Result<Option<Vec<u8>>> {
+    fn read_file(&self, id: Uuid) -> Result<Option<Vec<u8>>> {
         let path = self.path(id);
         if !self.check_root()? || !Self::regular_file(&path)? {
             return Ok(None);
@@ -120,8 +121,34 @@ impl Cache {
         fs::File::open(&path)?
             .take(BYTE_LIMIT + 1)
             .read_to_end(&mut bytes)?;
-        decode(&bytes)?;
         Ok(Some(bytes))
+    }
+    pub fn read(&self, id: Uuid) -> Result<Option<Vec<u8>>> {
+        let bytes = self.read_file(id)?;
+        if let Some(bytes) = &bytes {
+            decode(bytes)?;
+        }
+        Ok(bytes)
+    }
+
+    // Only pixels cross the provider boundary. Even a valid PNG may contain
+    // private text chunks or trailing data from an externally restored file.
+    pub(crate) fn reference(&self, source: &ImageReference) -> Result<Option<Vec<u8>>> {
+        let cached;
+        let bytes: &[u8] = match source {
+            ImageReference::Builtin(bytes) => bytes,
+            ImageReference::Local(id) => {
+                let Some(bytes) = self.read_file(*id)? else {
+                    return Ok(None);
+                };
+                cached = bytes;
+                &cached
+            }
+        };
+        let mut png = Vec::new();
+        encode_pixels(bytes, &mut png)?;
+        anyhow::ensure!(png.len() as u64 <= BYTE_LIMIT, "PNG too large");
+        Ok(Some(png))
     }
     pub(crate) fn claim(&self, id: Uuid) -> Result<Option<ImageLease>> {
         fs::create_dir_all(&self.0)?;
@@ -164,16 +191,8 @@ impl Cache {
         }
     }
     pub fn install(&self, id: Uuid, bytes: &[u8]) -> Result<()> {
-        let (info, pixels) = decode(bytes)?;
         let mut tmp = tempfile::NamedTempFile::new_in(&self.0)?;
-        {
-            let mut encoder = png::Encoder::new(tmp.as_file_mut(), info.width, info.height);
-            encoder.set_color(info.color_type);
-            encoder.set_depth(info.bit_depth);
-            let mut writer = encoder.write_header()?;
-            writer.write_image_data(&pixels)?;
-            writer.finish()?;
-        }
+        encode_pixels(bytes, tmp.as_file_mut())?;
         tmp.flush()?;
         anyhow::ensure!(
             tmp.as_file().metadata()?.len() <= BYTE_LIMIT,
@@ -183,6 +202,21 @@ impl Cache {
         Ok(())
     }
 }
+fn encode_pixels(bytes: &[u8], target: impl Write) -> Result<()> {
+    let (info, pixels) = decode(bytes)?;
+    let mut encoder = png::Encoder::new(target, info.width, info.height);
+    encoder.set_color(info.color_type);
+    encoder.set_depth(info.bit_depth);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&pixels)?;
+    writer.finish()?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "cache_tests.rs"]
+mod tests;
+
 fn decode(bytes: &[u8]) -> Result<(png::OutputInfo, Vec<u8>)> {
     anyhow::ensure!(bytes.len() as u64 <= BYTE_LIMIT, "PNG too large");
     let mut decoder = png::Decoder::new(Cursor::new(bytes));

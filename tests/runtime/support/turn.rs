@@ -6,6 +6,7 @@ use strum::VariantArray;
 /// Workflow-only inputs for fake clients. No backend, database or logging settings.
 #[derive(Clone)]
 pub struct TurnFixture {
+    pub catalog: std::sync::Arc<nekos::components::adv::Catalog>,
     pub workflow: nekos::orchestrator::config::WorkflowConfig,
     pub planner: Option<nekos::components::planning::config::PlanningConfig>,
     pub drama_designer: Option<
@@ -43,7 +44,7 @@ pub fn fixture_runtime_with_adv<
     adv: Option<nekos::components::adv::Binding<Box<dyn nekos_inference::types::StructuredClient>>>,
 ) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C, TestPlanningClient>> {
     let clients = nekos::orchestrator::Clients {
-        catalog: crate::common::catalog_fixture::catalog(),
+        catalog: prompts.catalog,
         adv,
         draft: writer.clone(),
         revision: writer,

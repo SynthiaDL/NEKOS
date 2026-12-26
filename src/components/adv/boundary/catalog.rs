@@ -19,18 +19,124 @@ struct Background {
     place: String,
     title: String,
     condition: String,
+    reference: Option<String>,
+    view: Option<String>,
 }
 
-#[derive(Serialize)]
 pub(crate) struct Image {
     id: String,
-    #[serde(skip)]
-    pub(super) place: String,
     title: String,
-    space: String,
     condition: String,
-    #[serde(skip)]
+    pub(super) camera: Arc<Camera>,
     pub(super) url: String,
+}
+
+// One camera per original image. Every lighting/weather variant shares
+// these immutable fields, including after a branch has been reloaded.
+#[derive(Debug)]
+pub(super) struct Camera {
+    pub(super) site: String,
+    pub(super) base: String,
+    pub(super) space: String,
+    pub(super) view: Option<String>,
+}
+
+impl Camera {
+    pub(super) fn entry<'a>(
+        &'a self,
+        id: &'a str,
+        title: &'a str,
+        condition: &'a str,
+        discover: bool,
+    ) -> impl Serialize + 'a {
+        #[derive(Serialize)]
+        struct Entry<'a> {
+            id: &'a str,
+            title: &'a str,
+            condition: &'a str,
+            space: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            site: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            base: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            view: Option<&'a str>,
+        }
+        Entry {
+            id,
+            title,
+            condition,
+            space: &self.space,
+            site: discover.then_some(&self.site),
+            base: discover.then_some(&self.base),
+            view: self.view.as_deref().filter(|_| discover),
+        }
+    }
+}
+
+fn cameras(raw: &Backgrounds) -> Result<BTreeMap<&str, Arc<Camera>>> {
+    let mut ids = BTreeSet::new();
+    let mut cameras = BTreeMap::new();
+    for item in &raw.backgrounds {
+        let id = &item.id;
+        if !id.starts_with(|c: char| c.is_ascii_lowercase())
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            || id == super::UNLISTED
+            || id.starts_with("local-")
+            || !ids.insert(id)
+            || [&item.place, &item.title, &item.condition]
+                .iter()
+                .any(|s| s.trim().is_empty())
+            || item.place.starts_with("local-")
+            || item
+                .view
+                .as_ref()
+                .is_some_and(|v| v.trim().is_empty() || item.reference.is_some())
+        {
+            return Err(Error::InvalidConfiguration(format!(
+                "背景条目无效或重复 {}",
+                item.id
+            )));
+        }
+        if item.reference.is_none() {
+            let space = raw
+                .spaces
+                .get(&item.place)
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| {
+                    Error::InvalidConfiguration(format!("背景 {} 缺少空间 {}", item.id, item.place))
+                })?;
+            cameras.insert(
+                item.id.as_str(),
+                Arc::new(Camera {
+                    site: item.place.clone(),
+                    base: item.id.clone(),
+                    space: space.clone(),
+                    view: item.view.clone(),
+                }),
+            );
+        }
+    }
+    // The manifest, like packaging, allows only a direct reference to
+    // a root camera in the same space, independent of declaration order.
+    for item in &raw.backgrounds {
+        if let Some(base) = &item.reference {
+            let camera = cameras
+                .get(base.as_str())
+                .filter(|c| c.site == item.place && c.base == *base)
+                .ok_or_else(|| {
+                    Error::InvalidConfiguration(format!(
+                        "背景 {} 未引用同一地点的原始底图",
+                        item.id
+                    ))
+                })?;
+            cameras.insert(&item.id, camera.clone());
+        }
+    }
+    Ok(cameras)
 }
 
 pub struct Catalog {
@@ -98,34 +204,16 @@ impl Catalog {
             .ok_or_else(|| Error::InvalidConfiguration("背景目录缺失".into()))?;
         let mut files = BTreeMap::new();
         let mut images = Vec::new();
-        let mut ids = BTreeSet::new();
+        let cameras = cameras(&raw)?;
         let mut size = 0_u64;
         for Background {
             id,
-            place,
             title,
             condition,
-        } in raw.backgrounds
+            ..
+        } in &raw.backgrounds
         {
-            let space = raw.spaces.get(&place).ok_or_else(|| {
-                Error::InvalidConfiguration(format!("背景 {id} 缺少空间 {place}"))
-            })?;
-            if !id.starts_with(|c: char| c.is_ascii_lowercase())
-                || id.len() > 128
-                || !id
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-                || id == super::UNLISTED
-                || id.starts_with("local-")
-                || !ids.insert(id.clone())
-                || [space, &title, &condition, &place]
-                    .iter()
-                    .any(|s| s.trim().is_empty())
-            {
-                return Err(Error::InvalidConfiguration(format!(
-                    "背景条目无效或重复 {id}"
-                )));
-            }
+            let camera = &cameras[id.as_str()];
             let file = dir.join(format!("{id}.png"));
             let bytes = read_file(&file, 32 * 1024 * 1024)?;
             size += bytes.len() as u64;
@@ -138,16 +226,15 @@ impl Catalog {
             let url = format!("/adv/{id}.png");
             files.insert(url.clone(), Arc::from(bytes));
             images.push(Image {
-                id,
-                place,
-                title,
-                space: space.clone(),
-                condition,
+                id: id.clone(),
+                title: title.clone(),
+                camera: camera.clone(),
+                condition: condition.clone(),
                 url,
             });
         }
         for (scene, id) in &raw.scenes {
-            if scene.trim().is_empty() || !ids.contains(id) {
+            if scene.trim().is_empty() || !cameras.contains_key(id.as_str()) {
                 return Err(Error::InvalidConfiguration(format!(
                     "未知开场背景 {scene} {id}"
                 )));
@@ -174,8 +261,14 @@ impl Catalog {
     pub fn portrait_layout(&self) -> &impl Serialize {
         self.cast.as_ref()
     }
-    pub(in crate::components::adv) fn images(&self) -> &[Image] {
-        &self.images
+    pub(in crate::components::adv) fn selection(&self, discover: bool) -> impl Serialize + '_ {
+        self.images
+            .iter()
+            .map(|i| i.camera.entry(&i.id, &i.title, &i.condition, discover))
+            .collect::<Vec<_>>()
+    }
+    pub(super) fn urls(&self) -> impl Iterator<Item = &str> {
+        self.images.iter().map(|image| image.url.as_str())
     }
     pub(super) fn image(&self, id: &str) -> Option<&Image> {
         self.images.iter().find(|i| i.id == id)

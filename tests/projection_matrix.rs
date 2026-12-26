@@ -2230,6 +2230,16 @@ fn location_discovery_excludes_art_prompts_and_story_history() {
         let input: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
         assert_eq!(input["predict"], predict);
         assert_eq!(input["locations"], serde_json::json!([]));
+        let dawn = input["catalog"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|image| image["id"] == "living-dawn")
+            .unwrap();
+        assert_eq!(dawn["base"], "living-morning");
+        assert_eq!(dawn["site"], "living");
+        assert_eq!(dawn["view"], "facing the table");
+        assert!(!request.schema.to_string().contains("living-morning"));
         assert!(request.logical_context.as_ref().unwrap().history.is_empty());
         assert_eq!(request.instructions, "discover");
         for forbidden in [
@@ -2238,6 +2248,8 @@ fn location_discovery_excludes_art_prompts_and_story_history() {
             "PRIVATE_STYLE",
             "generated_images",
             "/api/adv/",
+            "data:image/",
+            ".png",
         ] {
             assert!(!request.input.text().contains(forbidden));
         }

@@ -1694,6 +1694,7 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
                 policy.max_places(),
                 policy.max_new()
             )?;
+            writeln!(out, "  环境差分和同地点新机位会向出图模型发送对应底图")?;
         } else {
             writeln!(out, "  独立出图已禁用")?;
         }

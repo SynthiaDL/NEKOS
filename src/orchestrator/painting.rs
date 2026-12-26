@@ -3,7 +3,9 @@
 use super::{AttemptTrace, LocalDiagnosticStage};
 use crate::{
     Result,
-    components::adv::{Cache, CacheSnapshot, Checked, ImageLease, Job, Painting, Policy, Timeline},
+    components::adv::{
+        Cache, CacheSnapshot, Checked, ImageLease, ImageReference, Job, Painting, Policy, Timeline,
+    },
 };
 use futures::future::{BoxFuture, OptionFuture};
 use nekos_contracts::persistence::{AttemptKind, CheckedGenerationAttempt};
@@ -17,6 +19,7 @@ use std::{
 use tokio::{
     sync::{mpsc, oneshot, watch},
     task::JoinSet,
+    time::Instant,
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -29,6 +32,7 @@ pub enum ImageState {
     AnotherProcess,
     Ready,
     Limited,
+    ReferenceUnavailable,
     Failed,
     Cancelled,
 }
@@ -40,6 +44,7 @@ impl ImageState {
             Self::Generating => "生成中",
             Self::Ready => "已有图片",
             Self::Limited => "超出预算或队列容量",
+            Self::ReferenceUnavailable => "底图不可用，待底图就绪后重试",
             Self::Failed => "出图失败",
             Self::Cancelled => "已取消",
         }
@@ -296,6 +301,21 @@ struct Request {
     retry: bool,
     head: String,
     job: Job,
+    external: Option<ReferenceWait>,
+}
+
+struct ReferenceWait {
+    recheck: Instant,
+    deadline: Instant,
+}
+
+impl Request {
+    fn dependency(&self) -> Option<Uuid> {
+        match self.job.reference() {
+            Some(ImageReference::Local(id)) => Some(*id),
+            _ => None,
+        }
+    }
 }
 enum Command {
     Enqueue(Vec<Request>, oneshot::Sender<()>),
@@ -368,6 +388,7 @@ impl Queue {
                 retry,
                 head: head.into(),
                 job,
+                external: None,
             })
             .collect();
         let (accepted, ack) = oneshot::channel();
@@ -406,6 +427,7 @@ struct Running {
     stop: CancellationToken,
     forecast: bool,
     permit: Permit,
+    deferred_upgrade: Option<Request>,
 }
 
 struct Scheduler {
@@ -415,10 +437,49 @@ struct Scheduler {
     forecasts: usize,
 }
 impl Scheduler {
-    fn enqueue(&mut self, req: Request, policy: &Policy<Checked>, status: &mut States) {
+    // Pending forecasts needed by an arrival keep their forecast budget,
+    // but take precedence over unrelated forecasts, including on eviction.
+    fn dependencies(&self, incoming: Option<&Request>) -> BTreeSet<Uuid> {
+        let parents = self
+            .pending
+            .iter()
+            .filter_map(|r| r.dependency().map(|id| (r.job.id(), id)))
+            .collect::<BTreeMap<_, _>>();
+        let mut required = BTreeSet::new();
+        for req in self
+            .pending
+            .iter()
+            .chain(incoming)
+            .filter(|r| !r.job.predicted())
+        {
+            let mut parent = req.dependency();
+            while let Some(id) = parent
+                && required.insert(id)
+            {
+                parent = parents.get(&id).copied();
+            }
+        }
+        required
+    }
+
+    fn enqueue(&mut self, mut req: Request, policy: &Policy<Checked>, status: &mut States) {
         let id = req.job.id();
-        if self.running.contains_key(&id)
-            || matches!(
+        if let Some(running) = self.running.get_mut(&id) {
+            if !req.job.predicted()
+                && !running.stop.is_cancelled()
+                && running.session == req.owner.session_id()
+                && (running.forecast || req.retry)
+                && running
+                    .deferred_upgrade
+                    .as_ref()
+                    .is_none_or(|prev| !prev.retry)
+            {
+                running.deferred_upgrade = Some(req);
+            }
+            return;
+        }
+        if !req.retry
+            && matches!(
                 status.get(&id),
                 Some(ImageState::Ready | ImageState::Failed)
             )
@@ -427,13 +488,19 @@ impl Scheduler {
         }
         if let Some(index) = self.pending.iter().position(|r| r.job.id() == id) {
             if !req.job.predicted() && !self.pending[index].retry {
+                req.external = self.pending[index].external.take();
                 self.pending[index] = req;
             }
             return;
         }
         if self.pending.len() >= policy.capacity().get() {
+            // Do not evict a queued base to make room for its own variation.
+            let dependencies = self.dependencies(Some(&req));
             if !req.job.predicted()
-                && let Some(index) = self.pending.iter().rposition(|r| r.job.predicted())
+                && let Some(index) = self
+                    .pending
+                    .iter()
+                    .rposition(|r| r.job.predicted() && !dependencies.contains(&r.job.id()))
             {
                 let old = self.pending.remove(index).unwrap();
                 status.insert(old.job.id(), ImageState::Limited);
@@ -445,13 +512,68 @@ impl Scheduler {
         status.insert(id, ImageState::Queued);
         self.pending.push_back(req);
     }
-    fn next(&mut self) -> Option<Request> {
-        let index = self
+    fn next(&mut self, status: &States, now: Instant) -> Option<Request> {
+        // A local producer may be a prediction further back in this queue.
+        // Leave dependents pending even at concurrency one. References are
+        // checked against previous commits, so these edges are acyclic.
+        let needed = self.dependencies(None);
+        let (index, _) = self
             .pending
             .iter()
-            .position(|r| !r.job.predicted())
-            .unwrap_or(0);
+            .enumerate()
+            .filter(|(_, req)| {
+                !req.dependency()
+                    .and_then(|id| status.get(&id))
+                    .is_some_and(|s| s.active())
+                    && req.external.as_ref().is_none_or(|wait| wait.recheck <= now)
+            })
+            .min_by_key(|(_, req)| (req.job.predicted(), !needed.contains(&req.job.id())))?;
         self.pending.remove(index)
+    }
+
+    fn defer_external(
+        &mut self,
+        mut req: Request,
+        policy: &Policy<Checked>,
+        status: &mut States,
+        now: Instant,
+    ) {
+        let deadline = req.external.as_ref().map_or_else(
+            || now + Duration::from_secs(policy.timeout_seconds().get()),
+            |wait| wait.deadline,
+        );
+        if now >= deadline {
+            tracing::warn!(id = %req.job.id(), "ADV reference wait timed out");
+            status.insert(req.job.id(), ImageState::ReferenceUnavailable);
+            return;
+        }
+        req.external = Some(ReferenceWait {
+            recheck: (now + CACHE_RECHECK).min(deadline),
+            deadline,
+        });
+        self.enqueue(req, policy, status);
+    }
+
+    fn requeue_waiting(
+        &mut self,
+        mut req: Request,
+        running: Running,
+        policy: &Policy<Checked>,
+        status: &mut States,
+        now: Instant,
+    ) {
+        if running.stop.is_cancelled() {
+            status.insert(req.job.id(), ImageState::Cancelled);
+            return;
+        }
+        if let Some(mut upgraded) = running.deferred_upgrade
+            && !upgraded.job.predicted()
+            && (!req.retry || upgraded.retry)
+        {
+            upgraded.external = req.external.take();
+            req = upgraded;
+        }
+        self.defer_external(req, policy, status, now);
     }
 
     fn grant_permits(&mut self, policy: &Policy<Checked>) {
@@ -510,6 +632,47 @@ impl Scheduler {
     }
 }
 
+enum Preparation {
+    Finished(ImageState),
+    WaitingForWriter,
+    Generate(ImageLease, Option<Vec<u8>>),
+}
+
+// Resolve only the checked, branch-local reference, after the target cache
+// hit and submission checks but before requesting a generation permit.
+fn prepare_image(
+    cache: &Cache,
+    id: Uuid,
+    retry: bool,
+    reference: Option<&ImageReference>,
+) -> Result<Preparation> {
+    let lease = cache.claim(id)?;
+    if cache.read(id)?.is_some() {
+        return Ok(Preparation::Finished(ImageState::Ready));
+    }
+    let Some(lease) = lease else {
+        return Ok(Preparation::Finished(ImageState::AnotherProcess));
+    };
+    if !retry && lease.submitted()? {
+        return Ok(Preparation::Finished(ImageState::Failed));
+    }
+    let Some(source) = reference else {
+        return Ok(Preparation::Generate(lease, None));
+    };
+    if let ImageReference::Local(base) = source
+        && cache.snapshot([*base])?.busy.contains(base)
+    {
+        return Ok(Preparation::WaitingForWriter);
+    }
+    match cache.reference(source) {
+        Ok(Some(bytes)) => Ok(Preparation::Generate(lease, Some(bytes))),
+        missing => {
+            tracing::warn!(%id, error=?missing.err(), "ADV reference unavailable");
+            Ok(Preparation::Finished(ImageState::ReferenceUnavailable))
+        }
+    }
+}
+
 impl Worker {
     fn mark(&self, id: Uuid, state: ImageState) {
         self.status.send_modify(|map| {
@@ -532,8 +695,9 @@ impl Worker {
         let mut closing = None;
         let mut draining: Vec<(String, oneshot::Sender<()>)> = Vec::new();
         loop {
+            let now = Instant::now();
             while tasks.len() < policy.concurrency().get()
-                && let Some(req) = scheduler.next()
+                && let Some(req) = scheduler.next(&self.status.borrow(), now)
             {
                 let id = req.job.id();
                 let stop = CancellationToken::new();
@@ -544,18 +708,20 @@ impl Worker {
                         stop: stop.clone(),
                         forecast: req.job.predicted(),
                         permit: Permit::CheckingCache,
+                        deferred_upgrade: None,
                     },
                 );
                 let worker = self.clone();
                 let reserve = permit_tx.clone();
                 let task = tasks.spawn(async move {
-                    match worker.paint(req, &stop, reserve).await {
+                    let state = match worker.paint(&req, &stop, reserve).await {
                         Ok(state) => state,
                         Err(error) => {
                             tracing::warn!(%id,%error,"background image task failed");
                             ImageState::Failed
                         }
-                    }
+                    };
+                    (state, req)
                 });
                 owners.insert(task.id(), id);
             }
@@ -576,14 +742,20 @@ impl Worker {
             if closing.is_some() && tasks.is_empty() {
                 break;
             }
+            // Use the dispatch timestamp here too so an expiring wait cannot
+            // slip between dispatch and timer registration.
+            let wake = scheduler
+                .pending
+                .iter()
+                .filter_map(|req| req.external.as_ref().map(|wait| wait.recheck))
+                .filter(|time| *time > now)
+                .min();
             tokio::select! {
+                Some(())=OptionFuture::from(wake.map(tokio::time::sleep_until))=>{}
                 command=inbox.recv(),if closing.is_none()=>match command {
                     Some(Command::Enqueue(batch,accepted))=>{
                         self.status.send_modify(|map|{
                             for req in batch {
-                                if req.retry && matches!(map.get(&req.job.id()),Some(ImageState::Failed|ImageState::Ready)){
-                                    map.remove(&req.job.id());
-                                }
                                 scheduler.enqueue(req,policy,map);
                             }
                         });
@@ -604,16 +776,32 @@ impl Worker {
                     }
                 }
                 Some(result)=tasks.join_next_with_id()=>{
-                    let (task_id,state)=match result{
-                        Ok(pair)=>pair,
+                    let (task_id,state,waiting)=match result{
+                        Ok((task_id,(state,req)))=>(task_id,state,(state == ImageState::Queued).then_some(req)),
                         Err(error)=>{
                             tracing::error!(%error,"image worker join failed");
-                            (error.id(),ImageState::Failed)
+                            (error.id(),ImageState::Failed,None)
                         }
                     };
                     if let Some(id)=owners.remove(&task_id) {
-                        scheduler.running.remove(&id);
-                        self.mark(id,state);
+                        let running = scheduler.running.remove(&id).expect("registered task");
+                        if let Some(req) = waiting {
+                            if running.stop.is_cancelled() {
+                                self.mark(id, ImageState::Cancelled);
+                            } else {
+                                self.status.send_modify(|map| {
+                                    scheduler.requeue_waiting(
+                                        req,
+                                        running,
+                                        policy,
+                                        map,
+                                        Instant::now(),
+                                    );
+                                });
+                            }
+                        } else {
+                            self.mark(id,state);
+                        }
                     }
                 }
             }
@@ -625,26 +813,22 @@ impl Worker {
 
     async fn paint(
         &self,
-        req: Request,
+        req: &Request,
         stop: &CancellationToken,
         permits: mpsc::Sender<(Uuid, oneshot::Sender<bool>)>,
     ) -> Result<ImageState> {
         let id = req.job.id();
         let cache = self.cache.clone();
-        let (lease, ready) = tokio::task::spawn_blocking(move || -> Result<_> {
-            let guard = cache.claim(id)?;
-            Ok((guard, cache.read(id)?.is_some()))
-        })
-        .await??;
-        if ready {
-            return Ok(ImageState::Ready);
-        }
-        let Some(lease) = lease else {
-            return Ok(ImageState::AnotherProcess);
+        let source = req.job.reference().cloned();
+        let retry = req.retry;
+        let check =
+            tokio::task::spawn_blocking(move || prepare_image(&cache, id, retry, source.as_ref()))
+                .await??;
+        let (lease, reference) = match check {
+            Preparation::Finished(state) => return Ok(state),
+            Preparation::WaitingForWriter => return Ok(ImageState::Queued),
+            Preparation::Generate(lease, reference) => (lease, reference),
         };
-        if !req.retry && lease.submitted()? {
-            return Ok(ImageState::Failed);
-        }
         let policy = self.settings.policy();
         let prompt = self.settings.prompt(&req.job);
         for index in 1..=policy.max_attempts().get() {
@@ -677,7 +861,9 @@ impl Worker {
                 .await?;
             tracing::info!(%id,%attempt,index,prediction=req.job.predicted(),"starting image generation");
             let mut trace = AttemptTrace::new(&self.storage, &attempt, &request);
-            let outcome = self.generate(&mut trace, &req, &prompt, stop, &lease).await;
+            let outcome = self
+                .generate(&mut trace, req, &prompt, reference.as_deref(), stop, &lease)
+                .await;
             match outcome {
                 Ok((ImageState::Ready, _)) => {
                     self.storage.complete_read_only_attempt(&attempt).await?;
@@ -715,6 +901,7 @@ impl Worker {
         trace: &mut AttemptTrace<'_>,
         req: &Request,
         prompt: &str,
+        reference: Option<&[u8]>,
         stop: &CancellationToken,
         lease: &ImageLease,
     ) -> Result<(ImageState, bool)> {
@@ -723,6 +910,7 @@ impl Worker {
             .client
             .generate(
                 prompt,
+                reference,
                 Duration::from_secs(self.settings.policy().timeout_seconds().get()),
                 Cache::LIMIT,
                 stop,
@@ -738,7 +926,8 @@ impl Worker {
         });
         let summary = serde_json::json!({
             "asset":id,"predicted":req.job.predicted(),"submitted":report.submitted,
-            "received":report.result.is_ok(),"error":failure
+            "received":report.result.is_ok(),"error":failure,
+            "reference":req.job.reference_id()
         });
         trace
             .record_model_stage(
@@ -775,7 +964,8 @@ impl Worker {
             };
         let diagnostic = serde_json::json!({
             "summary":format!("{} · {}",req.job.title(),failure.unwrap_or_else(||state.description())),
-            "retry_safe":safe
+            "retry_safe":safe,
+            "reference":req.job.reference_id()
         });
         trace
             .record_local_stage(

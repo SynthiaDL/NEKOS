@@ -2772,3 +2772,91 @@ fn rejects_corrupt_negative_integers_invalid_booleans_and_unknown_cache_strategy
     let legacy_bad = run_db_audit(&["--db", db_arg, "--json"]);
     assert_eq!(legacy_bad.status.code(), Some(2));
 }
+
+#[test]
+fn adv_image_with_reference_skips_text_byte_bloat_and_drift_while_text_only_remains_audited() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("adv-image-ref.sqlite");
+    let conn = create_current_db(&db_path);
+
+    // Baseline text-only adv_image on older CLI version.
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-img-base",
+            stage_index: 0,
+            session_id: "sess-img",
+            stage: "adv_image",
+            backend: "codex-app-server",
+            model: "gpt-image",
+            input: Some("paint prompt text"),
+            output: r#"{"asset":"id-1","reference":null}"#,
+            usage: usage(400, 0, 50),
+            created_at: 1_700_000_000,
+            cli_version: Some("0.171.0"),
+            instructions_bytes: Some(0),
+            session_reused: Some(false),
+        },
+    );
+    // Reference-attached adv_image on newer CLI version: vision tokens exceed text-only threshold,
+    // but must trigger neither PromptBloat nor VersionBaselineDrift.
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-img-ref",
+            stage_index: 0,
+            session_id: "sess-img",
+            stage: "adv_image",
+            backend: "codex-app-server",
+            model: "gpt-image",
+            input: Some("paint prompt text"),
+            output: r#"{"asset":"id-2","reference":"living-morning"}"#,
+            usage: usage(6_000, 0, 50),
+            created_at: 1_700_000_010,
+            cli_version: Some("0.172.0"),
+            instructions_bytes: Some(0),
+            session_reused: Some(false),
+        },
+    );
+    // Text-only adv_image with bloated tokens must still be detected.
+    insert_stage(
+        &conn,
+        &StageSeed {
+            attempt_id: "att-img-bloat",
+            stage_index: 0,
+            session_id: "sess-img",
+            stage: "adv_image",
+            backend: "codex-app-server",
+            model: "gpt-image",
+            input: Some("paint prompt text"),
+            output: r#"{"asset":"id-3","reference":null}"#,
+            usage: usage(6_000, 0, 50),
+            created_at: 1_700_000_020,
+            cli_version: Some("0.171.0"),
+            instructions_bytes: Some(0),
+            session_reused: Some(false),
+        },
+    );
+    drop(conn);
+
+    let db_arg = db_path.to_str().unwrap();
+    let json_out = run_db_audit(&["--db", db_arg, "--json"]);
+    assert_eq!(json_out.status.code(), Some(1));
+    let report = parse_json_stdout(&json_out);
+
+    let bloat: Vec<_> = report
+        .anomalies
+        .iter()
+        .filter(|a| a.kind == AnomalyKind::PromptBloat)
+        .collect();
+    assert_eq!(bloat.len(), 1, "anomalies={:?}", report.anomalies);
+    assert_eq!(bloat[0].attempt_id.as_deref(), Some("att-img-bloat"));
+    assert!(
+        !report
+            .anomalies
+            .iter()
+            .any(|a| a.kind == AnomalyKind::VersionBaselineDrift),
+        "unexpected drift anomalies={:?}",
+        report.anomalies
+    );
+}

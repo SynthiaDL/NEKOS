@@ -11,12 +11,14 @@
     {
       "id": "living-morning",
       "place": "living",
+      "view": "facing the table",
       "condition": "morning",
       "title": "living"
     },
     {
       "id": "living-dawn",
       "place": "living",
+      "reference": "living-morning",
       "condition": "dawn",
       "title": "living"
     },

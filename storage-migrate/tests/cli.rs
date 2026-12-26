@@ -787,6 +787,67 @@ fn direction_upgrade_retains_idle_and_preserves_unavailable_and_tombstone_branch
 }
 
 #[test]
+fn scenery_upgrade_preserves_routes_predictions_assets_and_tombstones() {
+    use serde_json::{Value, json};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scenery.db");
+    let db = seed_current(&path);
+    let mut record = json!({
+        "route":{"status":"selected","start":"shop-day","pages":2,"input_pages":1,
+            "changes":[{"page":2,"background":"local-shop-night"}]},
+        "locations":{"predictions":["local-road"],"additions":[
+            {"asset":"0193210b-abcd-7001-8000-000000000001","visual":{
+                "id":"local-shop-night","title":"shop","space":"counter","condition":"night"}},
+            {"asset":"0193210b-abcd-7001-8000-000000000002","visual":{
+                "id":"local-road","title":"street","space":"sidewalk","condition":"night"}}
+        ]}
+    });
+    db.execute_batch(
+        "INSERT INTO turns(id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time,usage_json)
+         VALUES ('root','s',NULL,'r',1,'i','time','[]'),('child','s','root','c',2,'i','time','[]');
+         INSERT INTO commit_documents VALUES ('child','nekos.adv.scenery',1,NULL);",
+    ).unwrap();
+    db.execute(
+        "INSERT INTO commit_documents VALUES('root','nekos.adv.scenery',1,?1)",
+        [record.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    let before = std::fs::read(&path).unwrap();
+    let audit = nekos_storage_migrate::audit(&path).unwrap();
+    assert!(audit.issues.is_empty(), "{:?}", audit.issues);
+    assert_eq!(audit.legacy_records, 2);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    apply(&path).unwrap();
+    let db = Connection::open(&path).unwrap();
+    let read = |turn: &str| {
+        db.query_row(
+            "SELECT payload_json FROM commit_documents
+             WHERE turn_id=?1 AND kind='nekos.adv.scenery' AND version=2",
+            [turn],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .unwrap()
+        .map(|raw| serde_json::from_str::<Value>(&raw).unwrap())
+    };
+    for place in record["locations"]["additions"].as_array_mut().unwrap() {
+        place["visual"]["mode"] = json!("new_place");
+        place["visual"]["reference"] = Value::Null;
+    }
+    assert_eq!(read("root"), Some(record));
+    assert_eq!(read("child"), None);
+    drop(db);
+    let upgraded = std::fs::read(&path).unwrap();
+    let audit = nekos_storage_migrate::audit(&path).unwrap();
+    assert!(audit.issues.is_empty(), "{:?}", audit.issues);
+    assert_eq!(audit.legacy_records, 0);
+    apply(&path).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), upgraded);
+    assert_eq!(backup_paths(dir.path()).len(), 1);
+}
+
+#[test]
 fn activity_reset_requires_explicit_flag_and_preserves_watermark() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("reset.db");

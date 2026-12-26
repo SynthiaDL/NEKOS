@@ -8,7 +8,7 @@ pub use boundary::{
     Binding, Cache, Catalog, Checked, CheckedTrack, Failure, IdleFrame, IdlePortrait,
     IdleTimelines, Installation, Job, Painting, Policy, Portraits, Settings, Timeline,
 };
-pub(crate) use boundary::{CacheSnapshot, Direction, ImageLease};
+pub(crate) use boundary::{CacheSnapshot, Direction, ImageLease, ImageReference};
 use nekos_inference::types::{CallInput, CallOptions, StructuredRequest};
 
 // Mirrors the Web reader's paragraphs, including JS whitespace, CRLF and
@@ -67,7 +67,7 @@ impl<'a> Selection<'a> {
         };
         let (input_pages, pages) = turn_pages(turn.input, &draft.narrative);
         let mut payload = serde_json::json!({
-            "catalog": timeline.assets.images(), "start": start, "viewpoint": turn.context.session.player_character,
+            "catalog": timeline.assets.selection(painting.is_some()), "start": start, "viewpoint": turn.context.session.player_character,
             "input_pages": input_pages, "pages": pages,
         });
         let schema = if let Some(paint) = painting {

@@ -1410,7 +1410,7 @@ fn debug_state_and_config_and_planning_render_details() {
 
     // 2. render_config includes backend cache strategies, history policies, prefix scopes, and windows
     let mut config_out = Vec::new();
-    let config = DebugConfigInfo {
+    let mut config = DebugConfigInfo {
         content_id: "fixture".into(),
         backend_environments: vec!["test：直连；内置根证书".into()],
         backend_cache_strategies: vec![
@@ -1708,6 +1708,30 @@ fn debug_state_and_config_and_planning_render_details() {
         "{config_str}"
     );
     assert!(config_str.contains("愿望搭档配对: 甲↔乙"), "{config_str}");
+    assert!(config_str.contains("  独立出图已禁用"), "{config_str}");
+
+    let adv = config.adv.as_mut().unwrap();
+    adv.image_model = Some("img_model".into());
+    adv.image_effort = Some("medium".into());
+    adv.policy = Some(
+        adv_images::policy()
+            .try_into::<nekos::components::adv::Policy>()
+            .unwrap()
+            .check()
+            .unwrap(),
+    );
+    let mut images_out = Vec::new();
+    render_config(&mut images_out, &config).unwrap();
+    let images_str = String::from_utf8(images_out).unwrap();
+    assert!(
+        images_str.contains("  独立出图 codex-app-server:img_model (medium)"),
+        "{images_str}"
+    );
+    assert!(
+        images_str.contains("  环境差分和同地点新机位会向出图模型发送对应底图"),
+        "{images_str}"
+    );
+    assert!(!images_str.contains("独立出图已禁用"), "{images_str}");
 
     // 3. render_planning summary & drama_debug ComedyOpening summary
     let mut plan_out = Vec::new();
@@ -4143,7 +4167,7 @@ impl nekos_inference::types::StructuredClient for WebModel {
                 let data: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
                 if data["start"] == "living-morning" {
                     serde_json::json!({"changes":[{"page":2,"background":"shop-day"}],"additions":[
-                        {"id":"local-lane","title":"临街","space":"店面外的步道","condition":"白天"}
+                        {"id":"local-lane","title":"临街","mode":"new_place","reference":null,"space":"店面外的步道","condition":"白天"}
                     ],"predictions":["local-lane"]})
                 } else if data["input_pages"] == 1 {
                     serde_json::json!({"changes":[{"page":1,"background":"local-lane"},{"page":2,"background":"shop-day"}],"additions":[],"predictions":[]})
@@ -4152,7 +4176,7 @@ impl nekos_inference::types::StructuredClient for WebModel {
                     .is_some_and(|rows| rows.len() == 1)
                 {
                     serde_json::json!({"changes":[{"page":1,"background":"local-yard"},{"page":2,"background":"shop-day"}],
-                        "additions":[{"id":"local-yard","title":"小院","space":"门后的花园","condition":"晴天"}],"predictions":[]})
+                        "additions":[{"id":"local-yard","title":"小院","mode":"new_place","reference":null,"space":"门后的花园","condition":"晴天"}],"predictions":[]})
                 } else {
                     serde_json::json!({"changes":[],"additions":[],"predictions":[]})
                 }

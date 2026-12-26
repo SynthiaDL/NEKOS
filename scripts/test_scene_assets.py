@@ -61,6 +61,19 @@ class SceneAssetsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Invalid background id"):
                 self.collect()
 
+    def test_view_belongs_to_the_camera_base_and_sites_do_not_shadow_local_ids(self):
+        day, night = self.manifest["backgrounds"]
+        day["view"] = "facing the window"
+        self.collect()
+        for view in ("", "another view", 1):
+            night["view"] = view
+            with self.assertRaisesRegex(ValueError, "Invalid camera view.*night"):
+                self.collect()
+        del night["view"]
+        day["place"] = "local-room"
+        with self.assertRaisesRegex(ValueError, "Invalid place.*day"):
+            self.collect()
+
     def test_background_ids_match_runtime_and_preview(self):
         samples = Path(__file__).resolve().parents[1] / "tests/fixtures/adv-background-ids.json"
         for key, accepted in json.loads(samples.read_text(encoding="utf-8")):

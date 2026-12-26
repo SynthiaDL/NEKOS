@@ -61,8 +61,13 @@ def read_catalog(manifest):
         if (not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,127}", key)
                 or key in entries or key == "unlisted" or key.startswith("local-")):
             raise ValueError(f"Invalid background id: {key}")
-        if not isinstance(entry.get("place"), str) or not entry["place"].strip():
-            raise ValueError(f"Missing place for background: {key}")
+        if (not isinstance(entry.get("place"), str) or not entry["place"].strip()
+                or entry["place"].startswith("local-")):
+            raise ValueError(f"Invalid place for background: {key}")
+        view = entry.get("view")
+        if view is not None and (not isinstance(view, str) or not view.strip()
+                                 or entry["reference"] is not None):
+            raise ValueError(f"Invalid camera view for background: {key}")
         entries[key] = entry
     for entry in entries.values():
         ref = entry["reference"]

@@ -95,19 +95,23 @@ fn page_boundaries_match_web_reader() {
     }
 }
 
-#[test]
-fn discovery_enforces_privacy_prediction_and_identity_before_commit() {
+fn test_painting() -> Painting<Checked> {
     let raw: toml::Value =
         toml::from_str(include_str!("../../../tests/fixtures/config/runtime.toml")).unwrap();
     let policy: Policy = raw["adv"]["images"]["policy"].clone().try_into().unwrap();
-    let painting = Painting::new(
+    Painting::new(
         "model".into(),
         "low".into(),
         "art".into(),
         policy.check().unwrap(),
     )
     .check()
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn discovery_enforces_privacy_prediction_and_identity_before_commit() {
+    let painting = test_painting();
     let timeline = Timeline::new(crate::catalog_fixture::catalog());
     let accept = |answer| {
         Selection {
@@ -120,7 +124,34 @@ fn discovery_enforces_privacy_prediction_and_identity_before_commit() {
         }
         .accept(answer, &boundary::expanded_schema().unwrap())
     };
-    let valid = json!({"id":"local-park","title":"公园","space":"树下的石板路","condition":"清晨"});
+    let valid = json!({"id":"local-park","title":"公园","mode":"new_place","reference":null,"space":"树下的石板路","condition":"清晨"});
+    let visit = |place| json!({"changes":[{"page":1,"background":"local-park"}],"predictions":[],"additions":[place]});
+    assert!(accept(visit(valid.clone())).is_ok());
+    for field in ["reference", "space", "mode"] {
+        let mut missing = valid.clone();
+        missing.as_object_mut().unwrap().remove(field).unwrap();
+        assert!(accept(visit(missing)).is_err(), "{field}");
+    }
+    for (mode, reference, space) in [
+        ("new_place", None, None),
+        ("new_place", Some("shop-day"), Some("石板路")),
+        ("new_angle", None, Some("石板路")),
+        ("new_angle", Some("shop-day"), None),
+        ("variation", None, None),
+        ("variation", Some("shop-day"), Some("石板路")),
+        ("variation", Some("local-park"), None),
+        ("variation", Some("unlisted"), None),
+        ("variation", Some("../shop-day.png"), None),
+    ] {
+        let mut bad = valid.clone();
+        bad["mode"] = json!(mode);
+        bad["reference"] = json!(reference);
+        bad["space"] = json!(space);
+        assert!(
+            accept(visit(bad)).is_err(),
+            "{mode}, {reference:?}, {space:?}"
+        );
+    }
     for bad in [
         json!({"changes":[],"predictions":["local-park"],"additions":[valid]}),
         json!({"changes":[],"predictions":[],"additions":[valid]}),
@@ -137,8 +168,128 @@ fn discovery_enforces_privacy_prediction_and_identity_before_commit() {
     ] {
         let mut place = valid.clone();
         place["space"] = json!(text);
-        assert!(accept(json!({"changes":[{"page":1,"background":"local-park"}],"predictions":[],"additions":[place]})).is_err());
+        assert!(accept(visit(place)).is_err());
     }
+}
+
+#[test]
+fn reference_chain_respects_current_player_and_keeps_local_camera_identity() {
+    let painting = test_painting();
+    let schema = boundary::expanded_schema().unwrap();
+    let required = schema["$defs"]["Visual"]["required"].as_array().unwrap();
+    for name in ["mode", "reference", "space"] {
+        assert!(required.contains(&json!(name)));
+    }
+    let mut timeline = Timeline::new(crate::catalog_fixture::catalog());
+    let select = |timeline: &Timeline, start: &str, viewpoint: &str, place: serde_json::Value| {
+        Selection {
+            timeline,
+            painting: Some(&painting),
+            viewpoint,
+            start,
+            input_pages: 0,
+            page_count: 1,
+        }
+        .accept(
+            json!({"changes":[{"page":1, "background":place["id"]}],
+            "predictions":[],"additions":[place]}),
+            &schema,
+        )
+    };
+    let first = json!({"id":"local-hall","title":"大厅","mode":"new_place","reference":null,"space":"青空广场的门厅","condition":"白天"});
+    let angle = json!({"id":"local-angle","title":"门内","mode":"new_angle","reference":"local-hall","space":"从电梯面向正门","condition":"白天"});
+    let dark = json!({"id":"local-dark","title":"门内","mode":"variation","reference":"local-angle","space":null,"condition":"夜晚"});
+    let morning = json!({"id":"local-dawn","title":"门内","mode":"variation","reference":"local-dark","space":null,"condition":"清晨"});
+    let first = select(&timeline, "shop-day", "甲", first).unwrap();
+    timeline.insert("a".into(), first);
+    let angle = select(&timeline, "local-hall", "甲", angle).unwrap();
+    let asset = angle.jobs().next().unwrap().id();
+    timeline.insert("b".into(), angle);
+    let dark = select(&timeline, "local-angle", "甲", dark).unwrap();
+    timeline.insert("c".into(), dark);
+    let error = select(&timeline, "local-dark", "青空", morning.clone()).unwrap_err();
+    assert!(error.to_string().contains("空景包含主控名"));
+    let next = select(&timeline, "local-dark", "甲", morning).unwrap();
+    let job = next.jobs().next().unwrap();
+    assert!(!job.permits_player("青空"));
+    assert!(matches!(job.reference(), Some(ImageReference::Local(id)) if *id == asset));
+    assert_eq!(job.reference_id(), Some("local-angle"));
+    assert!(
+        next.summary()
+            .contains("环境差分 local-dawn（底图 local-angle）")
+    );
+    let prompt = painting.prompt(job);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(prompt.lines().last().unwrap()).unwrap(),
+        json!({"mode":"variation","space":null,"condition":"清晨"})
+    );
+    let catalog = json!(timeline.catalog());
+    let picture = catalog
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "local-dark")
+        .unwrap();
+    assert_eq!(picture["site"], "local-hall");
+    assert_eq!(picture["base"], "local-angle");
+    assert_eq!(picture["space"], "从电梯面向正门");
+}
+
+#[test]
+fn catalog_references_must_target_a_root_in_the_same_site() {
+    let root = std::path::Path::new("tests/fixtures/config/assets");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("manifest.json");
+    let catalog = |entries| {
+        std::fs::write(
+            &path,
+            json!({"spaces":{"x":"室内","y":"室外"},
+            "backgrounds":entries, "scenes":{}})
+            .to_string(),
+        )
+        .unwrap();
+        Catalog::load(
+            &path,
+            &root.join("characters/v1-internal/manifest.json"),
+            "fixture",
+            "test",
+        )
+    };
+    for id in ["day", "night", "rain"] {
+        std::fs::copy(
+            root.join("backgrounds/shop-day.png"),
+            dir.path().join(format!("{id}.png")),
+        )
+        .unwrap();
+    }
+    let entries = json!([
+        {"id":"night","title":"店","condition":"夜晚","place":"x","reference":"day"},
+        {"id":"day","title":"店","condition":"白天","place":"x","view":"朝向客席"},
+        {"id":"rain","title":"店","condition":"雨天","place":"x","reference":"day"}
+    ]);
+    let valid = catalog(entries.clone()).unwrap();
+    let projected = json!(valid.selection(true));
+    assert_eq!(projected[0]["base"], "day");
+    assert_eq!(projected[0]["view"], "朝向客席");
+    for (field, value) in [
+        ("reference", "night"),
+        ("reference", "unknown"),
+        ("reference", "rain"),
+        ("place", "y"),
+        ("view", "冲突取景"),
+    ] {
+        let mut invalid = entries.clone();
+        invalid[0][field] = json!(value);
+        let error = catalog(invalid).unwrap_err();
+        assert!(
+            error.to_string().contains("背景"),
+            "{field}={value}: {error}"
+        );
+    }
+    let mut cycle = entries;
+    cycle[0]["reference"] = json!("rain");
+    cycle[2]["reference"] = json!("night");
+    assert!(catalog(cycle).is_err());
 }
 
 #[test]

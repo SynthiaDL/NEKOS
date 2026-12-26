@@ -243,6 +243,7 @@ pub(crate) fn isolated_turn_prompts_with_audit_count(count: usize) -> TurnFixtur
         })
     };
     TurnFixture {
+        catalog: crate::common::catalog_fixture::catalog(),
         workflow: nekos::orchestrator::config::WorkflowConfig::new(
             nekos::orchestrator::config::WorkflowConfigData {
                 max_revision_rounds: 3,

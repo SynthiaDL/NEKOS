@@ -144,11 +144,14 @@ fn document_payload<'a>(
         }
         "nekos.adv.scenery" => {
             ensure!(
-                turn.is_some() && version == 1,
+                turn.is_some() && matches!(version, 1 | 2),
                 "unsupported ADV scenery location/version"
             );
+            if version == 1 {
+                migrate_scenery_v1_to_v2(&mut value)?;
+            }
             inspect_scenery(&value)?;
-            1
+            2
         }
         "nekos.options" => {
             ensure!(version == 1, "unsupported options version {version}");
@@ -312,6 +315,28 @@ fn inspect_direction(value: &Value) -> Result<()> {
     Ok(())
 }
 
+// Each legacy image was generated independently, even when its title or id
+// resembles a bundled location. Never infer a reference from those labels.
+fn migrate_scenery_v1_to_v2(value: &mut Value) -> Result<()> {
+    for place in value
+        .pointer_mut("/locations/additions")
+        .and_then(Value::as_array_mut)
+        .context("invalid legacy ADV additions")?
+    {
+        let visual = place
+            .get_mut("visual")
+            .and_then(Value::as_object_mut)
+            .context("invalid legacy ADV visual")?;
+        ensure!(
+            !visual.contains_key("mode") && !visual.contains_key("reference"),
+            "unexpected legacy ADV reference fields"
+        );
+        visual.insert("mode".into(), json!("new_place"));
+        visual.insert("reference".into(), Value::Null);
+    }
+    Ok(())
+}
+
 fn inspect_scenery(value: &Value) -> Result<()> {
     let route = &value["route"];
     ensure!(
@@ -329,6 +354,7 @@ fn inspect_scenery(value: &Value) -> Result<()> {
         .context("invalid predictions")?;
     let mut ids = BTreeSet::new();
     let mut assets = BTreeSet::new();
+    let mut references = BTreeSet::new();
     for prediction in predictions {
         ensure!(
             prediction.as_str().is_some_and(local_id),
@@ -345,8 +371,8 @@ fn inspect_scenery(value: &Value) -> Result<()> {
         let id = visual["id"].as_str().context("missing location")?;
         ensure!(
             place.as_object().is_some_and(|v| v.len() == 2)
-                && visual.as_object().is_some_and(|v| v.len() == 4)
-                && ["title", "space", "condition"]
+                && visual.as_object().is_some_and(|v| v.len() == 6)
+                && ["title", "condition"]
                     .iter()
                     .all(|k| visual[k].as_str().is_some_and(|s| !s.trim().is_empty()))
                 && local_id(id)
@@ -356,9 +382,31 @@ fn inspect_scenery(value: &Value) -> Result<()> {
                 && assets.insert(asset),
             "invalid ADV location"
         );
+        let space = visual.get("space").context("missing ADV space")?;
+        let reference = visual.get("reference").context("missing ADV reference")?;
+        let has_space = space.as_str().is_some_and(|s| !s.trim().is_empty());
+        match visual["mode"].as_str() {
+            Some("new_place") => ensure!(has_space && reference.is_null(), "invalid ADV new place"),
+            Some(mode @ ("new_angle" | "variation")) => {
+                let base = reference.as_str().context("invalid ADV reference")?;
+                ensure!(catalog_id(base) || local_id(base), "invalid ADV reference");
+                ensure!(
+                    if mode == "new_angle" {
+                        has_space
+                    } else {
+                        space.is_null()
+                    },
+                    "invalid ADV space for {mode}"
+                );
+                references.insert(base);
+            }
+            _ => bail!("invalid ADV image mode"),
+        }
     }
+    ensure!(references.is_disjoint(&ids), "same-turn ADV reference");
     Ok(())
 }
+
 fn local_id(id: &str) -> bool {
     id.starts_with("local-")
         && (7..=64).contains(&id.len())
@@ -367,17 +415,19 @@ fn local_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+fn catalog_id(id: &str) -> bool {
+    id != "unlisted"
+        && !id.starts_with("local-")
+        && id.len() <= 128
+        && id.starts_with(|c: char| c.is_ascii_lowercase())
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase() || c == b'-')
+}
+
 fn inspect_backgrounds(value: &Value, expanded: bool) -> Result<()> {
     // Offline migrations have no active content pack. Check the wire identity here.
     // Timeline checks membership, scene binding and page continuity on load.
-    let catalog_id = |id: &str| {
-        !id.starts_with("local-")
-            && id.len() <= 128
-            && id.starts_with(|c: char| c.is_ascii_lowercase())
-            && id
-                .bytes()
-                .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase() || c == b'-')
-    };
     let fields = value.as_object().context("invalid ADV record")?;
     if value["status"] == "unavailable" {
         ensure!(fields.len() == 1, "unexpected unavailable ADV fields");
@@ -779,12 +829,11 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
             let Some(payload) = payload else {
                 let current = match kind.as_str() {
                     "nekos.narrative" if (1..=2).contains(&version) => 2,
-                    "nekos.adv.direction" if matches!(version, 1 | 2) => 2,
+                    "nekos.adv.direction" | "nekos.adv.scenery" if matches!(version, 1 | 2) => 2,
                     "nekos.response.writer"
                     | "nekos.options"
                     | "nekos.expression-tasks"
                     | "nekos.adv.backgrounds"
-                    | "nekos.adv.scenery"
                         if version == 1 =>
                     {
                         1

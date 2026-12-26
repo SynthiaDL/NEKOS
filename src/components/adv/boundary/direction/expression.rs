@@ -1,5 +1,5 @@
 //! Expression cues refer to visible text, never source byte offsets or animation time.
-use super::{Cast, Direction, Frame, Slot};
+use super::{Cast, Direction, Frame, SceneCut, Slot};
 use crate::components::adv::space;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -154,9 +154,7 @@ impl Direction {
                     .filter(|i| *i < frames.len())
                     .ok_or_else(|| format!("表情页码 {} 越界", d.p))?;
             let error = |reason: &str| format!("第 {} 页表情{reason}", d.p);
-            let actor = cast
-                .actor(&d.who)
-                .ok_or_else(|| error("演员不在名册"))?;
+            let actor = cast.actor(&d.who).ok_or_else(|| error("演员不在名册"))?;
             if !frames[i].contains(&actor.id) {
                 return Err(error("演员不在镜内"));
             }
@@ -181,7 +179,7 @@ impl Direction {
     pub(super) fn apply_expressions(
         &self,
         decisions: &[Decision],
-        changes: &[usize],
+        changes: &[(usize, SceneCut)],
         frames: &mut [Frame],
     ) -> Option<String> {
         let (decisions, diagnostic) = match self.decisions(decisions, frames) {
@@ -190,7 +188,10 @@ impl Direction {
         };
         let cast = &self.assets.cast;
         let mut previous = &self.previous;
-        let mut rooms = changes.iter().copied().peekable();
+        let mut rooms = changes
+            .iter()
+            .filter_map(|&(page, kind)| (kind == SceneCut::Room).then_some(page))
+            .peekable();
         for (i, frame) in frames.iter_mut().enumerate() {
             let reset = rooms.next_if_eq(&(i + 1)).is_some();
             for actor in &mut frame.actors {

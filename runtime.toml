@@ -168,6 +168,8 @@ mode = "if_installed"
 libraries = { nekopara = ".nekos/emote/nekopara" }
 
 # Requires ADV selection and an authenticated managed Codex backend.
+# Lighting/weather changes and new angles send the original background PNG
+# from the content pack or this branch's image cache to the image model.
 # Enabled by default, including forecasts. Check quotas before playing.
 # Disable images to keep automatic selection of bundled backgrounds only.
 [adv.images]

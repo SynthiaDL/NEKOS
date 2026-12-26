@@ -11,6 +11,7 @@ license = "Apache-2.0"
 nekos-contracts = { path = "../contracts" }
 nekos-storage = { path = "../storage" }
 nekos-windows-isolation = { path = "../windows-isolation" }
+base64 = "0.22"
 jsonschema = { version = "0.58", default-features = false }
 tempfile = "3"
 serde = { version = "1", features = ["derive"] }

@@ -1,5 +1,7 @@
 #[path = "adv_direction.rs"]
 mod direction;
+#[path = "adv_references.rs"]
+mod references;
 use super::support::{
     FakeReviewClient, FakeWriter, database, draft, fixture_runtime, fixture_runtime_with_adv,
     isolated_turn_prompts, output,
@@ -346,19 +348,26 @@ async fn failed_call_is_traced_without_retry_or_stale_image() {
 mod images;
 
 fn fixture_png() -> Vec<u8> {
+    solid_png(17)
+}
+
+fn solid_png(shade: u8) -> Vec<u8> {
     let mut bytes = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut bytes, 1024, 576);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header().unwrap();
-        writer.write_image_data(&vec![17; 1024 * 576 * 3]).unwrap();
+        writer
+            .write_image_data(&vec![shade; 1024 * 576 * 3])
+            .unwrap();
     }
     bytes
 }
 
 fn location(id: &str) -> Value {
-    json!({"id":id,"title":id,"space":"木质栈桥与两排栏杆","condition":"清晨"})
+    json!({"id":id,"title":id,"mode":"new_place","reference":null,
+        "space":"木质栈桥与两排栏杆","condition":"清晨"})
 }
 fn stay() -> Value {
     json!({"changes":[],"additions":[],"predictions":[]})
@@ -646,6 +655,9 @@ async fn committed_prediction_can_preload_on_its_branch_without_arrival_or_repea
     );
     let input = std::fs::read_to_string(dir.path().join("evidence/request.json")).unwrap();
     assert!(input.contains("木质栈桥"));
+    let request: Value = serde_json::from_str(&input).unwrap();
+    assert_eq!(request["turn"]["input"].as_array().unwrap().len(), 1);
+    assert!(input.contains("new_place"));
     for private in ["秘密剧情", "出发", "巧克力", "嘉祥", "local-pier"] {
         assert!(!input.contains(private));
     }

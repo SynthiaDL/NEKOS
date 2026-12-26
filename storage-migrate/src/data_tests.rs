@@ -179,7 +179,8 @@ fn scenery_checks_version_and_identity_after_parsing() {
         "route":{"status":"selected","start":"unlisted","pages":1,"input_pages":0,
                  "changes":[{"page":1,"background":"local-park"}]},
         "locations":{"predictions":[],"additions":[{"asset":id,"visual":{
-            "id":"local-park","title":"park","space":"trees","condition":"day"}}]}
+            "id":"local-park","title":"park","space":"trees","condition":"day",
+            "mode":"new_place","reference":null}}]}
     });
     super::inspect_scenery(&scene).unwrap();
     for bad in [
@@ -204,4 +205,72 @@ fn scenery_checks_version_and_identity_after_parsing() {
         .unwrap()
         .push(alias);
     assert!(super::inspect_scenery(&scene).is_err());
+}
+
+#[test]
+fn scenery_references_require_an_explicit_mode_and_an_earlier_base() {
+    let inspect = |version, value: &Value| {
+        document_payload(
+            "nekos.adv.scenery",
+            version,
+            &value.to_string(),
+            Some(2),
+            &|_| None,
+            None,
+        )
+    };
+    let scene = json!({
+        "route":{"status":"selected","start":"local-park","pages":2,"input_pages":0,
+                 "changes":[{"page":1,"background":"local-park-night"},{"page":2,"background":"local-cafe-counter"}]},
+        "locations":{"predictions":[],"additions":[
+            {"asset":"0193210b-abcd-7001-8000-000000000001","visual":{
+                "id":"local-park-night","title":"park","condition":"night",
+                "mode":"variation","space":null,"reference":"local-park"}},
+            {"asset":"0193210b-abcd-7001-8000-000000000002","visual":{
+                "id":"local-cafe-counter","title":"cafe","condition":"night",
+                "mode":"new_angle","space":"toward counter","reference":"cafe-day"}}
+        ]}
+    });
+    assert_eq!(inspect(2, &scene).unwrap(), (2, scene.to_string(), false));
+    assert!(
+        inspect(1, &scene)
+            .unwrap_err()
+            .to_string()
+            .contains("legacy ADV")
+    );
+    assert!(
+        inspect(3, &scene)
+            .unwrap_err()
+            .to_string()
+            .contains("version")
+    );
+
+    for (index, key, value, cause) in [
+        (0, "mode", json!("new_place"), "new place"),
+        (0, "mode", json!("edit"), "image mode"),
+        (0, "space", json!("new layout"), "space for variation"),
+        (1, "space", Value::Null, "space for new_angle"),
+        (1, "space", json!(" "), "space for new_angle"),
+        (1, "reference", Value::Null, "invalid ADV reference"),
+        (0, "reference", json!("unlisted"), "invalid ADV reference"),
+        (0, "reference", json!("../secret"), "invalid ADV reference"),
+        (0, "reference", json!("local-"), "invalid ADV reference"),
+        (0, "reference", json!("local-park-night"), "same-turn"),
+        (0, "reference", json!("local-cafe-counter"), "same-turn"),
+    ] {
+        let mut invalid = scene.clone();
+        invalid["locations"]["additions"][index]["visual"][key] = value;
+        let err = inspect(2, &invalid).unwrap_err();
+        assert!(err.to_string().contains(cause), "{err}");
+    }
+    for key in ["reference", "space"] {
+        let mut invalid = scene.clone();
+        let visual = invalid["locations"]["additions"][0]["visual"]
+            .as_object_mut()
+            .unwrap();
+        let original = visual.remove(key).unwrap();
+        visual.insert("unexpected".into(), original);
+        let err = inspect(2, &invalid).unwrap_err();
+        assert!(err.to_string().contains(&format!("missing ADV {key}")));
+    }
 }

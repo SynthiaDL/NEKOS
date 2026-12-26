@@ -321,12 +321,16 @@ impl Rpc {
             registered
                 .await
                 .map_err(|_| Error::AppServer("app-server stdout closed".into()))?;
-            let thread = params.get("threadId").and_then(Value::as_str);
-            write_json(
-                &process.stdin,
-                &json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}),
-            )
-            .await?;
+            // Move potentially large inline images into the frame, and release
+            // the payload as soon as it is written, before waiting for a reply.
+            let thread = params
+                .get("threadId")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let mut frame = json!({"jsonrpc":"2.0", "id":id, "method":method});
+            frame["params"] = params;
+            write_json(&process.stdin, &frame).await?;
+            drop(frame);
             let mut value = receiver
                 .await
                 .map_err(|_| Error::AppServer("app-server stdout closed".into()))?;
@@ -348,7 +352,7 @@ impl Rpc {
                         )));
                     }
                 }
-                return Err(rpc_error(method, thread, error));
+                return Err(rpc_error(method, thread.as_deref(), error));
             }
             tracing::debug!(rpc_method = method, "Codex RPC completed");
             Ok(value.get_mut("result").map_or(Value::Null, Value::take))

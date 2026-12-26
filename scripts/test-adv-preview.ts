@@ -163,6 +163,12 @@ test('背景包拒绝未绑定场景、重复条目和跨地点差分', () => {
   assert.throws(()=>tour(data,'__proto__'),/没有该场景/)
   assert.throws(()=>tour({...data,backgrounds:[normal,normal]},'demo'),/重复/)
   assert.throws(()=>tour({...data,backgrounds:[normal,{...normal,id:'next',place:'road',reference:'test'}]},'demo'),/同一地点/)
+  assert.equal(tour({...data,backgrounds:[{...normal,view:'面向窗边'}]},'demo').pages.length,1)
+  assert.throws(()=>tour({...data,backgrounds:[{...normal,place:'local-room'}]},'demo'),/背景条目无效/)
+  for (const view of ['', '   ', 1 as unknown as string]) {
+    assert.throws(()=>tour({...data,backgrounds:[{...normal,view}]},'demo'),/背景条目无效/)
+  }
+  assert.throws(()=>tour({...data,backgrounds:[normal,{...normal,id:'next',reference:'test',view:'另一机位'}]},'demo'),/背景条目无效/)
 })
 
 test('两份发行开局正确绑定早晨和清晨，浏览器仅能读取选定的故事与图片', async t => {
