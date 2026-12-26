@@ -976,6 +976,116 @@ test('回看保留已读范围，载入更早历史恢复位置，收到新回�
   next.destroy()
 })
 
+test('阅读暂停与待机暂停相互独立，未传入 idlePaused 时回退到 paused', t => {
+  const { element } = fakeStage(t)
+  const frames = new Map<number, FrameRequestCallback>()
+  let nextFrame = 1
+  globalThis.requestAnimationFrame = callback => {
+    const id = nextFrame++
+    frames.set(id, callback)
+    return id
+  }
+  globalThis.cancelAnimationFrame = id => { frames.delete(id) }
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+
+  let paused = false, idlePaused = false
+  const attached: ((() => boolean) | undefined)[] = []
+  let idleWakes = 0
+  const animation: IdleStage = {
+    actor(_id, img) { return img },
+    expression() {}, prepare() {}, sync() {}, prune() {},
+    wake() { idleWakes++ }, destroy() {}
+  }
+  const words = {
+    clientHeight: 80, scrollHeight: 80, scrollTop: 0, firstChild: { text: '' },
+    replaceChildren(child: { text: string }) { this.firstChild = child }
+  }
+  const turn = (n: number) => replayPages({ turns: [{ turn: n, input: '早安。', body: '欢迎回来，今天天气真好。' }] })
+  const surface: Parameters<typeof createPlayback>[2] = {
+    words: words as unknown as HTMLElement, art: element,
+    idleSession: { attach(_art, check) { attached.push(check); return animation }, destroy() {}, preload() {} },
+    speed: () => 'slow', reduced: () => false, paused: () => paused, idlePaused: () => idlePaused,
+    visible: () => true, showText() {}, onPage() {}, onAuto() {}, onComplete() {}, onOverflow() {}
+  }
+  const step = (delta: number) => {
+    now += delta
+    const pending = [...frames.values()]
+    frames.clear()
+    for (const cb of pending) cb(now)
+  }
+
+  const reader = createPlayback('待机暂停', turn(1), surface)
+  const checkIdle = attached[0]
+  assert(checkIdle)
+  reader.start(1)
+  assert.equal(frames.size, 1)
+  assert.equal(checkIdle(), false)
+
+  // Advance two slow glyphs, then pause reading only (composer / ideas).
+  step(82 * 2)
+  assert.equal(words.firstChild.text, '欢迎')
+  assert.equal(reader.bookmark().complete, false)
+
+  const wakesBefore = idleWakes
+  paused = true
+  reader.wake()
+  assert.equal(idleWakes, wakesBefore + 1)
+  assert.equal(checkIdle(), false)
+  assert.equal(frames.size, 0)
+
+  // Pausing idle too (other menu / confirm / log / guide) wakes idle to pause it.
+  idlePaused = true
+  reader.wake()
+  assert.equal(idleWakes, wakesBefore + 2)
+  assert.equal(checkIdle(), true)
+  assert.equal(frames.size, 0)
+
+  // Returning to reading-only pause wakes idle while keeping typewriter paused.
+  idlePaused = false
+  reader.wake()
+  assert.equal(idleWakes, wakesBefore + 3)
+  assert.equal(checkIdle(), false)
+  assert.equal(frames.size, 0)
+  assert.equal(words.firstChild.text, '欢迎')
+
+  // Resuming reading continues the typewriter from the paused cursor.
+  paused = false
+  reader.wake()
+  assert.equal(frames.size, 1)
+  step(82)
+  assert.equal(words.firstChild.text, '欢迎回')
+
+  // A committed reply arriving while reading-only paused stays deferred across idle pauses.
+  paused = true
+  reader.wake()
+  reader.append(turn(2), 'reply')
+  assert.equal(reader.current(), '1-0')
+  idlePaused = true
+  reader.wake()
+  assert.equal(checkIdle(), true)
+  idlePaused = false
+  reader.wake()
+  assert.equal(checkIdle(), false)
+  assert.equal(reader.current(), '1-0')
+  assert.equal(frames.size, 0)
+  paused = false
+  reader.wake()
+  assert.equal(reader.current(), '2-input-0')
+  assert.equal(reader.bookmark().complete, true)
+  reader.destroy()
+
+  // Omitting idlePaused falls back to paused.
+  const fallback = createPlayback('回退', turn(1), { ...surface, idlePaused: undefined })
+  const checkFallback = attached[1]
+  assert(checkFallback)
+  paused = false
+  assert.equal(checkFallback(), false)
+  paused = true
+  assert.equal(checkFallback(), true)
+  fallback.destroy()
+})
+
 test('installPortraits 严格校验待机下界，拒绝非整数、越界或过浅下界并暴露 maxAnchorY', t => {
   t.after(() => installPortraits(layoutFixture))
   assert.equal(maxAnchorY(layoutFixture), 100)

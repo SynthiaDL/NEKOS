@@ -60,7 +60,7 @@ function App(notice: string, host: string) {
     setHelp(null)
     setForkTurn(undefined)
     setListingScenes(false)
-    reader.suspend(false)
+    reader.setPanelPause(null)
   }
   function openPage(id: Menu, parent?: Menu, turn?: number) {
     if (client.online() && !client.confirming()) warn('')
@@ -69,7 +69,7 @@ function App(notice: string, host: string) {
     setForkTurn(turn)
     if (id !== 'confirm') setConfirmation(undefined)
     setPage(id)
-    reader.suspend(true)
+    reader.setPanelPause(id === 'ideas' ? 'reading' : 'all')
     panel.show('start')
   }
   function goBack() {

@@ -535,22 +535,67 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   })),ext)
   assert.deepEqual(statuses,[[404,'no-store'],[dynamic?200:204,'no-store'],[dynamic?200:204,'no-store']])
  }
- if(dynamic){
-  const sprite=page.locator('#adv .adv-actor[data-actor=vanilla] canvas:not([hidden])')
-  await sprite.waitFor({state:'visible',timeout:15000})
-  const sample=()=>sprite.evaluate((canvas:HTMLCanvasElement)=>{
-   const copy=document.createElement('canvas')
-   copy.width=96
-   copy.height=144
-   const ctx=copy.getContext('2d')!
-   ctx.drawImage(canvas,0,0,copy.width,copy.height)
-   const data=ctx.getImageData(0,0,copy.width,copy.height).data
-   return Array.from(data.filter((_,index)=>index%4===3))
-  })
-  const first=await sample()
+ const sprite=page.locator('#adv .adv-actor[data-actor=vanilla] canvas:not([hidden])')
+ const sampleIdle=()=>sprite.evaluate((canvas:HTMLCanvasElement)=>{
+  const copy=document.createElement('canvas')
+  copy.width=96
+  copy.height=144
+  const ctx=copy.getContext('2d')!
+  ctx.drawImage(canvas,0,0,copy.width,copy.height)
+  const data=ctx.getImageData(0,0,copy.width,copy.height).data
+  return Array.from(data.filter((_,index)=>index%4===3))
+ })
+ async function expectMotion(label:string){
+  const first=await sampleIdle()
   assert(first.some(alpha=>alpha>128))
-  await poll(async()=>(await sample()).some((alpha,i)=>alpha!==first[i]),'idle motion')
+  await poll(async()=>(await sampleIdle()).some((alpha,i)=>alpha!==first[i]),label)
+ }
+ async function expectFrozen(label:string){
+  const frozen=await sampleIdle()
+  await page.evaluate(()=>new Promise<void>(resolve=>{
+   const start=performance.now()
+   let frames=0
+   function tick(now:number){
+    frames++
+    if(frames>=6&&now-start>=200)resolve()
+    else requestAnimationFrame(tick)
+   }
+   requestAnimationFrame(tick)
+  }))
+  assert.deepEqual(await sampleIdle(),frozen,label)
+ }
+ if(dynamic){
+  await sprite.waitFor({state:'visible',timeout:15000})
+  await expectMotion('idle motion')
   await screenshot('idle-vanilla')
+  await page.locator('#reply').click()
+  await expectMotion('idle while composing')
+  await screenshot('mobile-idle-reply')
+  await page.locator('#reply-history').click()
+  await until(c=>c.dialog('adv-log').open)
+  await expectFrozen('history pauses idle even over the composer')
+  await page.locator('#adv-log [data-action=close]').click()
+  await until(c=>document.activeElement===c.draft)
+  await expectMotion('idle after returning to the composer')
+  await page.locator('#adv [data-action=guide]').click()
+  await until(c=>c.dialog('adv-guide').open)
+  await expectFrozen('reading help pauses idle even over the composer')
+  await page.locator('#adv-guide [data-action=close]').click()
+  await until(c=>!c.dialog('adv-guide').open)
+  await expectMotion('idle after closing reading help over the composer')
+  await page.locator('#menu').click()
+  await until(c=>c.panel.open&&!c.element('home').hidden)
+  await expectFrozen('menu pauses idle even over the composer')
+  await page.locator('#home [data-page=ideas]').click()
+  await until(c=>!c.element('ideas').hidden)
+  await expectMotion('idle resumes when switching from menu to suggestions')
+  await page.locator('#panel [data-action=return]').click()
+  await until(c=>!c.element('home').hidden)
+  await expectFrozen('returning to menu pauses idle again')
+  await page.locator('#panel [data-action=close]').click()
+  await until(c=>!c.panel.open)
+  await expectMotion('idle resumes over the composer after closing menu')
+  await page.locator('#resume').click()
  }
  const info=await page.evaluate(async()=>{
   const response=await fetch('/api/adv/actors/v1/vanilla.png')
@@ -601,6 +646,23 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
    }
    return changed>=24
   },'expression pixel change')
+  // Interrupt the typewriter. Only the actor clock should continue.
+  await page.locator('[data-speed]').selectOption('slow')
+  await page.locator('#adv [data-action=replay]').click()
+  await until(()=>!!document.querySelector('#adv .adv-line')?.textContent)
+  await page.locator('#adv-ideas').click()
+  const line=page.locator('#adv .adv-line')
+  const pausedText=await line.textContent()
+  assert.equal(await web.evaluate(c=>c.adv.dataset.complete),'false')
+  await expectMotion('idle while editing the suggestion direction')
+  await screenshot('desktop-idle-ideas')
+  await page.getByRole('button',{name:'自由回复'}).click()
+  await expectMotion('idle after switching from suggestions to a reply')
+  await screenshot('desktop-idle-reply')
+  assert.equal(await line.textContent(),pausedText)
+  await page.locator('#resume').click()
+  await page.locator('[data-speed]').selectOption('fast')
+  await until(c=>c.adv.dataset.complete==='true')
  }
  await screenshot('desktop-shop');
  await touchViewport(568,320);
@@ -719,15 +781,25 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await until(c=>c.adv.dataset.page==='1-0')
  await page.keyboard.press('ArrowLeft')
  await until(c=>c.adv.dataset.page==='1-input-0')
+ // Return to a shot with both actors on stage for the choices checks.
+ await page.keyboard.press('ArrowRight')
+ await until(c=>c.adv.dataset.page==='1-0'&&c.adv.dataset.complete==='true')
+ await page.keyboard.press('ArrowRight')
+ await until(c=>c.adv.dataset.page==='1-1'&&c.adv.dataset.complete==='true')
  await page.locator('#reply').click();
  await page.locator('#draft').fill('这份草稿不能被覆盖');
  await page.locator('[data-run=":retry"]').click();
  assert.equal(await page.locator('#preview').textContent(),'看看早晨的街道');
+ if(dynamic) await expectFrozen('confirm dialog pauses idle even over the composer');
  await page.locator('#accept').click();
  await until(c=>c.state().then(state=>state.session?.options?.length===1&&!state.active&&!c.draft.disabled));
  assert.equal(await web.evaluate(c=>c.panel.open&&!c.element('ideas').hidden),true);
  await until(()=>!!document.querySelector<HTMLElement>('#options button:not(:disabled)'));
  assert.equal(await page.locator('#options button').first().innerText(),'嘉祥：看看茶具。');
+ if(dynamic){
+  await expectMotion('idle with generated suggestions')
+  await screenshot('mobile-idle-choices')
+ }
  assert.equal(await page.locator('#options button:last-child svg').isVisible(),true);
  await page.getByRole('button',{name:'写方向'}).click();
  assert.equal(await page.locator('#hint').isVisible(),true);
@@ -800,6 +872,9 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  const keptDraft=await page.locator('#draft').inputValue();
  await page.locator('#composer [data-page=ideas]').click();
  await until(()=>!!document.querySelector<HTMLElement>('#options button:not(:disabled)'));
+ if(dynamic){
+  await expectMotion('idle with generated suggestions over the composer')
+ }
  const requests:string[]=[];
  const trackForecast=(r:import('playwright-core').Request)=>{if(new URL(r.url()).pathname===forecast)requests.push(r.url())};
  page.on('request',trackForecast);
@@ -861,6 +936,74 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   document.getElementById('transition')!.remove();
  });
  await transitionReader.dispose();
+ // Verify mountAdv's suspension levels independently of local E-mote assets.
+ const suspensionStates=await page.evaluate(async()=>{
+  const previousFocus=document.activeElement;
+  const modulePath='/adv/replay.js';
+  const reader:Replay=await import(modulePath);
+  const root=document.createElement('div');
+  root.id='suspend-check';
+  Object.assign(root.style,{position:'fixed',inset:'0',zIndex:'100'});
+  document.body.append(root);
+  let checkIdlePaused:(()=>boolean)|undefined;
+  let wakes=0;
+  const fakeIdle={
+   preload(){},
+   destroy(){},
+   attach(_art:HTMLElement,paused:()=>boolean=()=>false){
+    checkIdlePaused=paused;
+    return {actor(_id:string,img:HTMLImageElement){return img},expression(){},prepare(){},sync(){},prune(){},wake(){wakes++},destroy(){}};
+   }
+  };
+  const mounted=reader.mountReplay(root,{before:0,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[
+   {turn:1,input:'',time:'2026-09-04T08:00:00+09:00',body:'[门铃响了，店里热闹了起来。]',backgrounds:null}
+  ]},'暂停校验',{turn:1,previous:false},{speed:'slow',idleSession:fakeIdle});
+  if(!mounted||!checkIdlePaused)throw Error('Missing suspend-check reader');
+  try{
+   const states:[string,boolean,number][]=[];
+   const record=(name:string)=>states.push([name,checkIdlePaused!(),wakes]);
+   const closeDialog=(selector:string)=>new Promise<void>(resolve=>{
+    const dialog=root.querySelector<HTMLDialogElement>(selector)!;
+    dialog.addEventListener('close',()=>resolve(),{once:true});
+    dialog.close();
+   });
+   record('initial');
+   mounted.suspend('reading');
+   record('reading');
+   mounted.history();
+   record('log-over-reading');
+   await closeDialog('#adv-log');
+   record('after-log');
+   root.querySelector<HTMLButtonElement>('[data-action=guide]')!.click();
+   record('guide-over-reading');
+   await closeDialog('#adv-guide');
+   record('after-guide');
+   mounted.suspend('all');
+   record('all');
+   mounted.suspend('reading');
+   record('back-to-reading');
+   mounted.suspend(null);
+   root.querySelector<HTMLButtonElement>('[data-action=hide]')!.click();
+   record('hidden');
+   return {states,complete:root.dataset.complete,hidden:root.classList.contains('adv-hidden')};
+  }finally{
+   mounted.destroy();
+   root.remove();
+   if(previousFocus instanceof HTMLElement)previousFocus.focus({preventScroll:true});
+  }
+ });
+ assert.deepEqual(
+  suspensionStates.states.map(([name,paused])=>[name,paused]),
+  [
+   ['initial',false],['reading',false],['log-over-reading',true],['after-log',false],
+   ['guide-over-reading',true],['after-guide',false],['all',true],['back-to-reading',false],['hidden',false]
+  ]
+ );
+ assert.equal(suspensionStates.complete,'false');
+ assert.equal(suspensionStates.hidden,true);
+ for(let i=1;i<suspensionStates.states.length;i++){
+  assert(suspensionStates.states[i][2]>suspensionStates.states[i-1][2],suspensionStates.states[i][0]);
+ }
  await touchViewport(844,390);
  const arrivals:string[]=[];
  const trackArrival=(r:import('playwright-core').Request)=>{

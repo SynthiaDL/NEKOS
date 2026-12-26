@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, createStore, flush, For, onFlus
 import type { HistoryPage } from './boundary.ts'
 import type { Change, createClient, Direction } from './client.ts'
 import type { Bookmark } from './adv/playback.ts'
+import type { Suspension } from './adv/view.tsx'
 import { createIdleSession, type IdleSession } from './adv/idle.ts'
 import { idleBottom, portraits } from './adv/portraits.ts'
 import { createImagePool, type ImagePool } from './adv/images.ts'
@@ -77,7 +78,7 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
   let adv: ReturnType<Module['mountReplay']> = null
   let bookmark: { session: string; page: Bookmark } | undefined
   let position: TextPosition | undefined
-  let suspended = false, disposed = false, retryEarlier = false
+  let panelPause: Suspension = null, disposed = false, retryEarlier = false
 
   const newest = () => history.turns.at(-1)?.turn ?? 0
   // The response boundary checks that this window is contiguous.
@@ -117,7 +118,10 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
 
   // A modal may close and dismiss the editor in the same event. Apply
   // the committed writing state before a new turn decides whether to follow.
-  createEffect(writing, editing => { adv?.suspend(suspended || editing) })
+  function syncPause(editing: boolean) {
+    adv?.suspend(panelPause ?? (editing ? 'reading' : null))
+  }
+  createEffect(writing, syncPause)
 
   // Image status can change without a new story version. A session change
   // replaces the reader and invalidates this callback.
@@ -177,7 +181,7 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
   function resume() {
     if (!adv) return
     setWriting(false)
-    if (!suspended) root.focus({preventScroll: true})
+    if (!panelPause) root.focus({preventScroll: true})
   }
   function stop() {
     setWriting(false)
@@ -238,15 +242,15 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
             resume()
           },
           onIdeas: openIdeas,
-          onHistoryClose: () => { if (writing() && !suspended) focusDraft() },
+          onHistoryClose: () => { if (writing() && !panelPause) focusDraft() },
         },
         onEarlier: client.before() ? () => earlier('previous') : undefined
       })
       setReady(!!adv)
       images.preload()
       if (editing && adv) setWriting(true)
-      adv?.suspend(suspended || editing)
-      if (adv && !suspended && !editing && !start.log) root.focus({preventScroll: true})
+      syncPause(editing)
+      if (adv && !panelPause && !editing && !start.log) root.focus({preventScroll: true})
     } catch {
       prefer = false
       client.warn('ADV 阅读加载失败，已切回文字阅读。')
@@ -430,5 +434,5 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
 
   return { Mode, Jump, Readers, publish, compose, resume, active, ready, writing, viewTurn,
     history: () => adv?.history(),
-    suspend(value: boolean) { suspended = value; adv?.suspend(value || writing()) } }
+    setPanelPause(value: Suspension) { panelPause = value; syncPause(writing()) } }
 }

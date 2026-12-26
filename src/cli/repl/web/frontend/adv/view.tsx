@@ -16,6 +16,8 @@ import type { IdleSession } from './idle.ts'
 import type { ImagePool } from './images.ts'
 import type { BackgroundState } from '../boundary.ts'
 
+export type Suspension = 'reading' | 'all' | null
+
 export type Options = {
   images?: {pool: ImagePool, state: BackgroundState}
   idleSession?: IdleSession
@@ -82,7 +84,7 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
   const log = createDialog()
   const guide = createDialog()
   let speed!: HTMLSelectElement, art!: HTMLDivElement, words!: HTMLDivElement
-  let player: Playback, hidden = false, suspended = false, disposed = false
+  let player: Playback, hidden = false, suspended: Suspension = null, disposed = false
   let pendingWords: HTMLDivElement | undefined
   let down: {x: number, y: number} | undefined
   const focusStage = () => root.focus({preventScroll: true})
@@ -370,11 +372,11 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
   const dispose = render(View, root)
   const getSpeed = () => speed.value as Speed
   speed.value = options.speed ?? preferredSpeed(reduced.matches)
-  const idlePaused = () => suspended || log.isOpen() || guide.isOpen() || document.hidden || portrait.matches
+  const idlePaused = () => suspended === 'all' || log.isOpen() || guide.isOpen() || document.hidden || portrait.matches
   player = createPlayback(title, pages, {
     imagePool: options.images?.pool, idleSession: options.idleSession,
     art, words, speed: getSpeed, reduced: () => reduced.matches,
-    paused: () => idlePaused() || !!pendingWords || hidden,
+    paused: () => suspended !== null || idlePaused() || !!pendingWords || hidden,
     idlePaused,
     visible: () => !hidden,
     showText() { hidden = false; root.classList.remove('adv-hidden') },
@@ -433,6 +435,6 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
   const { advance, back, replay, goTo, latest, append, current, bookmark, syncBackgrounds } = player
   return { advance, back, replay, goTo, latest, append, current, bookmark, syncBackgrounds, speed: getSpeed,
     history: commands.history, logPosition,
-    suspend(value: boolean) { suspended = value; player.wake() },
+    suspend(value: Suspension) { suspended = value; player.wake() },
     destroy() { observer.disconnect(); dispose() } }
 }
