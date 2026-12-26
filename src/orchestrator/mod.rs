@@ -69,7 +69,7 @@ impl TurnProgress {
             Self::WorldRecognition => "正在识别世界状态...".to_owned(),
             Self::CastingAndCharacterization => "正在进行选角与角色化...".to_owned(),
             Self::AdvSelection => "正在为终稿选择 ADV 背景…".into(),
-            Self::AdvDirection => "正在为终稿安排立绘和镜头…".into(),
+            Self::AdvDirection => "正在为终稿安排镜头和人物表情…".into(),
             Self::OptionsGeneration => "正在生成建议选项...".to_owned(),
             Self::DraftGeneration => "正在生成正文初稿...".to_owned(),
             Self::ReviewProgress { completed, total } => {

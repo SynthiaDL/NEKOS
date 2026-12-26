@@ -16,6 +16,7 @@ type Headroom = {
   balance?: { heightPct: number, widthPct: number }
 }
 export type PortraitCatalog = {
+  expressions: {neutral: string, labels: Record<string, string>}
   canvas: { width: number, height: number }
   motion: { enterCqw: number, exitCqw: number, liftCqh: number }
   pair: { chinY: number, clearancePx: number }
@@ -59,7 +60,8 @@ export function portraitPack(pack: PortraitCatalog) {
       maxHeightCqw, anchorY, crop
     }
   }
-  return { actors, shot, canvas: pack.canvas, pair: pack.pair, motion: pack.motion, capacity: pack.layouts.length }
+  return { actors, shot, canvas: pack.canvas, pair: pack.pair, motion: pack.motion,
+    capacity: pack.layouts.length, expressions: pack.expressions }
 }
 
 // One immutable catalog per loaded client. The service worker never caches pack data.

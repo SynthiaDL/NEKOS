@@ -1,5 +1,5 @@
 import { createDevice, prepareDriver, type Device, type IdleFrame, type IdleTimelines, type Player } from './emote.ts'
-import { isTimelineName } from './idle-format.ts'
+import { isTimelineName, MAX_FRAME_HEADER_BYTES } from './idle-format.ts'
 import { portraits } from './portraits.ts'
 import { portraitUrl } from './direction.ts'
 import { sourceOf } from './images.ts'
@@ -17,6 +17,8 @@ type Appearance = {
   image: HTMLImageElement
   model: Model
   exiting: boolean
+  target: string | null
+  restore: boolean
 }
 
 function plainObject(value: unknown): Record<string, unknown> {
@@ -24,8 +26,12 @@ function plainObject(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+const utf8 = new TextEncoder()
+
 export function readFrame(header: string | null): IdleFrame {
-  if (!header) throw new TypeError('待机定位无效')
+  if (!header || header.length > MAX_FRAME_HEADER_BYTES || utf8.encode(header).length > MAX_FRAME_HEADER_BYTES) {
+    throw new TypeError('待机定位无效')
+  }
   let parsed: unknown
   try { parsed = JSON.parse(header) } catch { throw new TypeError('待机定位无效') }
   const frame = plainObject(parsed)
@@ -39,7 +45,19 @@ export function readFrame(header: string | null): IdleFrame {
   if (!Object.hasOwn(names, 'main') || !Object.hasOwn(names, 'waiting')) throw new TypeError('待机定位无效')
   const { main, waiting } = names
   if (!isTimelineName(main) || !isTimelineName(waiting)) throw new TypeError('待机定位无效')
-  return { eyeX, eyeY, scale, timelines: { main, waiting } }
+  const tracks = plainObject(frame.expressions)
+  const {labels, neutral} = portraits.expressions
+  const ids = Object.keys(labels)
+  if (Object.keys(tracks).length !== ids.length || !Object.hasOwn(tracks, neutral) || tracks[neutral] !== main) throw new TypeError('表情映射无效')
+  const used = new Set([waiting])
+  const expressions = Object.fromEntries(ids.map(id => {
+    if (!Object.hasOwn(tracks, id)) throw new TypeError('表情映射无效')
+    const name = tracks[id]
+    if (!isTimelineName(name) || used.has(name)) throw new TypeError('表情映射无效')
+    used.add(name)
+    return [id, name] as const
+  }))
+  return { eyeX, eyeY, scale, timelines: { main, waiting }, expressions }
 }
 
 export type IdleSession = ReturnType<typeof createIdleSession>
@@ -213,9 +231,10 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
     let raf = 0, last = 0
 
     function hideReduced() {
-      for (const {model, image} of visible.values()) {
-        model.canvas.hidden = true
-        image.style.visibility = ''
+      for (const actor of visible.values()) {
+        actor.model.canvas.hidden = true
+        actor.image.style.visibility = ''
+        actor.restore = true
       }
       last = 0
     }
@@ -236,6 +255,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
     }
 
     function wake() {
+      if (stage !== mounted) return
       if (reduced()) {
         cancelAnimationFrame(raf)
         raf = 0
@@ -262,8 +282,9 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
         last = 0
         return
       }
-      const active = [...visible.values()].filter(({model, exiting}) =>
-        model.player && !(exiting && model.canvas.hidden))
+      // An exit moves the last rendered canvas. A late model must neither
+      // advance that pose nor replace the PNG halfway through the exit.
+      const active = [...visible.values()].filter(({model, exiting}) => model.player && !exiting)
       if (!active.length) {
         last = 0
         return
@@ -280,9 +301,11 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
         destroy()
         return
       }
-      for (const {model, image} of active) {
+      for (const actor of active) {
+        const {model, image} = actor
         try {
-          model.player!.draw(elapsed)
+          model.player!.draw(elapsed, actor.target, actor.restore)
+          actor.restore = false
           if (model.canvas.hidden) {
             model.canvas.hidden = false
             image.style.visibility = 'hidden'
@@ -314,7 +337,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
 
     function actor(id: string, image: HTMLImageElement, exiting: boolean): HTMLElement {
       const model = models.get(id)
-      if (!model ||
+      if (stage !== mounted || !model ||
           sourceOf(image) !== new URL(portraitUrl(id), document.baseURI).href) return image
       if (!exiting) {
         wanted.add(id)
@@ -329,6 +352,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       const old = visible.get(id)
       image.className = ''
       if (old && old.image === image) {
+        if (old.exiting && !exiting) old.restore = true
         old.exiting = exiting
         return old.layer
       }
@@ -337,11 +361,21 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       layer.style.aspectRatio = portraits.canvas.width + '/' + portraits.canvas.height
       // A decoded image may previously have been the positioned actor itself.
       image.style.cssText = ''
-      if (reduced()) model.canvas.hidden = true
+      if (!old || reduced()) model.canvas.hidden = true
       image.style.visibility = model.canvas.hidden ? '' : 'hidden'
       layer.append(image, model.canvas)
-      visible.set(id, {layer, image, model, exiting})
+      visible.set(id, {layer, image, model, exiting, target: old?.target ?? null,
+        restore: !old || old.restore || old.exiting})
       return layer
+    }
+
+    // Targets belong to this mount, never to a download or a cached model.
+    // Late loads and resumed stages draw the latest requested pose directly.
+    function expression(id: string, target: string | null, restore: boolean) {
+      const actor = visible.get(id)
+      if (!actor || actor.exiting) return
+      actor.target = target
+      actor.restore ||= restore || !actor.model.player || reduced()
     }
 
     function prune() {
@@ -355,11 +389,12 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
     }
 
     function sync() {
+      if (stage !== mounted) return
       prune()
-      // A page change can reuse the last frame without interrupting the
-      // idle clock. Only draw synchronously to reveal a ready actor.
-      const needsFirstFrame = [...visible.values()].some(({model, exiting}) =>
-        !exiting && model.player && model.canvas.hidden)
+      // Preserve the idle clock across ordinary pages. Draw synchronously
+      // only to reveal a ready actor or to restore a reading position.
+      const needsFirstFrame = [...visible.values()].some(({model, exiting, restore}) =>
+        !exiting && model.player && (model.canvas.hidden || restore))
       if (!needsFirstFrame) {
         wake()
         return
@@ -370,7 +405,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       draw(performance.now())
     }
 
-    const mounted = {actor, prepare, sync, prune, wake, destroy: detach}
+    const mounted = {actor, expression, prepare, sync, prune, wake, destroy: detach}
     stage = mounted
     return mounted
   }

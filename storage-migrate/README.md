@@ -2,7 +2,7 @@
 
 `nekos-storage-migrate` 是独立 workspace 包，负责已有 NEKOS SQLite 数据库的历史布局、业务文档、持久统计及受影响缓存升级。它不依赖业务 runtime、不读取模型配置、不调用模型。主程序只初始化空库、检查已有库基线并读取当前数据格式；旧数据必须显式迁移。
 
-数据库持久化基线、Planning 文档版本与 Narrative 文档版本各自独立演进，当前版本号分别以 [storage-schema](../storage-schema) 及对应组件持久化代码为准。基线升级可以要求数据转换而不增删 SQL 列。范围与采用依据见[持久化与分支边界](../docs/dev/architecture/persistence.md#版本与显式迁移)。
+数据库持久化基线与各类业务文档版本独立演进，当前版本号分别以 [storage-schema](../storage-schema) 及对应组件持久化代码为准。基线升级可以要求数据转换而不增删 SQL 列。范围与采用依据见[持久化与分支边界](../docs/dev/architecture/persistence.md#版本与显式迁移)。
 
 ## 检查与执行
 
@@ -34,6 +34,8 @@ cargo run -p nekos-storage-migrate -- apply --database /path/to/nekos.db --reset
 ## 数据与分支范围
 
 升级遍历全部初始和提交文档，包括非活跃会话、历史祖先、兄弟分支和 fork 状态。文档版本和 payload 版本一致升级，tombstone 不会被填成新世界，JSON null 不冒充 tombstone。
+
+没有表情记录的旧 ADV 分镜升级后仍按原待机方式回放。工具保留原有镜头、站位和不可用记录，不根据历史对白补写表情。离线检查核对分镜结构和标识格式。主程序加载存档时，再按作品词表和实际对白核对表情与触发短语。
 
 迁移待核验的伏笔回收时，保留选中的事项、证据和退避记录，供下一轮按终稿核对。已否决的旧切入方案仅作为历史审查记录保留。迁移不会把创作提案补写为已经发生的剧情。
 

@@ -1054,6 +1054,7 @@ dependencies = [
  "png",
  "qrcode",
  "rand",
+ "regex",
  "ring",
  "rustyline",
  "schemars",

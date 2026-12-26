@@ -727,6 +727,66 @@ fn current_layout_old_payload_is_audited_then_explicitly_migrated() {
 }
 
 #[test]
+fn direction_upgrade_retains_idle_and_preserves_unavailable_and_tombstone_branches() {
+    use serde_json::{Value, json};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("direction.db");
+    let db = seed_current(&path);
+    let mut record = json!({
+        "status":"directed","viewpoint":"player","input_pages":1,
+        "frames":[
+            {"camera":"normal","cue":"cut","actors":[
+                {"id":"a","x":25,"focus":true},{"id":"b","x":75,"focus":true}
+            ]},
+            {"camera":"near","cue":"cut","actors":[{"id":"a","x":50,"focus":true}]}
+        ]
+    });
+    db.execute_batch(
+        "INSERT INTO sessions(id,initial_time) VALUES('fork','2026-10-01T00:00:00Z');
+         INSERT INTO turns(id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time,usage_json)
+         VALUES ('root','s',NULL,'r',1,'i','time','[]'),
+                ('left','s','root','l',2,'i','time','[]'),
+                ('right','fork','root','b',2,'i','time','[]');
+         INSERT INTO commit_documents VALUES
+                ('left','nekos.adv.direction',1,'{\"status\":\"unavailable\"}'),
+                ('right','nekos.adv.direction',1,NULL);",
+    ).unwrap();
+    db.execute(
+        "INSERT INTO commit_documents VALUES('root','nekos.adv.direction',1,?1)",
+        [record.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    let audit = nekos_storage_migrate::audit(&path).unwrap();
+    assert!(audit.issues.is_empty(), "{:?}", audit.issues);
+    assert_eq!(audit.legacy_records, 3);
+    apply(&path).unwrap();
+    let db = Connection::open(&path).unwrap();
+    let read = |turn: &str| {
+        db.query_row(
+            "SELECT payload_json FROM commit_documents
+             WHERE turn_id=?1 AND kind='nekos.adv.direction' AND version=2",
+            [turn],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .unwrap()
+        .map(|raw| serde_json::from_str::<Value>(&raw).unwrap())
+    };
+    for frame in record["frames"].as_array_mut().unwrap() {
+        for actor in frame["actors"].as_array_mut().unwrap() {
+            actor["expression"] = Value::Null;
+        }
+    }
+    assert_eq!(read("root"), Some(record));
+    assert_eq!(read("left"), Some(json!({"status":"unavailable"})));
+    assert_eq!(read("right"), None);
+    drop(db);
+    apply(&path).unwrap();
+    assert_eq!(backup_paths(dir.path()).len(), 1);
+}
+
+#[test]
 fn activity_reset_requires_explicit_flag_and_preserves_watermark() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("reset.db");

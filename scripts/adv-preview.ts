@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
-import { checkPortraitCatalog } from './adv-portraits.ts'
+import { readPortraitManifest } from './adv-portraits.ts'
 import { readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 import { bundle } from './build-web.ts'
 import { bindBackgrounds, requirePng } from './adv-backgrounds.ts'
@@ -63,7 +63,7 @@ export async function preview({scene, story}: {scene?: string; story?: string} =
     tour(await json(join(backgrounds, 'manifest.json')), scene ?? 'la-soleil-friday')
   const folder = await realpath(story ? join(dirname(resolve(story)), 'assets') : backgrounds)
   const items = new Map<string, PreviewAsset>()
-  const portraits = checkPortraitCatalog(await json(join(content, 'assets/characters/v1/manifest.json')))
+  const { portraits } = readPortraitManifest(await json(join(content, 'assets/characters/v1/manifest.json')))
   installPortraits(portraits)
   const notice = await readFile(join(content, 'NOTICE.md'), 'utf8')
   items.set('/content.json', ['application/json; charset=utf-8', JSON.stringify({ portraits, notice })])

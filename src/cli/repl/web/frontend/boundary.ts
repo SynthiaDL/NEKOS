@@ -1,6 +1,7 @@
 import { paragraphs } from './adv/paragraphs.ts'
 import { catalogId } from './adv/background.ts'
-import { framing } from './adv/direction.ts'
+import { framing, readExpression } from './adv/direction.ts'
+import { bodyLine, inputLine } from './adv/line.ts'
 
 // Decode Web service responses before publishing anything to subscribers.
 export class InvalidResponse extends TypeError {}
@@ -103,11 +104,19 @@ function background(value: unknown, privateAllowed: boolean) {
   return invalid()
 }
 
-function direction(input: unknown, pages: number) {
+function direction(input: unknown, player: string[], body: string[]) {
   if (input === null) return null
-  if (!Array.isArray(input) || input.length !== pages) invalid()
-  return list(input, f => {
-    const actors = list(f.actors, a => ({ id: text(a.id), x: count(a.x), focus: flag(a.focus) }))
+  if (!Array.isArray(input) || input.length !== player.length + body.length) invalid()
+  let legacy: boolean | undefined
+  return input.map((value: unknown, index) => {
+    const f = record(value)
+    const line = index < player.length ? inputLine(player[index]) : bodyLine(body[index - player.length])
+    const actors = list(f.actors, a => ({ id: text(a.id), x: count(a.x), focus: flag(a.focus),
+      expression: readExpression(a.expression, line) }))
+    for (const actor of actors) {
+      legacy ??= actor.expression === null
+      if (legacy !== (actor.expression === null)) invalid()
+    }
     return { actors, ...framing(f.camera, f.cue, actors) }
   })
 }
@@ -127,10 +136,11 @@ export function historyPage(value: unknown, end: number) {
     const input = text(row.input)
     const body = text(row.body)
     const frames = row.backgrounds
-    const length = paragraphs(input).length + paragraphs(body).length
+    const player = paragraphs(input), lines = paragraphs(body)
+    const length = player.length + lines.length
     if (frames !== null && (!Array.isArray(frames) || frames.length !== length)) invalid()
     return { turn: count(row.turn), input, time: text(row.time), body,
-      ...('direction' in row ? { direction: direction(row.direction, length) } : {}),
+      ...('direction' in row ? { direction: direction(row.direction, player, lines) } : {}),
       backgrounds: frames === null ? null : frames.map(frame => background(frame, true)) }
   })
   if ((end > 0 && !turns.length) || before + turns.length !== end || turns.some((row, i) => row.turn !== before + i + 1)) invalid()

@@ -1,4 +1,21 @@
 {
+  "expressions": {
+    "neutral": "neutral",
+    "labels": { "neutral": "平常", "smile": "微笑", "surprise": "惊讶", "sad": "难过" }
+  },
+  "expressionTracks": {
+    "models": {
+      "chocola": "chocola-test",
+      "vanilla": "vanilla-test",
+      "azuki": "azuki-test",
+      "cinnamon": "cinnamon-test",
+      "maple": "maple-test",
+      "coconut": "coconut-test",
+      "fraise": "fraise-test",
+      "shigure": "shigure-test"
+    },
+    "tracks": { "neutral": "通常_待機", "smile": "笑み", "surprise": "びっくり", "sad": "悲しみ" }
+  },
   "canvas": {
     "width": 1200,
     "height": 1800

@@ -110,6 +110,17 @@ fn full_snapshot_success_and_ascii_header_json() {
     );
     assert_eq!(decoded["timelines"]["main"], "通常_待機");
     assert_eq!(decoded["timelines"]["waiting"], "目パチ🐱");
+    let layout = serde_json::to_value(catalog.portrait_layout()).unwrap();
+    assert!(layout.get("expressionTracks").is_none());
+    assert_eq!(layout["expressions"]["neutral"], "neutral");
+    assert_eq!(layout["expressions"]["labels"]["smile"], "微笑");
+    assert_eq!(
+        decoded["expressions"],
+        json!({
+            "neutral":"通常_待機","smile":"笑み","surprise":"びっくり","sad":"悲しみ"
+        })
+    );
+    assert!(!header.contains("chocola-test"));
 
     // Verify max_anchor_y considers actor nearFrame and pairFrame in addition to lenses.
     let cast_dir = tempfile::tempdir().unwrap();
@@ -124,6 +135,222 @@ fn full_snapshot_success_and_ascii_header_json() {
     fs::write(&cast_path, cast_json.to_string()).unwrap();
     let checked_cast = Cast::<Unchecked>::read(&cast_path).unwrap();
     assert_eq!(checked_cast.max_anchor_y(), 522);
+}
+
+#[test]
+fn expression_directory_rejects_unknown_bindings_and_incomplete_mappings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cast.json");
+    let original: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/fixtures/config/assets/characters/v1-internal/manifest.json"
+    ))
+    .unwrap();
+    for (pointer, replacement, field) in [
+        ("/expressions/neutral", json!("lost"), "expressions"),
+        ("/expressions/labels/smile", json!("  "), "expressions"),
+        ("/expressions/labels/smile", json!("\u{feff}微笑"), "expressions"),
+        ("/expressions/labels/smile", json!("微笑\u{feff}"), "expressions"),
+        ("/expressions/labels/smile", json!("微笑\u{2028}开心"), "expressions"),
+        ("/expressions/labels/smile", json!("微笑\u{2029}开心"), "expressions"),
+        ("/actors/0/name", json!("\u{feff}巧克力"), "actors.chocola"),
+        ("/actors/0/name", json!("\u{0085}巧克力"), "actors.chocola"),
+        ("/actors/0/name", json!("巧\0克力"), "actors.chocola"),
+        ("/actors/0/name", json!("巧\u{2028}克力"), "actors.chocola"),
+        ("/actors/4/aliases/0", json!("水无月时雨\u{feff}"), "actors.shigure"),
+        ("/actors/4/aliases/0", json!("水无月\u{2029}时雨"), "actors.shigure"),
+        (
+            "/expressions/labels/smile",
+            json!("𠮷".repeat(129)),
+            "expressions",
+        ),
+        (
+            "/expressionTracks/models/chocola",
+            json!("vanilla-test"),
+            "expressionTracks",
+        ),
+        (
+            "/expressionTracks/models/chocola",
+            json!("chocola-../test"),
+            "expressionTracks",
+        ),
+        (
+            "/expressionTracks/tracks/smile",
+            json!("通常_待機"),
+            "expressionTracks",
+        ),
+        (
+            "/expressionTracks/tracks/sad",
+            json!("\n"),
+            "expressionTracks",
+        ),
+        (
+            "/expressionTracks/tracks/sad",
+            json!("\u{feff}悲しみ"),
+            "expressionTracks",
+        ),
+        (
+            "/expressionTracks/tracks/sad",
+            json!("悲しみ\u{feff}"),
+            "expressionTracks",
+        ),
+        (
+            "/expressionTracks/tracks/sad",
+            json!("a".repeat(129)),
+            "expressionTracks",
+        ),
+    ] {
+        let mut bad = original.clone();
+        *bad.pointer_mut(pointer).unwrap() = replacement;
+        fs::write(&path, bad.to_string()).unwrap();
+        let err = Cast::<Unchecked>::read(&path).err().unwrap();
+        assert!(err.to_string().contains(field), "{pointer}: {err}");
+    }
+
+    // Exact expression count (64) and description length (128 astral chars) pass; 65 fails.
+    let mut exact = original.clone();
+    exact["expressions"]["labels"]["smile"] = json!("𠮷".repeat(128));
+    for i in 4..64 {
+        let key = format!("expr_{i}");
+        exact["expressions"]["labels"][&key] = json!(format!("说明{i}"));
+        exact["expressionTracks"]["tracks"][&key] = json!(format!("track_{i}"));
+    }
+    fs::write(&path, exact.to_string()).unwrap();
+    assert!(Cast::<Unchecked>::read(&path).is_ok());
+
+    exact["expressions"]["labels"]["expr_64"] = json!("超限");
+    exact["expressionTracks"]["tracks"]["expr_64"] = json!("track_64");
+    fs::write(&path, exact.to_string()).unwrap();
+    let err = Cast::<Unchecked>::read(&path).err().unwrap();
+    assert!(err.to_string().contains("expressions"), "{err}");
+
+    let mut bad = original;
+    assert!(
+        bad["expressionTracks"]["tracks"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sad")
+            .is_some()
+    );
+    fs::write(&path, bad.to_string()).unwrap();
+    let err = Cast::<Unchecked>::read(&path).err().unwrap();
+    assert!(err.to_string().contains("expressionTracks"), "{err}");
+}
+
+#[test]
+fn idle_frame_header_size_limit_and_early_track_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = crate::catalog_fixture::catalog();
+    let path = dir.path().join("cast.json");
+
+    // 1. Over-sized x-nekos-idle-frame header (> 8 KiB escaped ASCII) is rejected at load time.
+    let mut big_cast: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/fixtures/config/assets/characters/v1-internal/manifest.json"
+    ))
+    .unwrap();
+    for i in 4..14 {
+        let key = format!("expr_{i}");
+        big_cast["expressions"]["labels"][&key] = json!(format!("表情{i}"));
+        big_cast["expressionTracks"]["tracks"][&key] = json!(format!("{}{i}", "𠮷".repeat(120)));
+    }
+    fs::write(&path, big_cast.to_string()).unwrap();
+    let checked = Cast::<Unchecked>::read(&path).unwrap();
+    let lib_dir = tempfile::tempdir().unwrap();
+    let (digest, _, _) = build_valid_library(lib_dir.path(), &catalog);
+    let err = Library::snapshot_with_driver_sha384(lib_dir.path(), catalog.id(), &checked, &digest)
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("定位响应头超出大小上限"), "{err}");
+
+    // Exact 8192-byte escaped header passes; 8193 bytes fails.
+    let timelines = IdleTimelines {
+        main: "通常_待機".into(),
+        waiting: "loop".into(),
+    };
+    let mut tracks = BTreeMap::from([("neutral".into(), "通常_待機".into())]);
+    for i in 0..60 {
+        tracks.insert(format!("e{i:02}"), format!("t{i:02}_{}", "a".repeat(120)));
+    }
+    let base_len = encode_header_json(600.0, 400.0, 1.2, &timelines, &tracks).len();
+    assert!(base_len < MAX_FRAME_HEADER_BYTES);
+    let pad = MAX_FRAME_HEADER_BYTES - base_len;
+    assert!(pad > 12 && pad <= 128);
+    let manifest_path = lib_dir.path().join("manifest.json");
+    tracks.insert("pad".into(), "p".repeat(pad - r#","pad":"""#.len()));
+    let exact = IdleFrame::new(
+        600.0,
+        400.0,
+        1.2,
+        timelines.clone(),
+        &tracks,
+        &manifest_path,
+        "chocola",
+    )
+    .unwrap();
+    assert_eq!(exact.header_json().len(), MAX_FRAME_HEADER_BYTES);
+    tracks.get_mut("pad").unwrap().push('p');
+    let err = IdleFrame::new(
+        600.0,
+        400.0,
+        1.2,
+        timelines,
+        &tracks,
+        &manifest_path,
+        "chocola",
+    )
+    .err()
+    .unwrap();
+    assert!(err.to_string().contains("8193 > 8192"), "{err}");
+
+    // 2. Static-only cast and mismatched timelines fail BEFORE reading/verifying driver file.
+    let no_driver = tempfile::tempdir().unwrap();
+    let (_, base_manifest, _) = build_valid_library(no_driver.path(), &catalog);
+    fs::remove_file(no_driver.path().join("driver/FreeMoteDriver.js")).unwrap();
+
+    let mut static_layout = serde_json::to_value(catalog.portrait_layout()).unwrap();
+    static_layout["expressionTracks"] = Value::Null;
+    fs::write(&path, static_layout.to_string()).unwrap();
+    let static_cast = Cast::<Unchecked>::read(&path).unwrap();
+    let err = Library::snapshot_with_driver_sha384(
+        no_driver.path(),
+        catalog.id(),
+        &static_cast,
+        &"0".repeat(96),
+    )
+    .err()
+    .unwrap();
+    assert!(err.to_string().contains("仅支持静态立绘"), "{err}");
+
+    let mut wrong_timeline = base_manifest;
+    wrong_timeline["timelines"]["main"] = json!("wrong");
+    write_manifest(no_driver.path(), &wrong_timeline);
+    let err = Library::snapshot_with_driver_sha384(
+        no_driver.path(),
+        catalog.id(),
+        &catalog.cast,
+        &"0".repeat(96),
+    )
+    .err()
+    .unwrap();
+    assert!(err.to_string().contains("timelines 与表情映射"), "{err}");
+}
+
+#[test]
+fn png_only_cast_must_declare_null_and_cannot_use_a_local_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = crate::catalog_fixture::catalog();
+    let path = dir.path().join("cast.json");
+    let mut layout = serde_json::to_value(catalog.portrait_layout()).unwrap();
+    fs::write(&path, layout.to_string()).unwrap();
+    let err = Cast::<Unchecked>::read(&path).err().unwrap();
+    assert!(err.to_string().contains("expressionTracks"), "{err}");
+    layout["expressionTracks"] = Value::Null;
+    fs::write(&path, layout.to_string()).unwrap();
+    let cast = Cast::<Unchecked>::read(&path).unwrap();
+    let (digest, _, _) = build_valid_library(dir.path(), &catalog);
+    let err = Library::snapshot_with_driver_sha384(dir.path(), catalog.id(), &cast, &digest)
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("仅支持静态立绘"), "{err}");
 }
 
 #[test]
@@ -260,9 +487,21 @@ fn manifest_header_timelines_bottom_and_actor_set_are_strictly_checked() {
 
     // Exact 128-char timeline succeeds; invalid timelines fail.
     let mut max_len = base_manifest.clone();
-    max_len["timelines"]["main"] = json!("a".repeat(128));
+    max_len["timelines"]["waiting"] = json!("a".repeat(128));
     write_manifest(root.path(), &max_len);
     assert!(load().is_ok());
+
+    for (pointer, value, reason) in [
+        ("/timelines/main", "unknown", "timelines 与表情映射"),
+        ("/timelines/waiting", "笑み", "timelines 与表情映射"),
+        ("/idle/chocola/model", "chocola-other", "型号与表情映射"),
+    ] {
+        let mut bad = base_manifest.clone();
+        *bad.pointer_mut(pointer).unwrap() = json!(value);
+        write_manifest(root.path(), &bad);
+        let err = load().err().unwrap();
+        assert!(err.to_string().contains(reason), "{pointer}: {err}");
+    }
 
     for field in ["main", "waiting"] {
         for bad_val in [
@@ -270,6 +509,8 @@ fn manifest_header_timelines_bottom_and_actor_set_are_strictly_checked() {
             "   ".into(),
             " lead".into(),
             "trail ".into(),
+            "\u{feff}bom".into(),
+            "bom\u{feff}".into(),
             "a".repeat(129),
             "bad\nline".into(),
             "bad\0null".into(),

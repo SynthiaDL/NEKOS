@@ -11,7 +11,8 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { crc32, gzipSync, inflateRawSync } from 'node:zlib'
 import { integrity, prepareDriver } from './emote-driver.ts'
-import { isTimelineName } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
+import { readPortraitManifest } from './adv-portraits.ts'
+import { isTimelineName, MAX_FRAME_HEADER_BYTES } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
 
 const pack = 'nekopara'
 const root = resolve(import.meta.dirname, '..')
@@ -155,6 +156,38 @@ export function validateIdleFrame(
   return { model, eyeX: idle.eyeX, eyeY: idle.eyeY, scale: idle.scale }
 }
 
+function formatFloat(value: number) {
+  const text = String(value)
+  return Number.isInteger(value) && !text.includes('e') && !text.includes('E') ? text + '.0' : text
+}
+
+function escapeHeaderJson(raw: string) {
+  return raw.replace(/[^\x20-\x7e]/g, ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'))
+}
+
+// Match Rust's ASCII-escaped x-nekos-idle-frame header encoding and size budget
+// so oversized expression track maps fail at import time rather than host startup.
+export function validateIdleFrameHeader(
+  actorId: string,
+  frame: Pick<Idle, 'eyeX' | 'eyeY' | 'scale'>,
+  timelines: Timelines,
+  expressions: Record<string, string>,
+): string {
+  const sortedExpressions = Object.fromEntries(
+    Object.keys(expressions).sort().map(key => [key, expressions[key]] as const),
+  )
+  const raw =
+    `{"eyeX":${formatFloat(frame.eyeX)},"eyeY":${formatFloat(frame.eyeY)},"scale":${formatFloat(frame.scale)},` +
+    `"timelines":${JSON.stringify({ main: timelines.main, waiting: timelines.waiting })},` +
+    `"expressions":${JSON.stringify(sortedExpressions)}}`
+  const header = escapeHeaderJson(raw)
+  const bytes = Buffer.byteLength(header, 'utf8')
+  if (bytes > MAX_FRAME_HEADER_BYTES) {
+    throw Error(`角色 ${actorId} 定位响应头超出大小上限（${bytes} > ${MAX_FRAME_HEADER_BYTES} 字节）`)
+  }
+  return header
+}
+
 function install(web: string, extra: string, compiler: string, dest: string = defaultDest) {
   const read = (path: string): unknown => JSON.parse(file(path, fileLimits.manifest).toString('utf8').replace(/^\uFEFF/, ''))
   const rawSettings = read(join(content, 'authoring/emote.json'))
@@ -162,13 +195,12 @@ function install(web: string, extra: string, compiler: string, dest: string = de
     throw Error('待机配置无效')
   }
   const rawCast = read(join(content, 'assets/characters/v1/manifest.json'))
-  if (!isPlainObject(rawCast) || !isPlainObject(rawCast.canvas) ||
-    !isPlainObject(rawCast.lenses) || !Array.isArray(rawCast.actors)) {
-    throw Error('立绘清单格式无效')
-  }
-  const cast = rawCast as CastMetrics
+  const { portraits: cast, binding } = readPortraitManifest(rawCast)
+  if (!binding) throw Error('立绘清单仅支持静态立绘')
+  const { tracks, models: reviewed } = binding
   const bottom = validateBottom(rawSettings.bottom, cast)
-  const timelines = validateTimelines(rawSettings.timelines)
+  const timelines = validateTimelines({main: tracks[cast.expressions.neutral], waiting: rawSettings.waiting})
+  if (Object.values(tracks).includes(timelines.waiting)) throw Error('等待差分与表情主轨重复')
   const castIds = new Set(cast.actors.map(a => a.id))
   const idleIds = Object.keys(rawSettings.idle)
   if (castIds.size === 0 || castIds.size !== cast.actors.length ||
@@ -226,6 +258,8 @@ function install(web: string, extra: string, compiler: string, dest: string = de
     const idle: Record<string, Idle> = {}
     for (const { id } of cast.actors) {
       idle[id] = validateIdleFrame(id, rawSettings.idle[id], models, cast.canvas)
+      if (idle[id].model !== reviewed[id]) throw Error('待机型号与表情映射不符 ' + id)
+      validateIdleFrameHeader(id, idle[id], timelines, tracks)
     }
     mkdirSync(join(stage, 'driver'))
     mkdirSync(join(stage, 'notices'))

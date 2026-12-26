@@ -1,8 +1,11 @@
 use super::{Error, Result};
+use crate::components::adv::space;
 mod idle;
 pub use idle::{IdleFrame, IdleTimelines};
 use serde::Deserialize;
 const LIMIT: u64 = 12 * 1024 * 1024;
+const MAX_EXPRESSIONS: usize = 64;
+const MAX_EXPRESSION_LABEL_CHARS: usize = 128;
 use std::{
     collections::BTreeMap,
     io::{Cursor, Read},
@@ -89,6 +92,13 @@ struct Lens {
 
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub(super) struct Expressions {
+    pub(super) neutral: String,
+    pub(super) labels: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Cast<State = Checked> {
     #[serde(skip)]
     _state: State,
@@ -99,6 +109,14 @@ pub(super) struct Cast<State = Checked> {
     lenses: BTreeMap<String, Lens>,
     pub(super) layouts: Vec<Layout>,
     pub(super) actors: Vec<Actor>,
+    pub(super) expressions: Expressions,
+    // Never publish model IDs or native tracks in the public layout.
+    #[serde(
+        rename = "expressionTracks",
+        skip_serializing,
+        deserialize_with = "Option::deserialize"
+    )]
+    expression_tracks: Option<idle::ExpressionTracks>,
 }
 
 impl Cast<Unchecked> {
@@ -176,6 +194,13 @@ impl Cast<Unchecked> {
         if !(base.anchor_y < chin && chin < base.anchor_y + base.crop) {
             return Err(bad("pair.chinY"));
         }
+        let invalid_label = |text: &str| {
+            text.is_empty()
+                || text.trim_matches(space) != text
+                || text
+                    .chars()
+                    .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        };
         let mut ids = BTreeSet::new();
         let mut names = BTreeSet::new();
         for a in &cast.actors {
@@ -184,7 +209,7 @@ impl Cast<Unchecked> {
                 || !ids.insert(&a.id)
                 || std::iter::once(&a.name)
                     .chain(&a.aliases)
-                    .any(|n| n.is_empty() || n.trim() != n || !names.insert(n))
+                    .any(|n| invalid_label(n) || !names.insert(n))
                 || a.pair_left_positions.is_some_and(|xs| !positions(&xs))
                 || a.pair_max_height_cqw
                     .is_some_and(|v| v <= 0.0 || v > base.max_height_cqw)
@@ -204,7 +229,27 @@ impl Cast<Unchecked> {
                 return Err(bad(&format!("actors.{}", a.id)));
             }
         }
+        let labels = &cast.expressions.labels;
+        if labels.len() > MAX_EXPRESSIONS
+            || !labels.contains_key(&cast.expressions.neutral)
+            || labels.iter().any(|(id, label)| {
+                id.len() > 64
+                    || !id.starts_with(|c: char| c.is_ascii_lowercase())
+                    || !id
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                    || invalid_label(label)
+                    || label.chars().count() > MAX_EXPRESSION_LABEL_CHARS
+            })
+        {
+            return Err(bad("expressions"));
+        }
+        if let Some(binding) = &cast.expression_tracks {
+            binding.check(&cast, path)?;
+        }
         Ok(Cast {
+            expressions: cast.expressions,
+            expression_tracks: cast.expression_tracks,
             canvas: cast.canvas,
             motion: cast.motion,
             pair: cast.pair,

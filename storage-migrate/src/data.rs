@@ -133,11 +133,14 @@ fn document_payload<'a>(
         }
         "nekos.adv.direction" => {
             ensure!(
-                turn.is_some() && version == 1,
+                turn.is_some() && matches!(version, 1 | 2),
                 "unsupported ADV direction location/version"
             );
+            if version == 1 {
+                migrate_direction_v1_to_v2(&mut value)?;
+            }
             inspect_direction(&value)?;
-            1
+            2
         }
         "nekos.adv.scenery" => {
             ensure!(
@@ -169,8 +172,66 @@ fn document_payload<'a>(
     Ok((current, serde_json::to_string(&value)?, reset))
 }
 
-// Offline format checks never synthesize an image or rewrite an old turn.
-// The runtime also checks the actual page counts and parent image at load.
+// A null expression retains the original idle. Never infer a face from old dialogue.
+fn migrate_direction_v1_to_v2(value: &mut Value) -> Result<()> {
+    if value["status"] == "unavailable" {
+        return Ok(());
+    }
+    for frame in value
+        .get_mut("frames")
+        .and_then(Value::as_array_mut)
+        .context("invalid direction frames")?
+    {
+        for actor in frame
+            .get_mut("actors")
+            .and_then(Value::as_array_mut)
+            .context("invalid direction cast")?
+        {
+            let slot = actor.as_object_mut().context("invalid direction slot")?;
+            ensure!(
+                !slot.contains_key("expression"),
+                "unexpected legacy expression"
+            );
+            slot.insert("expression".into(), Value::Null);
+        }
+    }
+    Ok(())
+}
+
+// Pack membership and phrase uniqueness in the actual text are checked by the runtime.
+fn inspect_expression(value: &Value) -> Result<()> {
+    let id = |v: &Value| {
+        v.as_str().is_some_and(|s| {
+            s.len() <= 64
+                && s.starts_with(|c: char| c.is_ascii_lowercase())
+                && s.bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+        })
+    };
+    ensure!(
+        value
+            .as_object()
+            .is_some_and(|o| o.len() == 2 && o.contains_key("after"))
+            && id(&value["initial"]),
+        "invalid initial expression"
+    );
+    let after = &value["after"];
+    if !after.is_null() {
+        ensure!(
+            after.as_object().is_some_and(|o| o.len() == 2)
+                && id(&after["target"])
+                && after["target"] != value["initial"]
+                && after["phrase"].as_str().is_some_and(|s| {
+                    // Match the Web reader's trim semantics, including BOM.
+                    let space = |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
+                    !s.is_empty() && s.trim_matches(space) == s
+                }),
+            "invalid triggered expression"
+        );
+    }
+    Ok(())
+}
+
 fn inspect_direction(value: &Value) -> Result<()> {
     let object = value.as_object().context("invalid ADV direction")?;
     if value["status"] == "unavailable" {
@@ -194,6 +255,7 @@ fn inspect_direction(value: &Value) -> Result<()> {
             .is_some_and(|i| i < frames.len() as u64),
         "invalid direction page count"
     );
+    let mut legacy_idle = None;
     for f in frames {
         let cast = f["actors"].as_array().context("invalid direction cast")?;
         ensure!(
@@ -221,7 +283,7 @@ fn inspect_direction(value: &Value) -> Result<()> {
             let x = a["x"].as_u64().context("invalid direction position")?;
             let id = a["id"].as_str().context("invalid direction actor")?;
             ensure!(
-                a.as_object().is_some_and(|o| o.len() == 3)
+                a.as_object().is_some_and(|o| o.len() == 4)
                     && !id.is_empty()
                     && id.bytes().all(|b| b.is_ascii_lowercase())
                     && seen.insert(id)
@@ -230,6 +292,16 @@ fn inspect_direction(value: &Value) -> Result<()> {
                 "invalid direction slot"
             );
             lit += usize::from(a["focus"].as_bool().context("invalid direction focus")?);
+            let expression = a
+                .get("expression")
+                .context("missing direction expression")?;
+            ensure!(
+                *legacy_idle.get_or_insert(expression.is_null()) == expression.is_null(),
+                "mixed idle and directed expressions"
+            );
+            if !expression.is_null() {
+                inspect_expression(expression)?;
+            }
             last = Some(x);
         }
         ensure!(
@@ -707,11 +779,11 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
             let Some(payload) = payload else {
                 let current = match kind.as_str() {
                     "nekos.narrative" if (1..=2).contains(&version) => 2,
+                    "nekos.adv.direction" if matches!(version, 1 | 2) => 2,
                     "nekos.response.writer"
                     | "nekos.options"
                     | "nekos.expression-tasks"
                     | "nekos.adv.backgrounds"
-                    | "nekos.adv.direction"
                     | "nekos.adv.scenery"
                         if version == 1 =>
                     {

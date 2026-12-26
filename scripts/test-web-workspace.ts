@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {join} from 'node:path'
 import type {Page} from 'playwright-core'
 import layout from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
+import { readPortraitManifest } from './adv-portraits.ts'
 import type {Snapshot} from '../src/cli/repl/web/frontend/boundary.ts'
 
 export async function checkWorkspaceChange(source:Page, url:string) {
@@ -40,7 +41,7 @@ export async function checkWorkspaceChange(source:Page, url:string) {
   }
   try {
     await context.route('**/content.json',route=>{
-      const portraits=structuredClone(layout)
+      const {portraits}=readPortraitManifest(structuredClone(layout))
       portraits.actors[0].id=host
       catalogs.push(host)
       return route.fulfill({headers:{'X-NEKOS-Host':host},json:{notice:title(),portraits}})
@@ -64,7 +65,7 @@ export async function checkWorkspaceChange(source:Page, url:string) {
           }})
         }
         case '/api/history': {
-          const frame={camera:'normal',cue:'cut',actors:[{id:host,x:50,focus:true}]}
+          const frame={camera:'normal',cue:'cut',actors:[{id:host,x:50,focus:true,expression:null}]}
           const turns=Array.from({length:count},(_,i)=>({
             turn:i+1,time,input:'',backgrounds:['/adv/living-morning.png'],direction:host==='lemon'?null:[frame],
             body:i===0?passage:

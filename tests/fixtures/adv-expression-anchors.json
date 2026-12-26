@@ -1,0 +1,178 @@
+[
+  {
+    "origin": "input",
+    "line": "\ufeffA. 嘉祥 :   早安🌥️",
+    "speaker": "A. 嘉祥",
+    "anchor": "早安🌥️",
+    "accept": ["早安🌥️", "早安"],
+    "reject": ["嘉祥", "A. 嘉祥", " 早安", "早安🌥️\ufeff", ""]
+  },
+  {
+    "origin": "input",
+    "line": "店长：[招手]",
+    "speaker": "店长",
+    "anchor": "[招手]",
+    "accept": ["[招手]", "招手"],
+    "reject": ["店长", "店长："]
+  },
+  {
+    "origin": "input",
+    "line": "https://example.org",
+    "speaker": null,
+    "anchor": "https://example.org",
+    "accept": ["https", "example.org"],
+    "reject": ["example.org ", "\ufeffhttps"]
+  },
+  {
+    "origin": "input",
+    "line": "\ufeff [招手] ",
+    "speaker": null,
+    "anchor": "招手",
+    "accept": ["招手"],
+    "reject": ["[招手]", "招手 "]
+  },
+  {
+    "origin": "input",
+    "line": "[出门][回望]",
+    "speaker": null,
+    "anchor": "[出门][回望]",
+    "accept": ["[出门]", "]["],
+    "reject": ["[", "]", "[出门] "]
+  },
+  {
+    "origin": "input",
+    "line": "1号：你好",
+    "speaker": null,
+    "anchor": "1号：你好",
+    "accept": ["1号", "你好"],
+    "reject": ["你好 "]
+  },
+  {
+    "origin": "input",
+    "line": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 你好",
+    "speaker": null,
+    "anchor": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 你好",
+    "accept": ["a: 你好", "你好"],
+    "reject": ["aa"]
+  },
+  {
+    "origin": "input",
+    "line": "甲：早安\r午安",
+    "speaker": null,
+    "anchor": "甲：早安\r午安",
+    "accept": ["甲：早安", "午安"],
+    "reject": ["早安\r午安 "]
+  },
+  {
+    "origin": "input",
+    "line": "嘉祥：\u0085早安",
+    "speaker": "嘉祥",
+    "anchor": "\u0085早安",
+    "accept": ["\u0085早安", "早安"],
+    "reject": ["嘉祥", "\ufeff早安"]
+  },
+  {
+    "origin": "input",
+    "line": "\ufeff[\ufeff]\ufeff",
+    "speaker": null,
+    "anchor": "\ufeff[\ufeff]\ufeff",
+    "accept": ["["],
+    "reject": ["\ufeff"]
+  },
+  {
+    "origin": "body",
+    "line": "[她走来。\n门铃响了。]",
+    "speaker": null,
+    "anchor": "她走来。\n门铃响了。",
+    "accept": ["门铃", "她走来。"],
+    "reject": ["[她", "响了。]"]
+  },
+  {
+    "origin": "body",
+    "line": "[\ufeff]",
+    "speaker": null,
+    "anchor": "[\ufeff]",
+    "accept": ["["],
+    "reject": ["\ufeff"]
+  },
+  {
+    "origin": "body",
+    "line": "\ufeff水无月时雨：*点头*你好",
+    "speaker": "水无月时雨",
+    "anchor": "你好",
+    "accept": ["你好"],
+    "reject": ["水无月时雨", "点头", "\ufeff"]
+  },
+  {
+    "origin": "body",
+    "line": "\ufeff：*点头*你好",
+    "speaker": null,
+    "anchor": "\ufeff：*点头*你好",
+    "accept": ["*点头*你好", "你好"],
+    "reject": ["\ufeff：*点头*你好"]
+  },
+  {
+    "origin": "body",
+    "line": "*张望*",
+    "speaker": null,
+    "anchor": "",
+    "accept": [],
+    "reject": ["张望", "*"]
+  },
+  {
+    "origin": "body",
+    "line": " [未顶格] ",
+    "speaker": null,
+    "anchor": " [未顶格] ",
+    "accept": ["[未顶格]"],
+    "reject": [" [未顶格] ", "[未顶格] "]
+  },
+  {
+    "origin": "body",
+    "line": "水无月时雨：*递给香草的盒子*饼干是给香草的！",
+    "speaker": "水无月时雨",
+    "anchor": "饼干是给香草的！",
+    "accept": ["给香草的", "饼干"],
+    "reject": ["水无月时雨", "递给", "盒子"]
+  },
+  {
+    "origin": "body",
+    "line": "枫：未署名",
+    "speaker": null,
+    "anchor": "枫：未署名",
+    "accept": ["枫", "未署名"],
+    "reject": ["未署名\ufeff", "\ufeff枫"]
+  },
+  {
+    "origin": "body",
+    "line": "*张望*到啦。",
+    "speaker": null,
+    "anchor": "到啦。",
+    "accept": ["到啦"],
+    "reject": ["张望", "*张望*"]
+  },
+  {
+    "origin": "body",
+    "line": "好好好呀",
+    "speaker": null,
+    "anchor": "好好好呀",
+    "accept": ["好呀", "好好好"],
+    "reject": ["好", "好好"]
+  },
+  {
+    "origin": "body",
+    "line": "### 时间：2026-12-25T12:34Z",
+    "speaker": null,
+    "anchor": "",
+    "accept": [],
+    "reject": ["2026", "时间", "12:34"]
+  },
+  {
+    "origin": "body",
+    "line": "### 其他标题",
+    "speaker": null,
+    "anchor": "",
+    "accept": [],
+    "reject": ["其他", "标题", "###"]
+  }
+]

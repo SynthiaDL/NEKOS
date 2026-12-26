@@ -3,6 +3,7 @@ use super::{
     Arc, BTreeMap, BTreeSet, Cast, Checked, Deserialize, Error, Installation, Path, Read, Result,
     Serialize, Unchecked,
 };
+use crate::components::adv::space;
 use std::fmt::Write as _;
 use std::io;
 #[cfg(test)]
@@ -13,6 +14,7 @@ mod tests;
 const DRIVER_SHA384: &str = "c8bf380f30f37786909c23d9f6140e4250260e91150f2e1edf6efbf8f5d78f00aa352094b23952d12a5294ebdb3b2a02";
 const MIB: u64 = 1024 * 1024;
 const MAX_TIMELINE_CHARS: usize = 128;
+const MAX_FRAME_HEADER_BYTES: usize = 8 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct IdleTimelines {
@@ -35,9 +37,73 @@ pub struct IdleFrame {
     eye_y: f64,
     scale: f64,
     timelines: IdleTimelines,
+    header_json: String,
+}
+
+fn encode_header_json(
+    eye_x: f64,
+    eye_y: f64,
+    scale: f64,
+    timelines: &IdleTimelines,
+    expressions: &BTreeMap<String, String>,
+) -> String {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Wire<'a> {
+        eye_x: f64,
+        eye_y: f64,
+        scale: f64,
+        timelines: &'a IdleTimelines,
+        expressions: &'a BTreeMap<String, String>,
+    }
+    let raw = serde_json::to_string(&Wire {
+        eye_x,
+        eye_y,
+        scale,
+        timelines,
+        expressions,
+    })
+    .expect("validated finite idle frame");
+    let mut escaped = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ('\x20'..='\x7e').contains(&ch) {
+            escaped.push(ch);
+        } else {
+            let mut units = [0u16; 2];
+            for unit in ch.encode_utf16(&mut units) {
+                let _ = write!(escaped, "\\u{unit:04x}");
+            }
+        }
+    }
+    escaped
 }
 
 impl IdleFrame {
+    fn new(
+        eye_x: f64,
+        eye_y: f64,
+        scale: f64,
+        timelines: IdleTimelines,
+        expressions: &BTreeMap<String, String>,
+        manifest_path: &Path,
+        actor: &str,
+    ) -> Result<Self> {
+        let header_json = encode_header_json(eye_x, eye_y, scale, &timelines, expressions);
+        if header_json.len() > MAX_FRAME_HEADER_BYTES {
+            return Err(Error::InvalidConfiguration(format!(
+                "本地待机清单 {} 的角色 {actor} 定位响应头超出大小上限（{} > {MAX_FRAME_HEADER_BYTES} 字节）",
+                manifest_path.display(),
+                header_json.len()
+            )));
+        }
+        Ok(Self {
+            eye_x,
+            eye_y,
+            scale,
+            timelines,
+            header_json,
+        })
+    }
     pub fn eye_x(&self) -> f64 {
         self.eye_x
     }
@@ -51,33 +117,7 @@ impl IdleFrame {
         &self.timelines
     }
     pub fn header_json(&self) -> String {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Wire<'a> {
-            eye_x: f64,
-            eye_y: f64,
-            scale: f64,
-            timelines: &'a IdleTimelines,
-        }
-        let raw = serde_json::to_string(&Wire {
-            eye_x: self.eye_x,
-            eye_y: self.eye_y,
-            scale: self.scale,
-            timelines: &self.timelines,
-        })
-        .expect("validated finite idle frame");
-        let mut escaped = String::with_capacity(raw.len());
-        for ch in raw.chars() {
-            if ('\x20'..='\x7e').contains(&ch) {
-                escaped.push(ch);
-            } else {
-                let mut units = [0u16; 2];
-                for unit in ch.encode_utf16(&mut units) {
-                    let _ = write!(escaped, "\\u{unit:04x}");
-                }
-            }
-        }
-        escaped
+        self.header_json.clone()
     }
 }
 
@@ -171,12 +211,15 @@ fn require_regular_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn timeline_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.trim_matches(space) == value
+        && value.chars().count() <= MAX_TIMELINE_CHARS
+        && !value.chars().any(char::is_control)
+}
+
 fn check_timeline_name(value: &str, field: &str, manifest_path: &Path) -> Result<()> {
-    if value.is_empty()
-        || value.trim() != value
-        || value.chars().count() > MAX_TIMELINE_CHARS
-        || value.chars().any(char::is_control)
-    {
+    if !timeline_name(value) {
         return Err(Error::InvalidConfiguration(format!(
             "本地待机清单 {} 的 timelines.{field} 无效",
             manifest_path.display()
@@ -196,24 +239,56 @@ impl RawTimelines {
     }
 }
 
+fn model_id(actor: &str, model: &str) -> bool {
+    model.len() <= 100
+        && model
+            .strip_prefix(actor)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|suffix| {
+                suffix.split('-').all(|seg| {
+                    !seg.is_empty()
+                        && seg
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                })
+            })
+}
+
+// One shared set of main timelines, limited to the exact models reviewed for this cast.
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ExpressionTracks {
+    models: BTreeMap<String, String>,
+    tracks: BTreeMap<String, String>,
+}
+
+impl ExpressionTracks {
+    pub(super) fn check(&self, cast: &Cast<Unchecked>, path: &Path) -> Result<()> {
+        let mut names = BTreeSet::new();
+        if self.models.len() != cast.actors.len()
+            || cast
+                .actors
+                .iter()
+                .any(|a| self.models.get(&a.id).is_none_or(|id| !model_id(&a.id, id)))
+            || !self.tracks.keys().eq(cast.expressions.labels.keys())
+            || self
+                .tracks
+                .values()
+                .any(|track| !timeline_name(track) || !names.insert(track))
+        {
+            return Err(Error::InvalidConfiguration(format!(
+                "立绘清单 {} 的 expressionTracks 型号或主轨映射无效",
+                path.display()
+            )));
+        }
+        Ok(())
+    }
+}
+
 impl Selection<Unchecked> {
     fn check(self, actor: &str, cast: &Cast, manifest_path: &Path) -> Result<Selection<Checked>> {
         let canvas = &cast.canvas;
-        let suffix = self
-            .model
-            .strip_prefix(actor)
-            .and_then(|rest| rest.strip_prefix('-'))
-            .filter(|suffix| {
-                !suffix.is_empty()
-                    && self.model.len() <= 100
-                    && suffix.split('-').all(|seg| {
-                        !seg.is_empty()
-                            && seg
-                                .bytes()
-                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-                    })
-            });
-        if suffix.is_none() {
+        if !model_id(actor, &self.model) {
             return Err(Error::InvalidConfiguration(format!(
                 "本地待机清单 {} 的角色 {actor} 型号名无效: {}",
                 manifest_path.display(),
@@ -244,84 +319,98 @@ impl Selection<Unchecked> {
     }
 }
 
-fn load_actor_model(
-    dir: &Path,
-    manifest_path: &Path,
-    id: &str,
-    selection: Selection<Unchecked>,
-    models: &BTreeMap<String, serde_json::Value>,
-    cast: &Cast,
-    timelines: &IdleTimelines,
-) -> Result<Model> {
-    let selection = selection.check(id, cast, manifest_path)?;
-    let entry_value = models.get(&selection.model).ok_or_else(|| {
-        Error::InvalidConfiguration(format!(
-            "本地待机清单 {} 缺少型号条目 {}",
-            manifest_path.display(),
-            selection.model
-        ))
-    })?;
-    let meta = Entry::deserialize(entry_value).map_err(|error| {
-        Error::InvalidConfiguration(format!(
-            "本地待机清单 {} 的型号条目 {} 无效: {error}",
-            manifest_path.display(),
-            selection.model
-        ))
-    })?;
-    if meta.character != id || !(40..=96 * MIB).contains(&meta.size) {
-        return Err(Error::InvalidConfiguration(format!(
-            "本地待机清单 {} 的型号 {} 归属或大小无效",
-            manifest_path.display(),
-            selection.model
-        )));
+struct SnapshotContext<'a> {
+    characters_dir: &'a Path,
+    manifest_path: &'a Path,
+    models: &'a BTreeMap<String, serde_json::Value>,
+    cast: &'a Cast,
+    binding: &'a ExpressionTracks,
+    timelines: &'a IdleTimelines,
+}
+
+impl SnapshotContext<'_> {
+    fn load_actor(&self, id: &str, selection: Selection<Unchecked>) -> Result<Model> {
+        let manifest_path = self.manifest_path;
+        let selection = selection.check(id, self.cast, manifest_path)?;
+        if self.binding.models.get(id) != Some(&selection.model) {
+            return Err(Error::InvalidConfiguration(format!(
+                "本地待机清单 {} 的角色 {id} 型号与表情映射不符",
+                manifest_path.display()
+            )));
+        }
+        let frame = IdleFrame::new(
+            selection.eye_x,
+            selection.eye_y,
+            selection.scale,
+            self.timelines.clone(),
+            &self.binding.tracks,
+            manifest_path,
+            id,
+        )?;
+        let entry_value = self.models.get(&selection.model).ok_or_else(|| {
+            Error::InvalidConfiguration(format!(
+                "本地待机清单 {} 缺少型号条目 {}",
+                manifest_path.display(),
+                selection.model
+            ))
+        })?;
+        let meta = Entry::deserialize(entry_value).map_err(|error| {
+            Error::InvalidConfiguration(format!(
+                "本地待机清单 {} 的型号条目 {} 无效: {error}",
+                manifest_path.display(),
+                selection.model
+            ))
+        })?;
+        if meta.character != id || !(40..=96 * MIB).contains(&meta.size) {
+            return Err(Error::InvalidConfiguration(format!(
+                "本地待机清单 {} 的型号 {} 归属或大小无效",
+                manifest_path.display(),
+                selection.model
+            )));
+        }
+        let actor_dir = self.characters_dir.join(id);
+        require_regular_dir(&actor_dir)?;
+        let path = actor_dir.join(format!("{}.psb.gz", selection.model));
+        let gzip = read_regular_file(&path, 32 * MIB)?;
+        let mut psb = flate2::bufread::GzDecoder::new(gzip.as_slice()).take(meta.size + 1);
+        let mut header = [0; 8];
+        psb.read_exact(&mut header).map_err(|error| {
+            Error::InvalidConfiguration(format!(
+                "本地待机模型 {} 解压头部失败: {error}",
+                path.display()
+            ))
+        })?;
+        if !matches!(header, [b'P', b'S', b'B', 0, 3 | 4, 0, 0, 0]) {
+            return Err(Error::InvalidConfiguration(format!(
+                "本地待机模型 {} 不是受支持的 Pure PSB",
+                path.display()
+            )));
+        }
+        let body_len = io::copy(&mut psb, &mut io::sink()).map_err(|error| {
+            Error::InvalidConfiguration(format!(
+                "本地待机模型 {} 解压或校验失败: {error}",
+                path.display()
+            ))
+        })?;
+        if body_len != meta.size - 8 {
+            return Err(Error::InvalidConfiguration(format!(
+                "本地待机模型 {} 解压大小不匹配（实际 {}，清单 {}）",
+                path.display(),
+                body_len + 8,
+                meta.size
+            )));
+        }
+        if !psb.into_inner().into_inner().is_empty() {
+            return Err(Error::InvalidConfiguration(format!(
+                "本地待机模型 {} 包含多余尾部数据",
+                path.display()
+            )));
+        }
+        Ok(Model {
+            frame,
+            gzip: gzip.into(),
+        })
     }
-    let actor_dir = dir.join(id);
-    require_regular_dir(&actor_dir)?;
-    let path = actor_dir.join(format!("{}.psb.gz", selection.model));
-    let gzip = read_regular_file(&path, 32 * MIB)?;
-    let mut psb = flate2::bufread::GzDecoder::new(gzip.as_slice()).take(meta.size + 1);
-    let mut header = [0; 8];
-    psb.read_exact(&mut header).map_err(|error| {
-        Error::InvalidConfiguration(format!(
-            "本地待机模型 {} 解压头部失败: {error}",
-            path.display()
-        ))
-    })?;
-    if !matches!(header, [b'P', b'S', b'B', 0, 3 | 4, 0, 0, 0]) {
-        return Err(Error::InvalidConfiguration(format!(
-            "本地待机模型 {} 不是受支持的 Pure PSB",
-            path.display()
-        )));
-    }
-    let body_len = io::copy(&mut psb, &mut io::sink()).map_err(|error| {
-        Error::InvalidConfiguration(format!(
-            "本地待机模型 {} 解压或校验失败: {error}",
-            path.display()
-        ))
-    })?;
-    if body_len != meta.size - 8 {
-        return Err(Error::InvalidConfiguration(format!(
-            "本地待机模型 {} 解压大小不匹配（实际 {}，清单 {}）",
-            path.display(),
-            body_len + 8,
-            meta.size
-        )));
-    }
-    if !psb.into_inner().into_inner().is_empty() {
-        return Err(Error::InvalidConfiguration(format!(
-            "本地待机模型 {} 包含多余尾部数据",
-            path.display()
-        )));
-    }
-    Ok(Model {
-        frame: IdleFrame {
-            eye_x: selection.eye_x,
-            eye_y: selection.eye_y,
-            scale: selection.scale,
-            timelines: timelines.clone(),
-        },
-        gzip: gzip.into(),
-    })
 }
 
 impl Library {
@@ -396,6 +485,20 @@ impl Library {
             )));
         }
         let timelines = manifest.timelines.check(&manifest_path)?;
+        let binding = cast.expression_tracks.as_ref().ok_or_else(|| {
+            Error::InvalidConfiguration(format!(
+                "立绘清单仅支持静态立绘，不能加载本地待机库 {}",
+                manifest_path.display()
+            ))
+        })?;
+        if binding.tracks[&cast.expressions.neutral] != timelines.main
+            || binding.tracks.values().any(|name| *name == timelines.waiting)
+        {
+            return Err(Error::InvalidConfiguration(format!(
+                "本地待机清单 {} 的 timelines 与表情映射不符",
+                manifest_path.display()
+            )));
+        }
         let max_anchor_y = cast.max_anchor_y();
         let height = cast.canvas.height;
         if manifest.bottom <= max_anchor_y
@@ -434,6 +537,14 @@ impl Library {
                 )));
             }
         }
+        let ctx = SnapshotContext {
+            characters_dir: &characters_dir,
+            manifest_path: &manifest_path,
+            models: &manifest.models,
+            cast,
+            binding,
+            timelines: &timelines,
+        };
         let mut actors = BTreeMap::new();
         for actor in &cast.actors {
             let selection = manifest.idle.remove(&actor.id).ok_or_else(|| {
@@ -443,15 +554,7 @@ impl Library {
                     actor.id
                 ))
             })?;
-            let model = load_actor_model(
-                &characters_dir,
-                &manifest_path,
-                &actor.id,
-                selection,
-                &manifest.models,
-                cast,
-                &timelines,
-            )?;
+            let model = ctx.load_actor(&actor.id, selection)?;
             actors.insert(actor.id.clone(), model);
         }
         Ok(Self {

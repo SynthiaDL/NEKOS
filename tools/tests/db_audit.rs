@@ -743,7 +743,7 @@ fn detects_session_stability_anomalies() {
     let conn = create_current_db(&db_path);
 
     // 3 consecutive cold starts on CLI backend -> session_cold_start_churn
-    for stage in ["writer", "adv_image", "adv_selection"] {
+    for stage in ["writer", "adv_image", "adv_selection", "adv_direction"] {
         for i in 0..3 {
             insert_stage(
                 &conn,

@@ -94,6 +94,85 @@ fn adv_inspection_accepts_only_current_commit_records() {
 }
 
 #[test]
+fn direction_inspection_requires_explicit_consistent_expression_states() {
+    let inspect = |version, value: &Value| {
+        document_payload(
+            "nekos.adv.direction",
+            version,
+            &value.to_string(),
+            Some(1),
+            &|_| None,
+            None,
+        )
+    };
+    let mut current = json!({
+        "status":"directed","viewpoint":"player","input_pages":0,
+        "frames":[{"camera":"normal","cue":"cut","actors":[
+            {"id":"a","x":30,"focus":true,"expression":{"initial":"smile","after":null}},
+            {"id":"b","x":70,"focus":true,"expression":{"initial":"neutral","after":{
+                "phrase":"给你的","target":"surprise_2"
+            }}}
+        ]}]
+    });
+    assert_eq!(
+        inspect(2, &current).unwrap(),
+        (2, current.to_string(), false)
+    );
+    assert!(
+        inspect(1, &current)
+            .unwrap_err()
+            .to_string()
+            .contains("legacy expression")
+    );
+    assert!(
+        inspect(3, &current)
+            .unwrap_err()
+            .to_string()
+            .contains("version")
+    );
+    for (expression, cause) in [
+        (Value::Null, "mixed idle"),
+        (json!({"initial":"smile"}), "initial expression"),
+        (
+            json!({"initial":"../smile","after":null}),
+            "initial expression",
+        ),
+        (
+            json!({"initial":"smile","after":null,"extra":1}),
+            "initial expression",
+        ),
+        (
+            json!({"initial":"smile","after":{"phrase":"你","target":"smile"}}),
+            "triggered expression",
+        ),
+        (
+            json!({"initial":"smile","after":{"phrase":"你 ","target":"neutral"}}),
+            "triggered expression",
+        ),
+        (
+            json!({"initial":"smile","after":{"phrase":"\u{feff}你","target":"neutral"}}),
+            "triggered expression",
+        ),
+        (
+            json!({"initial":"smile","after":{"phrase":"你","target":"!"}}),
+            "triggered expression",
+        ),
+    ] {
+        current["frames"][0]["actors"][1]["expression"] = expression;
+        let err = inspect(2, &current).unwrap_err();
+        assert!(err.to_string().contains(cause), "{err}");
+    }
+    let slot = current["frames"][0]["actors"][1].as_object_mut().unwrap();
+    assert!(slot.remove("expression").is_some());
+    assert!(
+        inspect(2, &current)
+            .unwrap_err()
+            .to_string()
+            .contains("slot")
+    );
+}
+
+#[test]
 fn scenery_checks_version_and_identity_after_parsing() {
     let id = "0193210b-abcd-7001-8000-000000000001";
     let mut scene = json!({

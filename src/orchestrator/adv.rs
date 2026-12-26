@@ -77,6 +77,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             }
             Err(e) => return Err(e),
         };
+        let mut expression_issue = None;
         if let Some((task, result, failure)) = foreground {
             let checked = match result {
                 Ok((value, schema)) => {
@@ -90,20 +91,33 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 }
                 Err(e) => Err(e),
             };
-            if let Err(error) = checked {
-                if failure == Failure::Abort {
-                    return Err(error);
+            match checked {
+                Ok(Some(reason)) => {
+                    trace
+                        .record_validation_stage("adv_expression_validation", &reason)
+                        .await?;
+                    tracing::warn!(%reason, "ADV expressions rejected, retaining camera direction");
+                    expression_issue = Some(reason);
                 }
-                tracing::warn!(%error,"ADV direction unavailable, retaining text and scenery");
-                decision.without_direction();
+                Ok(None) => {}
+                Err(error) if failure == Failure::Abort => return Err(error),
+                Err(error) => {
+                    tracing::warn!(%error,"ADV direction unavailable, retaining text and scenery");
+                    decision.without_direction();
+                }
             }
+        }
+        let mut summary = decision.summary();
+        if let Some(reason) = expression_issue {
+            summary.push_str("\n本轮表情指令未采用，保留分镜。");
+            summary.push_str(&reason);
         }
         trace
             .record_local_stage(
                 LocalDiagnosticStage::AdvDecision,
                 "adv",
                 serde_json::to_string(&serde_json::json!({
-                    "summary":decision.summary(), "track":decision.details()
+                    "summary":summary, "track":decision.details()
                 }))?,
             )
             .await?;

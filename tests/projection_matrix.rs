@@ -8,6 +8,8 @@
 #[path = "support/planning_config.rs"]
 mod planning_config;
 
+#[path = "support/adv_portraits.rs"]
+mod adv_portraits;
 #[path = "support/catalog.rs"]
 mod catalog_fixture;
 use nekos::components::{
@@ -2138,10 +2140,15 @@ fn first_comedy_permission_only_reaches_writer_not_review_or_repetition() {
 fn adv_projects_only_current_pages_viewpoint_start_and_space_catalog() {
     use nekos::components::adv::{Failure, Selection, Settings, Timeline};
     let (_, _, mut story, draft) = rich_fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = catalog_fixture::catalog();
+    let portraits = adv_portraits::install(dir.path(), &catalog);
     let binding = Settings::new("test selection".into(), Failure::Abort)
         .bind(())
+        .unwrap()
+        .with_direction((), "PRIVATE_DIRECTION".into(), Failure::Abort, portraits)
         .unwrap();
-    let timeline = Timeline::new(catalog_fixture::catalog());
+    let timeline = Timeline::new(catalog);
     let request = |story: &StoryContext, input: &str| {
         let turn = TurnContext::new(story, input, "request", "attempt");
         Selection::prepare(&timeline, &turn, &draft, &binding)
@@ -2151,6 +2158,10 @@ fn adv_projects_only_current_pages_viewpoint_start_and_space_catalog() {
     assert!(request(&story, "").is_none());
     story.session.scene_id = Some("la-soleil-sunday".into());
     let req = request(&story, "玩家原话").unwrap();
+    assert_eq!(req.instructions, "test selection");
+    for field in ["expressions", "previous_expressions", "speakers"] {
+        assert!(!req.schema.to_string().contains(field));
+    }
     let ctx = req.logical_context.as_ref().unwrap();
     assert!(ctx.fixed.is_empty() && ctx.history.is_empty());
     assert_eq!(ctx.input.text(), req.input.text());

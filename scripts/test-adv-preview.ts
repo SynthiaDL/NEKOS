@@ -7,10 +7,12 @@ import { bundle as buildWeb } from './build-web.ts'
 import { checkPortraitCatalog } from './adv-portraits.ts'
 import { installPortraits, portraitPack } from '../src/cli/repl/web/frontend/adv/portraits.ts'
 import { historyPage } from '../src/cli/repl/web/frontend/boundary.ts'
+import { readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 
 function portraitFixture() {
   const lens = { anchorY:40, crop:450, maxHeightCqw:120, headroom:'standard', glanceCqw:1.1 }
   return {
+    expressions: {neutral:'still',labels:{still:'平常',cheer:'高兴'}},
     canvas: { width:640, height:900 },
     motion: { enterCqw:3, exitCqw:4, liftCqh:1.2 },
     pair: { chinY:300, clearancePx:80 },
@@ -44,8 +46,23 @@ test('取景由立绘元数据决定，双人共用较高取景和较小宽度�
 test('清单拒绝越界取景、重复身份、错配的站位和未经声明的样式', () => {
   const invalid: [(p: ReturnType<typeof portraitFixture>) => void, RegExp][] = [
     [p=>p.canvas.height=0,/canvas/],
+    [p=>p.expressions.neutral='unknown',/expressions/],
+    [p=>p.expressions.labels.cheer=' ',/labels/],
+    [p=>p.expressions.labels.cheer='\ufeff高兴',/labels/],
+    [p=>p.expressions.labels.cheer='高兴\ufeff',/labels/],
+    [p=>p.expressions.labels.cheer='高\u2028兴',/labels/],
+    [p=>p.expressions.labels.cheer='高\u2029兴',/labels/],
+    [p=>p.expressions.labels.cheer='𠮷'.repeat(129),/labels/],
+    [p=>{ for (let i = 0; i < 63; i++) (p.expressions.labels as Record<string, string>)['e' + i] = '说明' + i },/labels/],
+    [p=>Object.assign(p.expressions.labels,{'bad id':'错误标识'}),/labels/],
     [p=>p.canvas.width=500000,/canvas/],
     [p=>p.actors[0].id='west',/actors.west/],
+    [p=>p.actors[0].name='\ufeff东',/actors/],
+    [p=>p.actors[0].name='\u0085东',/east.name/],
+    [p=>p.actors[0].name='东\x00边',/east.name/],
+    [p=>p.actors[0].name='东\u2028边',/actors/],
+    [p=>p.actors[1].aliases=['西\ufeff'],/actors/],
+    [p=>p.actors[1].aliases=['西\u0085边'],/west.name/],
     [p=>p.actors[1].aliases=['东边'],/west.name/],
     [p=>p.actors[0].nearFrame!.crop=900,/east.nearFrame/],
     [p=>p.actors[0].nearFrame!.crop=0,/crop/],
@@ -65,6 +82,26 @@ test('清单拒绝越界取景、重复身份、错配的站位和未经声明�
     change(data)
     assert.throws(()=>checkPortraitCatalog(data), reason)
   }
+  const maxCatalog = portraitFixture()
+  maxCatalog.expressions.labels.cheer = '𠮷'.repeat(128)
+  for (let i = 0; i < 62; i++) (maxCatalog.expressions.labels as Record<string, string>)['e' + i] = '说明' + i
+  assert.equal(Object.keys(checkPortraitCatalog(maxCatalog).expressions.labels).length, 64)
+})
+
+test('独立预览复核作品的表情及本页锚点，原全身 PNG 无需分镜', () => {
+  installPortraits(checkPortraitCatalog(portraitFixture()))
+  const actor = {id:'east', x:50, focus:true, src:'./assets/east.png'}
+  const scene = {id:'a',turn:1,player:'',speaker:null,silent:false,text:'你好。',motion:'cut',background:null}
+  const read = (page: unknown) => readStory({title:'测试',pages:[page]},'https://localhost/').pages[0]
+  assert.equal(read({...scene,actors:[actor]}).actors[0].expression,null)
+  const shot = (expression: unknown) => ({...scene,camera:'normal',cue:'hold',actors:[{...actor,expression}]})
+  const cue = {initial:'still',after:{phrase:'你好',target:'cheer'}}
+  assert.deepEqual(read(shot(cue)).actors[0].expression,cue)
+  assert.throws(()=>read(shot(undefined)),TypeError)
+  assert.throws(()=>read(shot({...cue,initial:'unknown'})),TypeError)
+  assert.throws(()=>read({...shot(cue),text:'你好，你好。'}),TypeError)
+  assert.throws(()=>read({...shot(cue),silent:true}),TypeError)
+  assert.throws(()=>read({...shot(cue),origin:'body',text:'### 你好'}),TypeError)
 })
 
 test('正式应用仅交付入口、按需阅读器和合并样式，依赖许可随脚本一起嵌入', async () => {
@@ -136,6 +173,9 @@ test('两份发行开局正确绑定早晨和清晨，浏览器仅能读取选�
   for (const [scene,first] of [['la-soleil-friday','living-morning'],['la-soleil-sunday','living-dawn']]) {
     const {server,url}=await preview({scene})
     t.after(()=>server.close())
+    const content=await (await fetch(url+'content.json')).json()
+    assert(!Object.hasOwn(content.portraits,'expressionTracks'))
+    checkPortraitCatalog(content.portraits)
     const data=await (await fetch(url+'story.json')).json()
     assert.equal(data.pages.length,bundle.backgrounds.length)
     assert.equal(data.pages[0].background,'./assets/'+first+'.png')

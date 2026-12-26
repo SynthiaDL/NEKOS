@@ -23,7 +23,13 @@ interface Driver {
   EmotePlayer_SetScale(player: number, scale: number, duration: number, ease: number): void
   EmotePlayer_SetColor(player: number, r: number, g: number, b: number, a: number, duration: number, ease: number): void
   EmotePlayer_SetVariable(player: number, label: string, value: number, duration: number, ease: number): void
+  EmotePlayer_CountMainTimelines(player: number): number
+  EmotePlayer_GetMainTimelineLabelAt(player: number, index: number): string
+  EmotePlayer_GetTimelineTotalFrameCount(player: number, name: string): number
+  EmotePlayer_IsTimelinePlaying(player: number, name: string): number
+  EmotePlayer_IsLoopTimeline(player: number, name: string): number
   EmotePlayer_PlayTimeline(player: number, name: string, flags: number): void
+  EmotePlayer_StopTimeline(player: number, name: string): void
   EmotePlayer_Update(player: number, frames: number): void
   EmotePlayer_DrawToTexture2(player: number, texture: number): void
   EmotePlayer_Finish(player: number): void
@@ -121,7 +127,11 @@ function blitter(gl: WebGLRenderingContext) {
 }
 
 export type IdleTimelines = { main: string, waiting: string }
-export type IdleFrame = { eyeX: number, eyeY: number, scale: number, timelines: IdleTimelines }
+export type IdleFrame = {
+  eyeX: number, eyeY: number, scale: number
+  timelines: IdleTimelines
+  expressions: Record<string, string>
+}
 export type Device = Awaited<ReturnType<typeof createDevice>>
 export type Player = ReturnType<Device['open']>
 
@@ -229,11 +239,34 @@ export async function createDevice(url: string, source: {width: number, height: 
         driver.EmotePlayer_SetMeshDivisionRatio(id, 1)
         for (const channel of 'RGBA') driver.EmotePlayer_SetVariable(id, '_global' + channel, 255, 0, 0)
         driver.EmotePlayer_SetColor(id, .5, .5, .5, 1, 0, 0)
-        driver.EmotePlayer_PlayTimeline(id, frame.timelines.main, 1)
+        const main = new Set<string>()
+        const count = driver.EmotePlayer_CountMainTimelines(id)
+        for (let i = 0; i < count; i++) main.add(driver.EmotePlayer_GetMainTimelineLabelAt(id, i))
+        if (Object.values(frame.expressions).some(name => !main.has(name))) throw Error('表情主轨不存在')
+        // A completed main timeline leaves its pose in place. Deduplicate by
+        // target, never by the SDK's list of currently playing timelines.
+        let current = frame.timelines.main
+        function play(name: string) {
+          driver.EmotePlayer_PlayTimeline(id, name, 1)
+          if (!driver.EmotePlayer_IsTimelinePlaying(id, name) || driver.EmotePlayer_IsLoopTimeline(id, name)) {
+            throw Error('表情主轨不可用')
+          }
+        }
+        play(current)
         driver.EmotePlayer_PlayTimeline(id, frame.timelines.waiting, 3)
+        if (!driver.EmotePlayer_IsTimelinePlaying(id, frame.timelines.waiting)) throw Error('待机差分不可用')
         let pixels = 0
-        return {finish, draw(ms: number) {
+        return {finish, draw(ms: number, expression: string | null, restore: boolean) {
           if (lost || gl.isContextLost()) throw Error('待机绘制失败')
+          const next = expression === null
+            ? frame.timelines.main
+            : Object.hasOwn(frame.expressions, expression) ? frame.expressions[expression] : undefined
+          if (next === undefined || !main.has(next)) throw Error('表情目标不可用')
+          if (next !== current) {
+            driver.EmotePlayer_StopTimeline(id, current)
+            play(next)
+            current = next
+          }
           if (pixels !== canvas.width) {
             target.width = pixels = canvas.width
             target.height = canvas.height
@@ -243,7 +276,11 @@ export async function createDevice(url: string, source: {width: number, height: 
             driver.EmotePlayer_SetCoord(id, (frame.eyeX - source.width / 2) * ratio,
               (frame.eyeY - source.height / 2 - eye * frame.scale) * ratio, 0, 0)
           }
-          driver.EmotePlayer_Update(id, ms * 60 / 1000)
+          // The driver exposes duration only while a named timeline is playing.
+          // Settle restores before drawing, without stopping the waiting loop.
+          const frames = restore && driver.EmotePlayer_IsTimelinePlaying(id, current)
+            ? driver.EmotePlayer_GetTimelineTotalFrameCount(id, current) : ms * 60 / 1000
+          driver.EmotePlayer_Update(id, frames)
           driver.EmotePlayer_DrawToTexture2(id, texture)
           blit(driver.EmoteDevice_GetEmoteTexture2Tex(texture))
           if (lost || gl.isContextLost()) throw Error('待机绘制失败')

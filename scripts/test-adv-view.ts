@@ -1,17 +1,19 @@
 import { idleBottom, installPortraits, maxAnchorY } from '../src/cli/repl/web/frontend/adv/portraits.ts'
-import layoutFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
+import manifestFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
+import { readPortraitManifest } from './adv-portraits.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { pendingLine, replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
-import { type Position, createPlayback, pageAction, pageCue, pageText } from '../src/cli/repl/web/frontend/adv/playback.ts'
+import { type Position, createPlayback, pageCue } from '../src/cli/repl/web/frontend/adv/playback.ts'
+import { pageAction, pageText } from '../src/cli/repl/web/frontend/adv/line.ts'
 import { syncBackgrounds, prepareIdle, prepareStage, releaseImages, renderStage, type StageImages } from '../src/cli/repl/web/frontend/adv/stage.ts'
 import { type Page, actorTracks, frameAt, readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 import { createImagePool } from '../src/cli/repl/web/frontend/adv/images.ts'
 import type { IdleStage } from '../src/cli/repl/web/frontend/adv/idle.ts'
 
 const base = 'http://localhost:3000/reader/'
-const actor = (id: string, x: number) => ({ id, src: './assets/' + id + '.png', x, focus: true })
-const page = (id: string, actors: ReturnType<typeof actor>[]) => ({
+const actor = (id: string, x: number) => ({ id, src: './assets/' + id + '.png', x, focus: true, expression: null })
+const page = (id: string, actors: Page['actors']) => ({
   origin: undefined,
   id, actors, turn: 1, player: '向店员招手', text: '早上好。', silent: false,
   motion: 'cut' as const, speaker: '店员', background: './assets/shop.png'
@@ -26,6 +28,7 @@ function fixture(): { title: string; pages: Page[] } {
   ] }
 }
 
+const { portraits: layoutFixture } = readPortraitManifest(manifestFixture)
 installPortraits(layoutFixture)
 
 test('翻页提示区分同回合、跨回合和全部历史末页，独立预览保留结束语', () => {
@@ -831,6 +834,79 @@ test('生成中的回复只预览第一段，署名和动作与提交后相同�
   }
 })
 
+test('同镜两人按字素进度换脸，补全、回退、重播、书签和溢出都只提交当前目标', t => {
+  const {element} = fakeStage(t)
+  const change = {initial:'neutral',after:{phrase:'给香草的',target:'surprise'}}
+  const rows = replayPages({turns:[{turn:6,input:'',body:'巧克力：*给香草的*👩‍🍳给香草的呀！\n[门响。]',
+    direction:[
+      {camera:'normal',cue:'hold',actors:[
+        {id:'chocola',x:30,focus:true,expression:{initial:'smile',after:null}},
+        {id:'vanilla',x:70,focus:true,expression:change}
+      ]},
+      {camera:'normal',cue:'hold',actors:[
+        {id:'chocola',x:30,focus:true,expression:{initial:'neutral',after:null}},
+        {id:'vanilla',x:70,focus:true,expression:{initial:'surprise',after:null}}
+      ]}
+    ]
+  }]})
+  const {pages} = readStory({title:'饼干',pages:rows},base)
+  let tick!: FrameRequestCallback
+  globalThis.requestAnimationFrame = callback => { tick = callback; return 1 }
+  t.mock.method(performance,'now',()=>0)
+  const sent: Parameters<IdleStage['expression']>[] = []
+  const animation: IdleStage = {
+    actor(_id,img) {return img}, expression(...args) {sent.push(args)},
+    prepare() {}, sync() {}, prune() {}, wake() {}, destroy() {}
+  }
+  const words = {clientHeight:80, scrollHeight:80, scrollTop:0, firstChild:{text:''},
+    replaceChildren(child:{text:string}) { this.firstChild = child }}
+  const surface: Parameters<typeof createPlayback>[2] = {
+    words:words as unknown as HTMLElement, art:element,
+    idleSession:{attach:()=>animation, destroy() {}, preload() {}},
+    speed:()=> 'normal', reduced:()=> false, paused:()=> false, visible:()=> true,
+    showText() {}, onPage() {}, onAuto() {}, onComplete() {}, onOverflow() {}
+  }
+  const reader = createPlayback('饼干', pages, surface)
+  const initial = [['chocola','smile',true],['vanilla','neutral',true]]
+  const settled = [['chocola','smile',true],['vanilla','surprise',true]]
+  reader.start(0)
+  tick(10*47)
+  assert.equal(words.firstChild.text,'（给香草的）👩‍🍳给香草')
+  assert.deepEqual(sent.splice(0),initial)
+  const before = reader.bookmark()
+  tick(12*47)
+  assert.equal(words.firstChild.text,'（给香草的）👩‍🍳给香草的呀')
+  const after = reader.bookmark()
+  reader.advance()
+  assert.deepEqual(sent.splice(0),[['vanilla','surprise',false]])
+  reader.advance()
+  assert.deepEqual(sent.splice(0),[['chocola','neutral',false],['vanilla','surprise',false]])
+  reader.back()
+  assert.deepEqual(sent.splice(0),settled)
+  reader.replay()
+  assert.deepEqual(sent.splice(0),initial)
+  reader.advance()
+  assert.deepEqual(sent.splice(0),[['vanilla','surprise',false]])
+  reader.start(0,before)
+  assert.deepEqual(sent.splice(0),initial)
+  reader.start(0,after)
+  assert.deepEqual(sent.splice(0),settled)
+  reader.start(0,{...before,id:pages[1].id,furthest:pages[1].id},true)
+  assert.equal(reader.bookmark().complete,true)
+  assert.equal(reader.furthest(),1)
+  assert.deepEqual(sent.splice(0),settled)
+  reader.replay()
+  words.scrollHeight = 120
+  tick(47)
+  assert.equal(words.firstChild.text,'（给香草的）👩‍🍳给香草的呀！')
+  assert.deepEqual(sent.splice(0),[...initial,['vanilla','surprise',false]])
+  words.scrollHeight = 80
+  surface.speed = ()=>'instant'
+  reader.replay()
+  assert.deepEqual(sent.splice(0),settled)
+  reader.destroy()
+})
+
 test('回看保留已读范围，载入更早历史恢复位置，收到新回合不打断旧页或暂停', t => {
   const { element } = fakeStage(t)
   let paused = false, current: Position | undefined, more: boolean | undefined
@@ -921,9 +997,7 @@ test('installPortraits 严格校验待机下界，拒绝非整数、越界或过
   }
   assert.equal(idleBottom, 127)
 
-  const custom = structuredClone(layoutFixture) as typeof layoutFixture & {
-    actors: (typeof layoutFixture.actors[number] & { pairFrame?: { anchorY: number, crop: number }, nearFrame?: { anchorY: number, crop: number } })[]
-  }
+  const custom = structuredClone(layoutFixture)
   custom.actors[0].pairFrame = { anchorY: 260, crop: 800 }
   custom.actors[1].nearFrame = { anchorY: 320, crop: 550 }
   assert.equal(maxAnchorY(custom), 320)
@@ -936,7 +1010,7 @@ test('只预热四页内第一组新角色，跳页后更新，不给已在场�
   const seen:string[][]=[]
   const animation: IdleStage = {
     prepare(ids) { seen.push([...ids]) }, actor(_id,img) {return img},
-    sync() {}, prune() {}, wake() {}, destroy() {}
+    sync() {}, prune() {}, wake() {}, destroy() {}, expression() {}
   }
   const pages = [['a'],['a'],['a'],['a'],['a'],['a','b','c'],['d']].map((ids,i) =>
     page(String(i),ids.map((id,k)=>actor(id,20+k*20))))
@@ -975,14 +1049,15 @@ test('renderStage 与 prepareStage 兼容待机图层包装，复用内层图片
       return wrapper as unknown as HTMLElement
     },
     prepare() {},
+    expression() {},
     sync() { syncCalls++ },
     prune() { pruneCalls++ },
     wake() {},
     destroy() {}
   }
 
-  const p1: Page = { ...page('p1', [{ id: 'vanilla', src: '/api/adv/actors/v1/vanilla.png', x: 50, focus: true }]), camera: 'normal', cue: 'cut' }
-  const p2: Page = { ...page('p2', [{ id: 'vanilla', src: '/api/adv/actors/v1/vanilla.png', x: 31, focus: false }]), camera: 'normal', cue: 'hold' }
+  const p1: Page = { ...page('p1', [{ ...actor('vanilla', 50), src: '/api/adv/actors/v1/vanilla.png' }]), camera: 'normal', cue: 'cut' }
+  const p2: Page = { ...page('p2', [{ ...p1.actors[0], x: 31, focus: false }]), camera: 'normal', cue: 'hold' }
   const p3: Page = { ...page('p3', []), camera: 'empty', cue: 'exit' }
 
   // p1 with future p2: vanilla is wrapped and NOT redundantly preloaded for p2
@@ -1003,9 +1078,9 @@ test('renderStage 与 prepareStage 兼容待机图层包装，复用内层图片
 
   // p3 exits vanilla: prune fires only once progress reaches 1 and removes wrapper
   const exitPaint = renderStage(element, p2, p3, preload, mockIdle)
-  assert.equal(syncCalls, 3)
   assert.equal(actorCalls[2][2], true)
   exitPaint(0.5)
+  assert.equal(syncCalls, 3)
   assert.equal(pruneCalls, 0)
   assert.equal(art.children.includes(firstWrapper as unknown as typeof art.children[number]), true)
   exitPaint(1)

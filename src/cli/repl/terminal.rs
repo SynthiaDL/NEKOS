@@ -565,7 +565,7 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
                     )?
                 )?;
             } else if let Some(track) = track {
-                writeln!(out, "[ADV 背景] {}", track.summary())?;
+                writeln!(out, "[ADV 演出] {}", track.summary())?;
                 for (title, predicted, status) in images {
                     writeln!(
                         out,
@@ -575,7 +575,7 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
                     )?;
                 }
             } else {
-                writeln!(out, "[ADV 背景] 当前提交没有换景记录")?;
+                writeln!(out, "[ADV 演出] 当前提交没有演出记录")?;
             }
         }
         Event::DebugOptions { options, json } => {
@@ -818,7 +818,7 @@ fn print_stage_detail(
     if let Some(kind) = LocalDiagnosticKind::parse(&stage.stage) {
         match kind {
             LocalDiagnosticKind::AdvDecision => {
-                writeln!(out, "[ADV 背景判定]")?;
+                writeln!(out, "[ADV 演出]")?;
                 if let Ok(data) = serde_json::from_str::<serde_json::Value>(&stage.output)
                     && let Some(summary) = data["summary"].as_str()
                 {
@@ -1665,7 +1665,7 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             writeln!(out, "  本地动态待机可用 {} 人", d.idle_actors)?;
             writeln!(
                 out,
-                "  立绘分镜 {}:{}，与判景并行，失败时{}",
+                "  立绘分镜 {}:{}，与判景并行，失败时{}。同次请求安排表情，表情语义无效时保留镜头",
                 d.binding.backend,
                 d.binding.model,
                 match d.failure {

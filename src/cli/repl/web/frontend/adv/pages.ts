@@ -1,15 +1,7 @@
 import type { Page } from './story.ts'
 import { pageId, paragraphs } from './paragraphs.ts'
-import { dialogue } from '../format.ts'
+import { bodyLine, inputLine } from './line.ts'
 import { type Direction, stageFor } from './direction.ts'
-
-// Only an explicit name in this saved line identifies its speaker. The current
-// session character may have changed since the turn was committed.
-function inputLine(line: string) {
-  const named = /^\s*([\p{L}][\p{L}\p{M}\p{N}·・.'’ -]{0,63}?)\s*[：:]\s*(\S.*)$/u.exec(line)
-  const speech = named && !named[2].startsWith('//')
-  return {origin: 'input' as const, silent: false, speaker: speech ? named[1] : null, text: speech ? named[2] : line}
-}
 
 // No page ID, turn number, or stage assets exist until the host commits.
 export function pendingLine(input: string | undefined) {
@@ -40,7 +32,7 @@ export function replayPages(history: {
     }
     for (const [i, line] of paragraphs(body).entries()) {
       pages.push({
-        id: pageId(turn, 'body', i), turn, player: '', origin: 'body', ...dialogue(line), silent: false,
+        id: pageId(turn, 'body', i), turn, player: '', ...bodyLine(line),
         ...scene()
       })
     }

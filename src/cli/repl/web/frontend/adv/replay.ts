@@ -13,5 +13,6 @@ export function mountReplay(root: HTMLElement, history: HistoryPage, title: stri
   const initialIndex = saved >= 0
     ? Math.max(0, saved - (start.previous ? 1 : 0))
     : pages.findIndex(p => p.turn === pages.at(-1)!.turn)
-  return mountAdv(root, { title, pages }, { ...options, initialIndex, bookmark: start.bookmark, log: start.log })
+  return mountAdv(root, { title, pages }, { ...options, initialIndex, bookmark: start.bookmark,
+    initialSettled: start.previous && saved > 0, log: start.log })
 }

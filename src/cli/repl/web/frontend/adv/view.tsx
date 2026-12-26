@@ -9,7 +9,8 @@ import { HistoryEntry, HistoryHeading } from './History.tsx'
 import historyStyles from './History.module.css'
 import { ReadingHelp } from './ReadingHelp.tsx'
 import { pendingLine } from './pages.ts'
-import { createPlayback, pageAction, pageCue, pageText, type Bookmark, type Playback, type Position, type Speed } from './playback.ts'
+import { createPlayback, pageCue, type Bookmark, type Playback, type Position, type Speed } from './playback.ts'
+import { pageAction, pageText } from './line.ts'
 import { readStory, type Page } from './story.ts'
 import type { IdleSession } from './idle.ts'
 import type { ImagePool } from './images.ts'
@@ -20,6 +21,7 @@ export type Options = {
   idleSession?: IdleSession
   initialIndex?: number
   initialReply?: boolean
+  initialSettled?: boolean
   bookmark?: Bookmark
   log?: {distance: number}
   speed?: Speed
@@ -416,7 +418,7 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
   try {
     if (options.images) player.syncBackgrounds(options.images.state)
     if (options.initialReply && pages[index].origin === 'input') player.goTo(index)
-    else player.start(index, options.bookmark)
+    else player.start(index, options.bookmark, options.initialSettled)
     observer.observe(words)
     observer.observe(art)
     root.dataset.ready = 'yes'

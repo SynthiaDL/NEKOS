@@ -1,4 +1,67 @@
 {
+  "expressions": {
+    "neutral": "neutral",
+    "labels": {
+      "neutral": "平常，恢复本人惯常神情",
+      "smile": "微笑，睁眼、嘴角上扬",
+      "faint_smile": "浅笑，眼睑微降、轻微歪头",
+      "closed_smile": "闭眼笑，眉形舒展，真心高兴",
+      "frown": "皱眉不满，压眉、嘴角向下",
+      "challenge": "睁眼质问，略低头",
+      "glare": "眯眼瞪人，眉间收紧",
+      "sad": "轻微失落，眉尾下垂",
+      "hurt": "垂眼委屈，半合眼、撇嘴",
+      "closed_sad": "闭眼难过，眉尾下垂",
+      "chuckle": "睁眼轻笑",
+      "tease": "眯眼笑，带打趣意味",
+      "tilted_smile": "歪头笑，眉形舒展",
+      "blush": "正面脸红",
+      "shy": "脸红避视，半垂眼看向一侧",
+      "flustered": "羞恼，脸红、皱眉",
+      "surprise": "睁眼吃惊，眼睛明显睁大、嘴形小",
+      "delight": "惊喜，睁大眼、抬眉、嘴角上扬",
+      "shock": "惊愕，睁大眼、嘴角下压",
+      "uneasy": "为难移目，歪头看向一侧",
+      "embarrassed": "闭眼羞窘，低头、泛红、撇嘴",
+      "wry_smile": "闭眼苦笑，眉头上提、眉尾下垂，勉强带笑"
+    }
+  },
+  "expressionTracks": {
+    "models": {
+      "chocola": "chocola-maid",
+      "vanilla": "vanilla-maid",
+      "azuki": "azuki-maid",
+      "cinnamon": "cinnamon-maid",
+      "maple": "maple-maid",
+      "coconut": "coconut-maid",
+      "fraise": "fraise-maid-a",
+      "shigure": "shigure-maid-a"
+    },
+    "tracks": {
+      "neutral": "平常",
+      "smile": "喜ぶ00",
+      "faint_smile": "喜ぶ01",
+      "closed_smile": "喜ぶ02",
+      "frown": "怒る00",
+      "challenge": "怒る01",
+      "glare": "怒る02",
+      "sad": "哀しい00",
+      "hurt": "哀しい01",
+      "closed_sad": "哀しい02",
+      "chuckle": "楽しい00",
+      "tease": "楽しい01",
+      "tilted_smile": "楽しい02",
+      "blush": "頬染め00",
+      "shy": "頬染め01",
+      "flustered": "頬染め02",
+      "surprise": "驚き00",
+      "delight": "驚き01",
+      "shock": "驚き02",
+      "uneasy": "困る00",
+      "embarrassed": "困る01",
+      "wry_smile": "困る02"
+    }
+  },
   "canvas": {
     "width": 2400,
     "height": 3600

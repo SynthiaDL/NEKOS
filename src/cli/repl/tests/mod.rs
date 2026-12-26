@@ -1663,7 +1663,7 @@ fn debug_state_and_config_and_planning_render_details() {
         "伏笔回收: 写手直接切入，退避阶梯=[3, 6, 12]",
         "ADV 背景判定已启用，绑定 adv_backend:adv_model，失败时保留正文并使用中性底色",
         "  本地动态待机可用 8 人",
-        "  立绘分镜 dir_backend:dir_model，与判景并行，失败时保留背景和正文",
+        "  立绘分镜 dir_backend:dir_model，与判景并行，失败时保留背景和正文。同次请求安排表情，表情语义无效时保留镜头",
     ] {
         assert!(
             config_str.contains(expected),
@@ -3889,6 +3889,226 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
         expr_fallback.contains("\"task_id\": \"broken\""),
         "{expr_fallback}"
     );
+
+    // 6. AdvDecision + adv_expression_validation: normal, degraded Chinese summary, and fallback
+    let adv_ok = render_single(
+        "adv_decision",
+        serde_json::json!({
+            "summary": "共 2 页，起图 living-morning，换景 1 次，第 2 页 → shop-day。立绘入镜 1/2 页，近景 0 页，短语触发表情 1 次",
+            "track": {"status": "selected"}
+        })
+        .to_string(),
+    );
+    assert!(
+        adv_ok.contains("[ADV 演出]") && adv_ok.contains("短语触发表情 1 次"),
+        "{adv_ok}"
+    );
+    assert!(!adv_ok.contains("\"track\""), "{adv_ok}");
+
+    let adv_degraded = render_single(
+        "adv_decision",
+        serde_json::json!({
+            "summary": "共 1 页，起图 living-morning，换景 0 次。立绘入镜 1/1 页，近景 0 页，短语触发表情 0 次\n本轮表情指令未采用，保留分镜。第 1 页表情短语不存在或不唯一",
+            "track": {"status": "selected"}
+        })
+        .to_string(),
+    );
+    assert!(
+        adv_degraded.contains("[ADV 演出]")
+            && adv_degraded.contains("本轮表情指令未采用，保留分镜。")
+            && adv_degraded.contains("第 1 页表情短语不存在或不唯一"),
+        "{adv_degraded}"
+    );
+    let adv_fallback = render_single("adv_decision", r#"{"unexpected":true}"#.into());
+    assert!(
+        adv_fallback.contains("[ADV 演出]") && adv_fallback.contains("\"unexpected\": true"),
+        "{adv_fallback}"
+    );
+
+    let expr_validation = render_single(
+        "adv_expression_validation",
+        "第 1 页表情演员不在镜内".into(),
+    );
+    assert!(
+        expr_validation.contains("adv_expression_validation")
+            && expr_validation.contains("第 1 页表情演员不在镜内"),
+        "{expr_validation}"
+    );
+}
+
+#[tokio::test]
+async fn debug_adv_and_attempt_render_expression_summaries_and_degradation() {
+    use nekos::components::adv::{Failure, Settings};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[derive(Clone)]
+    struct AdvExprClient(Arc<AtomicUsize>);
+    impl nekos_inference::types::StructuredClient for AdvExprClient {
+        fn model_name(&self) -> &'static str {
+            "offline"
+        }
+        fn backend_name(&self) -> &'static str {
+            "offline"
+        }
+        fn complete(
+            &self,
+            request: nekos_inference::types::StructuredRequest,
+        ) -> nekos_inference::types::CacheFuture<
+            '_,
+            nekos_inference::types::ModelOutput<serde_json::Value>,
+        > {
+            Box::pin(async move {
+                let props = &request.schema["properties"];
+                let value = if request.name == "adv_direction" {
+                    let turn = self.0.fetch_add(1, Ordering::SeqCst);
+                    if turn == 0 {
+                        serde_json::json!({
+                            "edits": [{"p": 1, "op": "cut", "who": ["香草", "巧克力"]}],
+                            "expressions": [
+                                {"p": 1, "who": "香草", "target": "smile", "phrase": null},
+                                {"p": 1, "who": "巧克力", "target": "surprise", "phrase": "给巧克力的"}
+                            ]
+                        })
+                    } else {
+                        serde_json::json!({
+                            "edits": [{"p": 1, "op": "near", "who": ["香草"]}],
+                            "expressions": [
+                                {"p": 1, "who": "香草", "target": "sad", "phrase": "不存在的短语"}
+                            ]
+                        })
+                    }
+                } else if props.get("changes").is_some() {
+                    serde_json::json!({"changes": []})
+                } else if props.get("narrative").is_some() {
+                    serde_json::json!({
+                        "narrative": "香草：*点头*欢迎回来，这盒饼干是给巧克力的。"
+                    })
+                } else if props.get("elapsed_minutes").is_some() {
+                    serde_json::json!({"review": "通过", "requires_revision": false, "elapsed_minutes": 1})
+                } else {
+                    serde_json::json!({"review": "通过", "requires_revision": false})
+                };
+                Ok(nekos_inference::types::ModelOutput {
+                    value,
+                    usage: Usage::ZERO,
+                    metrics: nekos_inference::types::ModelMetrics::default(),
+                    input: None,
+                    context: (),
+                })
+            })
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = crate::catalog_fixture::catalog();
+    let client = AdvExprClient(Arc::new(AtomicUsize::new(0)));
+    let binding = Settings::new("fixture adv".into(), Failure::Abort)
+        .bind(Box::new(client.clone()) as Box<dyn nekos_inference::types::StructuredClient>)
+        .unwrap()
+        .with_direction(
+            Box::new(client.clone()),
+            "fixture direction".into(),
+            Failure::Abort,
+            adv_portraits::install(&dir.path().join("cast"), &catalog),
+        )
+        .unwrap();
+    let runtime = fixture_runtime(
+        &dir.path().join("db"),
+        None,
+        client,
+        catalog,
+        Some(binding),
+    )
+    .await;
+    let scenes = dir.path().join("scenes");
+    std::fs::create_dir(&scenes).unwrap();
+    std::fs::write(
+        scenes.join("opening.toml"),
+        "version = 2\nid = \"la-soleil-friday\"\ntitle = \"演出调试回归\"\ninitial_time = \"2026-09-04T08:00:00+09:00\"\ncontext = \"[清晨的客厅。]\"\n",
+    )
+    .unwrap();
+    let mut executor = super::execute::Executor::new(&runtime, "嘉祥", scenes)
+        .await
+        .unwrap();
+
+    let render_cmd = |exec: &super::result::Execution| -> String {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        super::terminal::render(exec, &mut out, &mut err).unwrap();
+        assert!(
+            exec.failure.is_none(),
+            "unexpected failure: {}",
+            String::from_utf8_lossy(&err)
+        );
+        String::from_utf8(out).unwrap()
+    };
+
+    render_cmd(
+        &executor
+            .execute(Command::parse(":session new la-soleil-friday").unwrap())
+            .await,
+    );
+    let empty_adv = render_cmd(&executor.execute(Command::parse(":debug adv").unwrap()).await);
+    assert!(
+        empty_adv.contains("[ADV 演出] 当前提交没有演出记录"),
+        "{empty_adv}"
+    );
+
+    // Turn 1: valid camera + phrase-triggered expression
+    render_cmd(&executor.execute(Command::parse(":continue").unwrap()).await);
+    let adv_turn1 = render_cmd(&executor.execute(Command::parse(":debug adv").unwrap()).await);
+    assert!(
+        adv_turn1.contains("[ADV 演出]")
+            && adv_turn1.contains("立绘入镜 1/1 页，近景 0 页，短语触发表情 1 次"),
+        "{adv_turn1}"
+    );
+    let adv_turn1_json = render_cmd(
+        &executor
+            .execute(Command::parse(":debug adv json").unwrap())
+            .await,
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&adv_turn1_json).unwrap();
+    assert_eq!(
+        parsed["track"]["direction"]["frames"][0]["actors"][1]["expression"],
+        serde_json::json!({"initial": "neutral", "after": {"phrase": "给巧克力的", "target": "surprise"}})
+    );
+    let attempt_turn1 = render_cmd(
+        &executor
+            .execute(Command::parse(":debug attempt").unwrap())
+            .await,
+    );
+    assert!(
+        attempt_turn1.contains("[ADV 演出]") && attempt_turn1.contains("短语触发表情 1 次"),
+        "{attempt_turn1}"
+    );
+    assert!(
+        !attempt_turn1.contains("adv_expression_validation"),
+        "{attempt_turn1}"
+    );
+
+    // Turn 2: valid camera (near) + invalid semantic expression -> degraded gracefully
+    render_cmd(&executor.execute(Command::parse(":continue").unwrap()).await);
+    let adv_turn2 = render_cmd(&executor.execute(Command::parse(":debug adv").unwrap()).await);
+    assert!(
+        adv_turn2.contains("[ADV 演出]")
+            && adv_turn2.contains("立绘入镜 1/1 页，近景 1 页，短语触发表情 0 次"),
+        "{adv_turn2}"
+    );
+    let attempt_turn2 = render_cmd(
+        &executor
+            .execute(Command::parse(":debug attempt").unwrap())
+            .await,
+    );
+    assert!(
+        attempt_turn2.contains("local:adv_expression_validation")
+            && attempt_turn2.contains("第 1 页表情短语不存在或不唯一")
+            && attempt_turn2.contains("[ADV 演出]")
+            && attempt_turn2.contains("本轮表情指令未采用，保留分镜。第 1 页表情短语不存在或不唯一"),
+        "{attempt_turn2}"
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -3911,7 +4131,14 @@ impl nekos_inference::types::StructuredClient for WebModel {
             let props = &request.schema["properties"];
             let value = if request.name == "adv_direction" {
                 let data: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
-                serde_json::json!({"edits":[{"p":data["pages"].as_array().unwrap().len(),"op":"cut","who":["香草"]}]})
+                let p = data["pages"].as_array().unwrap().len();
+                serde_json::json!({
+                    "edits":[{"p":p,"op":"cut","who":["香草","巧克力"]}],
+                    "expressions":[
+                        {"p":p,"who":"香草","target":"closed_smile","phrase":null},
+                        {"p":p,"who":"巧克力","target":"surprise","phrase":"给巧克力的"}
+                    ]
+                })
             } else if props.get("changes").is_some() {
                 let data: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
                 if data["start"] == "living-morning" {
@@ -3932,7 +4159,7 @@ impl nekos_inference::types::StructuredClient for WebModel {
             } else if props.get("options").is_some() {
                 serde_json::json!({"options":[{"input":"嘉祥：看看茶具。","note":null}]})
             } else if props.get("narrative").is_some() {
-                serde_json::json!({"narrative":"[门铃响了。]\n\n香草：*点头*欢迎回来。"})
+                serde_json::json!({"narrative":"[门铃响了。]\n\n香草：*点头*欢迎回来。先别包最小的那盒，里面的饼干是给巧克力的。"})
             } else if props.get("elapsed_minutes").is_some() {
                 serde_json::json!({"review":"通过","requires_revision":false,"elapsed_minutes":1})
             } else {

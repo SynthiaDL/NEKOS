@@ -5,10 +5,49 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { crc32, deflateRawSync } from 'node:zlib'
 import {
-  readModelZip, safeId, validateBottom, validateIdleFrame, validateTimelines, writeLibraryFile,
+  readModelZip, safeId, validateBottom, validateIdleFrame, validateIdleFrameHeader, validateTimelines, writeLibraryFile,
   type CastMetrics
 } from './import-emote.ts'
 import { prepareDriver } from './emote-driver.ts'
+import { readPortraitManifest } from './adv-portraits.ts'
+import fixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
+
+test('表情主轨仅对已核对的型号可用，公开清单只带语义词表', () => {
+  const {portraits, binding} = readPortraitManifest(fixture)
+  assert(binding)
+  const {tracks, models} = binding
+  assert.equal(readPortraitManifest({...fixture, expressionTracks:null}).binding, null)
+  assert.throws(() => readPortraitManifest(portraits), /缺少立绘表情映射/)
+  assert.throws(
+    () => readPortraitManifest(Object.assign(Object.create({ expressionTracks: null }), portraits)),
+    /缺少立绘表情映射/
+  )
+  assert.equal(models.chocola, 'chocola-test')
+  assert.equal(tracks[portraits.expressions.neutral], '通常_待機')
+  assert.equal(tracks.smile, '笑み')
+  assert.equal(portraits.expressions.labels.smile, '微笑')
+  assert(!('expressionTracks' in portraits))
+  const invalid: ((p: typeof fixture) => void)[] = [
+    p => p.expressions.neutral = 'unknown',
+    p => p.expressions.labels.smile = '   ',
+    p => p.expressions.labels.smile = '\ufeff微笑',
+    p => p.expressions.labels.smile = '微笑\ufeff',
+    p => p.expressions.labels.smile = '𠮷'.repeat(129),
+    p => p.expressionTracks.models.chocola = 'vanilla-test',
+    p => p.expressionTracks.models.chocola = 'chocola-../sample',
+    p => p.expressionTracks.tracks.smile = '通常_待機',
+    p => p.expressionTracks.tracks.smile = '\ufeff笑み',
+    p => p.expressionTracks.tracks.smile = '笑み\ufeff',
+    p => p.expressionTracks.tracks.smile = 'a'.repeat(129),
+    p => Reflect.deleteProperty(p.expressionTracks.tracks, 'sad'),
+    p => Object.assign(p.expressionTracks.tracks, {unknown:'a'}),
+  ]
+  for (const change of invalid) {
+    const data = structuredClone(fixture)
+    change(data)
+    assert.throws(() => readPortraitManifest(data), /立绘/)
+  }
+})
 
 test('安装前按实际输出字节检查压缩型号、驱动和 UTF-8 清单，越界不写入', t => {
   const dir = mkdtempSync(join(tmpdir(), 'nekos-emote-test-'))
@@ -99,6 +138,8 @@ test('校验待机时间轴名称与字段边界', () => {
     { main: '', waiting: 'loop' },
     { main: ' 平常', waiting: 'loop' },
     { main: '平常 ', waiting: 'loop' },
+    { main: '\ufeff平常', waiting: 'loop' },
+    { main: '平常\ufeff', waiting: 'loop' },
     { main: '   ', waiting: 'loop' },
     { main: 'a'.repeat(129), waiting: 'loop' },
     { main: '平常', waiting: 'あ'.repeat(129) },
@@ -190,4 +231,51 @@ test('校验待机定位映射与型号归属边界', () => {
   ]) {
     assert.throws(() => validateIdleFrame('chocola', bad, models, canvas))
   }
+})
+
+test('导入前按 ASCII 转义后的 x-nekos-idle-frame 字节预算校验响应头上限', () => {
+  const timelines = { main: '通常_待機', waiting: '目パチ🐱' }
+  const header = validateIdleFrameHeader(
+    'chocola',
+    { eyeX: 600, eyeY: 400, scale: 1.2 },
+    timelines,
+    { smile: '笑み', neutral: '通常_待機' },
+  )
+  assert.match(header, /^[\x20-\x7e]+$/)
+  assert(header.includes('"eyeX":600.0,"eyeY":400.0,"scale":1.2'))
+  assert(header.includes('\\u901a\\u5e38'))
+  assert(header.includes('\\ud83d\\udc31'))
+  assert(header.indexOf('"neutral"') < header.indexOf('"smile"'))
+
+  const tracks: Record<string, string> = { neutral: '通常_待機' }
+  for (let i = 0; i < 60; i++) {
+    const id = 'e' + String(i).padStart(2, '0')
+    tracks[id] = 't' + String(i).padStart(2, '0') + '_' + 'a'.repeat(120)
+  }
+  const baseHeader = validateIdleFrameHeader(
+    'chocola',
+    { eyeX: 600, eyeY: 400, scale: 1.2 },
+    { main: '通常_待機', waiting: 'loop' },
+    tracks,
+  )
+  const pad = 8192 - Buffer.byteLength(baseHeader, 'utf8')
+  assert(pad > 12 && pad <= 128)
+  tracks.pad = 'p'.repeat(pad - ',"pad":""'.length)
+  const exact = validateIdleFrameHeader(
+    'chocola',
+    { eyeX: 600, eyeY: 400, scale: 1.2 },
+    { main: '通常_待機', waiting: 'loop' },
+    tracks,
+  )
+  assert.equal(Buffer.byteLength(exact, 'utf8'), 8192)
+  tracks.pad += 'p'
+  assert.throws(
+    () => validateIdleFrameHeader(
+      'chocola',
+      { eyeX: 600, eyeY: 400, scale: 1.2 },
+      { main: '通常_待機', waiting: 'loop' },
+      tracks,
+    ),
+    /8193 > 8192/,
+  )
 })

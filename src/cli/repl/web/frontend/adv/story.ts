@@ -1,5 +1,5 @@
 // All external story data and asset references enter here.
-import { framing } from './direction.ts'
+import { framing, readExpression } from './direction.ts'
 function requireField(ok: unknown, field: string): asserts ok {
   if (!ok) throw new TypeError('无效的故事字段 ' + field)
 }
@@ -51,15 +51,19 @@ export function readStory(input: unknown, base: string) {
     const background = p.background === null ? null : imageUrl(p.background, base)
     requireField(Array.isArray(p.actors), 'actors')
     const ids = new Set<string>()
+    const directed = 'camera' in p || 'cue' in p
     const actors = p.actors.map((value: unknown) => {
       const actor = record(value)
       const id = uniqueId(actor?.id, ids, 'actor.id')
       const { x, focus } = actor
       requireField(typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= 100, 'actor.x')
       requireField(typeof focus === 'boolean', 'actor.focus')
-      return { id, src: imageUrl(actor.src, base), x, focus }
+      // Original full-canvas PNG previews do not require a director.
+      const expression = !directed && !('expression' in actor) ? null :
+        readExpression(actor.expression, {origin, speaker, silent, text})
+      return { id, src: imageUrl(actor.src, base), x, focus, expression }
     })
-    const shot = 'camera' in p || 'cue' in p ? framing(p.camera, p.cue, actors) : undefined
+    const shot = directed ? framing(p.camera, p.cue, actors) : undefined
     return { id, turn, player, speaker, text, silent, motion, background, actors, origin, ...shot } as const
   })
   return { title, pages }

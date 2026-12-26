@@ -1,12 +1,15 @@
 import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
-import layoutFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
+import manifestFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
+import { readPortraitManifest } from './adv-portraits.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { commandResult, historyPage, snapshot } from '../src/cli/repl/web/frontend/boundary.ts'
+import { readExpression } from '../src/cli/repl/web/frontend/adv/direction.ts'
+import { bodyLine, inputLine, reactionText } from '../src/cli/repl/web/frontend/adv/line.ts'
 import { replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
 import { readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 
-installPortraits(layoutFixture)
+installPortraits(readPortraitManifest(manifestFixture).portraits)
 
 test('全量预载只接受内置背景清单，拒绝重复和私图地址', () => {
   const page = {before: 0, opening: null, openingTime: null, openingBackground: null, turns: []}
@@ -18,7 +21,7 @@ test('全量预载只接受内置背景清单，拒绝重复和私图地址', ()
 })
 
 test('立绘按实际分页落位，保留画外署名，禁止越界、错位和无效焦点', () => {
-  const both = [{id:'chocola',x:30,focus:false},{id:'vanilla',x:70,focus:true}]
+  const both = [{id:'chocola',x:30,focus:false,expression:null},{id:'vanilla',x:70,focus:true,expression:null}]
   const cut = {camera:'normal',cue:'cut',actors:both}
   const history = (direction: unknown) => historyPage({before:5,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[
     {turn:6,time:'10:10',input:'早',body:'[厨房里\n有声音。]\n红豆：*隔门*好啦！',backgrounds:null,direction}
@@ -39,7 +42,7 @@ test('立绘按实际分页落位，保留画外署名，禁止越界、错位�
 
 test('多人合影经过历史及预览边界，保留八人顺序，切回双人仍能读旧站位', () => {
   const cast = ['shigure','azuki','maple','chocola','vanilla','coconut','cinnamon','fraise']
-    .map((id, i) => ({ id, x: 8 + 12*i, focus: true }))
+    .map((id, i) => ({ id, x: 8 + 12*i, focus: true, expression: null }))
   const group = (n: number) => ({camera:'group',cue:'cut',actors:cast.slice(0,n)})
   const oldPair = {camera:'normal',cue:'cut',actors:[{...cast[3],x:30},{...cast[4],x:70}]}
   const shots = [group(5),group(6),group(7),group(8),oldPair]
@@ -54,6 +57,34 @@ test('多人合影经过历史及预览边界，保留八人顺序，切回双�
     {...group(8),camera:'normal'}, {...group(8),camera:'near'}, group(2),
     {...group(8),actors:[...cast,{...cast[0],x:99}]}
   ]) assert.throws(() => history([...shots.slice(0,3),invalid,oldPair]),TypeError)
+})
+
+test('窗口首轮自带表情，短语只匹配本页实际文字，拒绝署名、动作、歧义和陌生目标', () => {
+  const frame = (expression: unknown) => ({
+    camera:'normal', cue:'hold', actors:[{id:'chocola',x:50,focus:true,expression}]
+  })
+  const cue = (phrase:string, target = 'surprise') => ({initial:'neutral', after:{phrase,target}})
+  const phrases = ['早安', '开门', '给香草的', '到了。', '好呀', '再会']
+  const frames = phrases.map(phrase => frame(cue(phrase)))
+  const history = (direction: unknown) => historyPage({
+    before:12, opening:null, openingTime:null, openingBackground:null, assets:{backgrounds:[],portraits:true},
+    turns:[{turn:13,time:'10:00',input:'店长: 早安！\n[开门]',backgrounds:null,direction,
+      body:'巧克力：*放下给香草的盒子*饼干是给香草的！\n[门铃响了。\n她到了。]\n好好好呀\n再会。'}]
+  },13)
+  const pages = readStory({title:'窗口首轮',pages:replayPages(history(frames))},'https://localhost/').pages
+  assert.deepEqual(pages.map(p=>p.actors[0].expression),phrases.map(phrase=>cue(phrase)))
+  const reject = (index:number, value:unknown) => assert.throws(
+    () => history(frames.with(index, frame(value))), TypeError)
+  reject(0, cue('店长'))
+  reject(1, cue('[开门]'))
+  reject(2, cue('巧克力'))
+  reject(2, cue('放下'))
+  reject(2, cue('到了。'))
+  reject(3, cue('到了。]'))
+  reject(4, cue('好好'))
+  for (const value of [null, undefined, {}, {initial:'neutral'}, {initial:'constructor',after:null},
+    cue(''), cue('再会 '), cue('再会','__proto__'), cue('再会','neutral'), {...cue('再会'),track:'hidden'},
+    {initial:'neutral', after:{phrase:'再会',target:'smile',offset:1}}]) reject(5, value)
 })
 
 const empty = {version: 'first', last: {notice: null}, active: null, session: null,
@@ -169,6 +200,50 @@ test('判景和 Web 对空行、换行、跨段旁白与未闭合方括号使用
   const {paragraphs} = await import('../src/cli/repl/web/frontend/adv/paragraphs.ts')
   const cases = JSON.parse(await readFile(new URL('../tests/fixtures/adv-pages.json',import.meta.url),'utf8'))
   for (const [raw, pages] of cases) assert.deepEqual(paragraphs(raw), pages)
+})
+
+test('立绘表情与 Web 读者对署名和短语锚点使用同一跨语言边界样本', async () => {
+  const {readFile} = await import('node:fs/promises')
+  type Case = {origin: 'input' | 'body', line: string, speaker: string | null, anchor: string, accept: string[], reject: string[]}
+  const cases: Case[] = JSON.parse(await readFile(new URL('../tests/fixtures/adv-expression-anchors.json',import.meta.url),'utf8'))
+  assert(cases.some(c => c.origin === 'input') && cases.some(c => c.origin === 'body'))
+  for (const sample of cases) {
+    const parsed = sample.origin === 'input' ? inputLine(sample.line) : bodyLine(sample.line)
+    assert.equal(parsed.speaker, sample.speaker, sample.line)
+    assert.equal(reactionText(parsed), sample.anchor, sample.line)
+    const runHistory = (phrase: string) => historyPage({
+      before: 0, opening: null, openingTime: null, openingBackground: null,
+      assets: {backgrounds: [], portraits: true},
+      turns: [{
+        turn: 1, time: '10:00',
+        input: sample.origin === 'input' ? sample.line : '',
+        body: sample.origin === 'body' ? sample.line : '续。',
+        backgrounds: null,
+        direction: sample.origin === 'input'
+          ? [
+              {camera: 'normal', cue: 'hold', actors: [{id: 'vanilla', x: 50, focus: true, expression: {initial: 'neutral', after: {phrase, target: 'smile'}}}]},
+              {camera: 'empty', cue: 'cut', actors: []}
+            ]
+          : [{camera: 'normal', cue: 'hold', actors: [{id: 'vanilla', x: 50, focus: true, expression: {initial: 'neutral', after: {phrase, target: 'smile'}}}]}]
+      }]
+    }, 1)
+    for (const phrase of sample.accept) {
+      assert.deepEqual(
+        readExpression({initial: 'neutral', after: {phrase, target: 'smile'}}, parsed),
+        {initial: 'neutral', after: {phrase, target: 'smile'}},
+        `${sample.line} -> ${phrase}`
+      )
+      assert(runHistory(phrase).turns.length === 1, `${sample.line} -> ${phrase}`)
+    }
+    for (const phrase of sample.reject) {
+      assert.throws(
+        () => readExpression({initial: 'neutral', after: {phrase, target: 'smile'}}, parsed),
+        TypeError,
+        `${sample.line} !-> ${phrase}`
+      )
+      assert.throws(() => runHistory(phrase), TypeError, `${sample.line} !-> ${phrase}`)
+    }
+  }
 })
 
 test('跨历史窗口逐页取图，未知地点清空背景，拒绝路径越界和错位', async () => {

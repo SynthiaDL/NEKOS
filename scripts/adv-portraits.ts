@@ -2,6 +2,7 @@
 // Keep the schema compiler out of the browser bundle.
 import { Ajv, type AnySchema } from 'ajv'
 import type { PortraitCatalog } from '../src/cli/repl/web/frontend/adv/portraits.ts'
+import { isTimelineName } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
 
 function object(properties: Record<string, AnySchema>, required = Object.keys(properties)) {
   return { type: 'object', properties, required, additionalProperties: false }
@@ -24,7 +25,12 @@ const actor = object({
   pairFrame: object(crop), nearFrame: object(crop), pairLeftPositions: positions, pairMaxHeightCqw: positive
 }, ['id', 'name', 'aliases', 'groupLayer'])
 const ajv = new Ajv({ strict: true })
+const expressionId = {type: 'string', pattern: '^[a-z][a-z0-9_]{0,63}$'}
 const valid = ajv.compile<PortraitCatalog>(object({
+  expressions: object({
+    neutral: expressionId,
+    labels: {type: 'object', propertyNames: expressionId, additionalProperties: label}
+  }),
   canvas: object({ width: dimension, height: dimension }),
   motion: object({ enterCqw: positive, exitCqw: positive, liftCqh: positive }),
   pair: object({ chinY: integer, clearancePx: positive }),
@@ -34,12 +40,22 @@ const valid = ajv.compile<PortraitCatalog>(object({
   actors: { type: 'array', items: actor }
 }))
 
+const MAX_EXPRESSIONS = 64
+const MAX_EXPRESSION_LABEL_CHARS = 128
+
 export function checkPortraitCatalog(input: unknown) {
   if (!valid(input)) throw new TypeError('立绘清单 ' + ajv.errorsText(valid.errors))
   const { canvas, pair, headroom, lenses, layouts, actors } = input
   function require(ok: boolean, field: string) {
     if (!ok) throw new TypeError('立绘清单 ' + field)
   }
+  const {neutral, labels: descriptions} = input.expressions
+  const entries = Object.values(descriptions)
+  require(entries.length <= MAX_EXPRESSIONS, 'expressions.labels')
+  require(Object.hasOwn(descriptions, neutral), 'expressions.neutral')
+  require(entries.every(text => text.trim() === text &&
+    Array.from(text).length <= MAX_EXPRESSION_LABEL_CHARS &&
+    !/[\p{Cc}\p{Cs}]/u.test(text)), 'expressions.labels')
   // Match the decoded image budget at the PNG boundary.
   require(canvas.width * canvas.height * 4 <= 64 * 1024 * 1024, 'canvas')
   require(layouts.length <= actors.length, 'layouts')
@@ -68,7 +84,7 @@ export function checkPortraitCatalog(input: unknown) {
     require(!ids.has(a.id), 'actors.' + a.id)
     ids.add(a.id)
     for (const name of [a.name, ...a.aliases]) {
-      require(!labels.has(name), 'actors.' + a.id + '.name')
+      require(!/[\p{Cc}\p{Cs}]/u.test(name) && !labels.has(name), 'actors.' + a.id + '.name')
       labels.add(name)
     }
     if (a.pairLeftPositions) checkPositions(a.pairLeftPositions, 2, a.id + '.pairLeftPositions')
@@ -81,4 +97,29 @@ export function checkPortraitCatalog(input: unknown) {
     }
   }
   return input
+}
+
+type ExpressionTracks = {models: Record<string, string>, tracks: Record<string, string>}
+const validTracks = ajv.compile<ExpressionTracks>(object({
+  models: {type: 'object', additionalProperties: {type: 'string', maxLength: 100, pattern: '^[a-z]+(?:-[a-z0-9]+)+$'}},
+  tracks: {type: 'object', additionalProperties: {type: 'string'}}
+}))
+
+// Only the public projection goes to /content.json, including in standalone previews.
+export function readPortraitManifest(input: unknown) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || !Object.hasOwn(input, 'expressionTracks')) {
+    throw Error('缺少立绘表情映射')
+  }
+  const {expressionTracks, ...layout} = input as Record<string, unknown>
+  const portraits = checkPortraitCatalog(layout)
+  if (expressionTracks === null) return {portraits, binding: null}
+  if (!validTracks(expressionTracks)) throw Error('立绘表情映射 ' + ajv.errorsText(validTracks.errors))
+  const {models, tracks} = expressionTracks
+  const labels = Object.keys(portraits.expressions.labels)
+  if (Object.keys(models).length !== portraits.actors.length ||
+      portraits.actors.some(({id}) => !Object.hasOwn(models, id) || !models[id].startsWith(id + '-')) ||
+      Object.keys(tracks).length !== labels.length ||
+      labels.some(id => !Object.hasOwn(tracks, id) || !isTimelineName(tracks[id])) ||
+      new Set(Object.values(tracks)).size !== labels.length) throw Error('立绘清单型号或表情主轨映射无效')
+  return {portraits, binding: expressionTracks}
 }

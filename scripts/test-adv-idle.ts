@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict'
 import { gzipSync } from 'node:zlib'
 import test, { type TestContext } from 'node:test'
-import layoutFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with { type: 'json' }
+import manifestFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with { type: 'json' }
+import { readPortraitManifest } from './adv-portraits.ts'
 import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
 import { createIdleSession, readFrame, type DeviceFactory, type IdleFrame } from '../src/cli/repl/web/frontend/adv/idle.ts'
 import { createDevice, prepareDriver, type Device } from '../src/cli/repl/web/frontend/adv/emote.ts'
+
+const { portraits: layoutFixture } = readPortraitManifest(manifestFixture)
 
 const base = 'http://localhost:3000/'
 const validFrame: IdleFrame = {
   eyeX: 600,
   eyeY: 716,
   scale: 1.33,
-  timelines: { main: '平常', waiting: '差分用_waiting_loop' }
+  timelines: { main: '平常', waiting: '差分用_waiting_loop' },
+  expressions: {neutral: '平常', smile: 'joy', surprise: 'surprised', sad: 'down'}
 }
 
 installPortraits(layoutFixture)
@@ -143,22 +147,31 @@ async function flushAsync() {
 }
 
 test('readFrame 校验命名 JSON 字段范围与时间轴名称，拒绝旧数组和非法控制字符', () => {
-  const asciiHeader = '{"eyeX":600,"eyeY":716,"scale":1.33,"timelines":{"main":"\\u5e73\\u5e38","waiting":"\\u5dee\\u5206\\u7528_waiting_loop"}}'
+  const asciiHeader = psbResponse().headers.get('x-nekos-idle-frame')
   assert.deepEqual(readFrame(asciiHeader), validFrame)
 
   const edge: IdleFrame = {
     eyeX: 1200,
     eyeY: 1800,
     scale: 20,
-    timelines: { main: 'a'.repeat(128), waiting: 'b' }
+    timelines: { main: 'a'.repeat(128), waiting: 'b' },
+    expressions: {...validFrame.expressions, neutral: 'a'.repeat(128)}
   }
   assert.deepEqual(readFrame(JSON.stringify(edge)), edge)
-  const extended = {...validFrame, timelines: {main: '𠮷'.repeat(128), waiting: 'loop'}}
+  const extended = {...validFrame, timelines: {main: '𠮷'.repeat(128), waiting: 'loop'},
+    expressions: {...validFrame.expressions, neutral: '𠮷'.repeat(128)}}
   assert.deepEqual(readFrame(JSON.stringify(extended)), extended)
   assert.deepEqual(
     readFrame(JSON.stringify({ ...validFrame, scale: 0.01 })),
     { ...validFrame, scale: 0.01 }
   )
+  const serialized = JSON.stringify(validFrame)
+  const exactBudget = ' '.repeat(8192 - Buffer.byteLength(serialized, 'utf8')) + serialized
+  assert.equal(Buffer.byteLength(exactBudget, 'utf8'), 8192)
+  assert.deepEqual(readFrame(exactBudget), validFrame)
+  const multiByteOver = JSON.stringify({ ...validFrame, pad: '汉'.repeat(3000) })
+  assert(multiByteOver.length < 8192 && Buffer.byteLength(multiByteOver, 'utf8') > 8192)
+  assert.throws(() => readFrame(multiByteOver), TypeError)
 
   const invalidHeaders: (string | null)[] = [
     null,
@@ -181,6 +194,14 @@ test('readFrame 校验命名 JSON 字段范围与时间轴名称，拒绝旧数�
     JSON.stringify({ ...validFrame, scale: -1 }),
     JSON.stringify({ eyeX: 600, eyeY: 716, scale: 1 }),
     JSON.stringify({ ...validFrame, timelines: null }),
+    JSON.stringify({ ...validFrame, expressions: undefined }),
+    JSON.stringify({ ...validFrame, expressions: {neutral: '平常'} }),
+    JSON.stringify({ ...validFrame, expressions: {...validFrame.expressions, extra: 'x'} }),
+    JSON.stringify({ ...validFrame, expressions: {...validFrame.expressions, neutral: 'wrong'} }),
+    JSON.stringify({ ...validFrame, expressions: {...validFrame.expressions, smile: 'a\nb'} }),
+    JSON.stringify({ ...validFrame, expressions: {...validFrame.expressions, smile: validFrame.timelines.waiting} }),
+    JSON.stringify({ ...validFrame, expressions: {...validFrame.expressions, smile: validFrame.expressions.sad} }),
+    JSON.stringify({ ...validFrame, expressions: {...validFrame.expressions, smile: undefined, wrong: 'a'} }),
     JSON.stringify({ ...validFrame, timelines: ['平常', 'waiting'] }),
     JSON.stringify({ ...validFrame, timelines: { main: '平常' } }),
     JSON.stringify({ ...validFrame, timelines: { waiting: 'w' } }),
@@ -188,7 +209,12 @@ test('readFrame 校验命名 JSON 字段范围与时间轴名称，拒绝旧数�
     JSON.stringify({ ...validFrame, timelines: { main: '   ', waiting: 'w' } }),
     JSON.stringify({ ...validFrame, timelines: { main: ' 平常', waiting: 'w' } }),
     JSON.stringify({ ...validFrame, timelines: { main: '平常 ', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { main: '\ufeff平常', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { main: '平常\ufeff', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, expressions: { ...validFrame.expressions, smile: '\ufeffjoy' } }),
+    JSON.stringify({ ...validFrame, expressions: { ...validFrame.expressions, smile: 'joy\ufeff' } }),
     JSON.stringify({ ...validFrame, timelines: { main: 'a'.repeat(129), waiting: 'w' } }),
+    ' '.repeat(8193 - Buffer.byteLength(serialized, 'utf8')) + serialized,
     JSON.stringify({ ...validFrame, timelines: { main: '𠮷'.repeat(129), waiting: 'w' } }),
     JSON.stringify({ ...validFrame, timelines: { main: '\u0085', waiting: 'w' } }),
     JSON.stringify({ ...validFrame, timelines: { main: '\ud800', waiting: 'w' } }),
@@ -318,11 +344,14 @@ test('触屏挂载合批后优先下载全部同屏及即将入镜角色，驱�
   // First device attempt fails while vanilla is awaiting it, so vanilla keeps
   // her valid gzip archive and reopens on retry without a second network
   // download. Corrupt gzip for coconut discards the archive so retry fetches again.
+  const inflate = t.mock.method(Response.prototype, 'arrayBuffer')
   requests[0].finish(new Response(new Uint8Array(gzipSync(validPsb())), {headers: psbResponse().headers}))
   requests[1].finish(new Response(new Uint8Array([1, 2, 3, 4]), {headers: psbResponse().headers}))
-  await flushAsync()
+  // The gzip worker may take more than a fixed number of event-loop turns.
+  await t.waitFor(() => assert.equal(inflate.mock.callCount(), 2))
+  await Promise.allSettled(inflate.mock.calls.map(call => call.result))
   firstDevice.reject(Error('transient device failure'))
-  await flushAsync()
+  await t.waitFor(() => assert.equal(requests.length, 4))
   assert.equal(opened, 0)
 
   const beforeRetry = requests.filter(r => r.url.endsWith('/vanilla.psb.gz')).length
@@ -335,14 +364,12 @@ test('触屏挂载合批后优先下载全部同屏及即将入镜角色，驱�
   for (const pending of requests.slice(2)) {
     pending.finish(new Response(new Uint8Array(gzipSync(validPsb())), {headers: psbResponse().headers}))
   }
-  await flushAsync()
+  await t.waitFor(() => assert.equal(requests.filter(r => r.url.endsWith('/coconut.psb.gz')).length, 2))
   const coconutRetry = requests.filter(r => r.url.endsWith('/coconut.psb.gz'))
-  assert.equal(coconutRetry.length, 2)
   coconutRetry[1].finish(new Response(new Uint8Array(gzipSync(validPsb())), {headers: psbResponse().headers}))
-  await flushAsync()
+  await t.waitFor(() => assert.equal(opened, 3))
 
   assert.equal(requests.filter(r => r.url.endsWith('/vanilla.psb.gz')).length, 1)
-  assert.equal(opened, 3)
   session.destroy()
 })
 
@@ -678,7 +705,7 @@ test('actor 仅包装授权地址、跨页复用图层、区分退场显隐并�
   assert.equal(draws.get('vanilla'), 1)
   assert.equal(vanillaLayer.children[1].hidden, false)
 
-  // Exiting actor whose canvas is ALREADY visible continues drawing during exit
+  // An exiting actor keeps its visible frame while the layer travels off screen.
   assert.equal(stage.actor('vanilla', vanillaImg as unknown as HTMLImageElement, true), vanillaLayer)
   // Exiting actor whose canvas is STILL hidden is suppressed so it does not pop in mid-exit
   const chocolaImg = env.makeImage('chocola')
@@ -687,7 +714,8 @@ test('actor 仅包装授权地址、跨页复用图层、区分退场显隐并�
   stage.sync()
   assert.equal(draws.get('vanilla'), 1)
   env.tick(performance.now() + 50)
-  assert.equal(draws.get('vanilla'), 2)
+  assert.equal(draws.get('vanilla'), 1)
+  assert.equal(vanillaLayer.children[1].hidden, false)
   assert.equal(draws.get('chocola') ?? 0, 0)
   assert.equal(chocolaLayer.children[1].hidden, true)
   assert.equal(chocolaImg.style.visibility, '')
@@ -705,11 +733,74 @@ test('actor 仅包装授权地址、跨页复用图层、区分退场显隐并�
   session.destroy()
 })
 
+test('两人目标独立，晚到模型只恢复当前分支，退场重入和回放不沿用旧画布', async t => {
+  const env = setupEnv(t)
+  const late = Promise.withResolvers<Response>()
+  const draws: [number, string | null, boolean][] = []
+  let opened = 0
+  t.mock.method(globalThis, 'fetch', async (url: string) => url.endsWith('vanilla.psb') ? late.promise : psbResponse())
+  const session = createIdleSession(1600, () => false, async () => ({
+    resize() {}, destroy() {},
+    open() {
+      const player = ++opened
+      return { finish() {}, draw(_ms, target, restore) { draws.push([player, target, restore]) } }
+    }
+  }))
+  session.preload(['vanilla', 'chocola'])
+  await flushAsync()
+  assert.equal(opened, 1)
+  function show(stage: ReturnType<typeof session.attach>, id: string) {
+    const img = env.makeImage(id) as unknown as HTMLImageElement
+    const layer = stage.actor(id, img, false) as unknown as FakeElement
+    env.art.append(layer)
+    return layer
+  }
+  const old = session.attach(env.artEl)
+  show(old, 'vanilla')
+  old.expression('vanilla', 'sad', false)
+  old.sync()
+  const stage = session.attach(env.artEl)
+  show(stage, 'chocola')
+  const first = show(stage, 'vanilla')
+  stage.expression('vanilla', 'neutral', false)
+  stage.expression('chocola', 'smile', false)
+  stage.sync()
+  assert.deepEqual(draws, [[1, 'smile', true]])
+  stage.expression('vanilla', 'surprise', false)
+  old.expression('vanilla', 'sad', true)
+  old.sync()
+  late.resolve(psbResponse())
+  await flushAsync()
+  const now = performance.now()
+  env.tick(now + 100)
+  assert.deepEqual(draws.slice(-2), [[1, 'smile', false], [2, 'surprise', true]])
+  stage.expression('chocola', 'sad', false)
+  env.tick(now + 200)
+  assert.deepEqual(draws.slice(-2), [[1, 'sad', false], [2, 'surprise', false]])
+  first.remove()
+  stage.prune()
+  const next = show(stage, 'vanilla')
+  assert.equal(next.children[1].hidden, true)
+  stage.expression('vanilla', 'smile', false)
+  stage.sync()
+  assert.deepEqual(draws.at(-1), [2, 'smile', true])
+  assert.equal(next.children[1].hidden, false)
+  stage.expression('vanilla', null, true)
+  stage.sync()
+  assert.deepEqual(draws.at(-1), [2, null, true])
+  assert.equal(opened, 2)
+  session.destroy()
+})
+
 test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 draw 不调用 gl.getError', async t => {
   let lost = false
   let loseContextCalls = 0
   let getErrorCalls = 0
   const timelines: [string, number][] = []
+  const stopped: string[] = []
+  const playing = new Set<string>()
+  const updates: number[] = []
+  const names = ['base_idle', 'joy', 'surprised', 'down']
   const memoryAttempts: number[] = []
   const canvasListeners = new Map<string, ((event: Event) => void)[]>()
 
@@ -798,8 +889,26 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
         EmotePlayer_SetScale() {},
         EmotePlayer_SetColor() {},
         EmotePlayer_SetVariable() {},
-        EmotePlayer_PlayTimeline(_id: number, name: string, flags: number) { timelines.push([name, flags]) },
-        EmotePlayer_Update() {},
+        EmotePlayer_CountMainTimelines() { return names.length },
+        EmotePlayer_GetMainTimelineLabelAt(_id: number, i: number) { return names[i] },
+        EmotePlayer_IsTimelinePlaying(_id: number, name: string) { return playing.has(name) ? 1 : 0 },
+        EmotePlayer_IsLoopTimeline(_id: number, name: string) { return name === 'blink_loop' ? 1 : 0 },
+        EmotePlayer_GetTimelineTotalFrameCount(_id: number, name: string) {
+          assert(playing.has(name))
+          return 31
+        },
+        EmotePlayer_PlayTimeline(_id: number, name: string, flags: number) {
+          timelines.push([name, flags])
+          playing.add(name)
+        },
+        EmotePlayer_StopTimeline(_id: number, name: string) {
+          stopped.push(name)
+          playing.delete(name)
+        },
+        EmotePlayer_Update(_id: number, frames: number) {
+          updates.push(frames)
+          if (frames >= 31) for (const name of names) playing.delete(name)
+        },
         EmotePlayer_DrawToTexture2() {},
         EmotePlayer_Finish() {}
       }
@@ -873,18 +982,45 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
     eyeX: 500,
     eyeY: 600,
     scale: 1.2,
-    timelines: { main: 'base_idle', waiting: 'blink_loop' }
+    timelines: { main: 'base_idle', waiting: 'blink_loop' },
+    expressions: {...validFrame.expressions, neutral: 'base_idle'}
   }
   device.resize(512)
+  assert.throws(() => device.open(validPsb(), {
+    ...customFrame, expressions: {...customFrame.expressions, sad: 'missing'}
+  }, target), /表情主轨不存在/)
+  names.push('blink_loop')
+  assert.throws(() => device.open(validPsb(), {
+    ...customFrame, timelines: { main: 'blink_loop', waiting: 'other_loop' },
+    expressions: {...customFrame.expressions, neutral: 'blink_loop'}
+  }, target), /表情主轨不可用/)
+  names.pop()
+  timelines.length = 0
+  playing.clear()
   const player = device.open(validPsb(), customFrame, target)
   assert.deepEqual(timelines, [['base_idle', 1], ['blink_loop', 3]])
 
   // Hot-path draw must not call gl.getError()
   const errorsBeforeDraw = getErrorCalls
-  player.draw(16)
-  player.draw(33)
+  player.draw(16, 'smile', false)
+  player.draw(33, 'smile', false)
   assert.equal(getErrorCalls, errorsBeforeDraw)
   assert.equal(drawImageCalls.length, 2)
+  assert.deepEqual(updates, [.96, 1.98])
+  // Settle a transition in flight, then hold its last pose without restarting.
+  player.draw(0, 'smile', true)
+  assert(!playing.has('joy'))
+  player.draw(33, 'smile', false)
+  player.draw(0, 'surprise', true)
+  player.draw(0, null, true)
+  player.draw(16, 'neutral', false)
+  assert.deepEqual(updates.slice(2), [31, 1.98, 31, 31, .96])
+  assert.deepEqual(stopped, ['base_idle', 'joy', 'surprised'])
+  assert.deepEqual(timelines, [['base_idle', 1], ['blink_loop', 3], ['joy', 1], ['surprised', 1], ['base_idle', 1]])
+  assert.deepEqual([...playing], ['blink_loop'])
+  for (const bad of ['unknown', 'toString', 'constructor', '__proto__']) {
+    assert.throws(() => player.draw(0, bad, false), /表情目标不可用/)
+  }
 
   // webglcontextlost immediately prevents further draws
   let prevented = false
@@ -892,7 +1028,7 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
     listener({ preventDefault() { prevented = true } } as unknown as Event)
   }
   assert.equal(prevented, true)
-  assert.throws(() => player.draw(16), /待机绘制失败/)
+  assert.throws(() => player.draw(16, 'smile', false), /待机绘制失败/)
 
   player.finish()
   device.destroy()

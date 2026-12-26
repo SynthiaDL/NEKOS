@@ -1,9 +1,6 @@
 {
   "bottom": 2600,
-  "timelines": {
-    "main": "平常",
-    "waiting": "差分用_waiting_loop"
-  },
+  "waiting": "差分用_waiting_loop",
   "idle": {
     "chocola": {
       "model": "chocola-maid",

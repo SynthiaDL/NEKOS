@@ -228,17 +228,26 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
         dir.path(),
         vec![json!({"changes":[]}); 3],
         vec![
-            json!({"edits":[{"p":2,"op":"cut","who":["巧克力","香草"]},{"p":3,"op":"look","who":["香草"]}]}),
-            json!({"edits":[{"p":1,"op":"out","who":["香草"]}]}),
-            json!({"edits":[{"p":1,"op":"near","who":["香草"]}]}),
+            json!({
+                "edits":[{"p":2,"op":"cut","who":["巧克力","香草"]},{"p":3,"op":"look","who":["香草"]}],
+                "expressions":[
+                    {"p":4,"who":"巧克力","target":"smile","phrase":null},
+                    {"p":4,"who":"香草","target":"surprise","phrase":"给香草的"}
+                ]
+            }),
+            json!({
+                "edits":[{"p":1,"op":"out","who":["巧克力"]}],
+                "expressions":[{"p":1,"who":"香草","target":"sad","phrase":null}]
+            }),
+            json!({"edits":[{"p":1,"op":"near","who":["香草"]}],"expressions":[]}),
         ],
         Failure::Abort,
         None,
     );
     let writer = FakeWriter::new(
         [
-            "[巧克力和香草站在一起。]\n红豆：*从门外喊*早。\n巧克力：*笑*早！",
-            "[香草走了。]",
+            "[巧克力和香草站在一起。]\n红豆：*从门外喊*早。\n巧克力：*笑*这盒饼干🍪是给香草的！",
+            "[巧克力走了。]",
             "香草：*问*嗯？",
         ]
         .map(|s| Ok(draft(s)))
@@ -267,10 +276,18 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     assert_eq!(frames[0]["actors"], json!([]));
     assert_eq!(
         frames[2]["actors"][1],
-        json!({"id":"vanilla","x":69,"focus":true})
+        json!({"id":"vanilla","x":69,"focus":true,"expression":{"initial":"neutral","after":null}})
     );
     assert_eq!(frames[2]["actors"][0]["focus"], false);
-    assert_eq!(frames[3]["actors"], frames[1]["actors"]);
+    assert_eq!(
+        frames[3]["actors"],
+        json!([
+            {"id":"chocola","x":31,"focus":true,"expression":{"initial":"smile","after":null}},
+            {"id":"vanilla","x":69,"focus":true,"expression":{
+                "initial":"neutral","after":{"target":"surprise","phrase":"给香草的"}
+            }}
+        ])
+    );
     assert_eq!(frames[3]["cue"], "hold");
     let stages = db
         .stages(&db.attempts(&id).await.unwrap()[0].id)
@@ -280,7 +297,13 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     let input: Value = serde_json::from_str(stage.input.as_ref().unwrap()).unwrap();
     assert_eq!(input["pages"][0], json!([1, "早"]));
     assert_eq!(input["input_pages"], 1);
-    assert_eq!(input.as_object().unwrap().len(), 6);
+    assert_eq!(input["speakers"], json!([null, null, "红豆", "巧克力"]));
+    assert_eq!(input["previous_expressions"], json!({}));
+    assert_eq!(
+        input["expressions"],
+        json!({"neutral":"neutral","labels":{"neutral":"平常","smile":"微笑","surprise":"惊讶","sad":"难过"}})
+    );
+    assert_eq!(input.as_object().unwrap().len(), 9);
     assert_eq!(
         (
             stage.duration_ms,
@@ -298,6 +321,9 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
         first.turn_id
     );
     let other = runtime.run_turn(&id, "", "two").await.unwrap();
+    let root = runtime.session_snapshot(&id).await.unwrap();
+    let changed = json!(root.adv.get(&other.turn_id).unwrap().frames());
+    assert_eq!(changed[0]["actors"][0]["expression"]["initial"], "sad");
     let fork = sessions::fork_at_validating_planning(&db, &id, Some(&first.turn_id))
         .await
         .unwrap();
@@ -306,6 +332,10 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     assert!(branch.adv.get(&other.turn_id).is_none());
     let frames = json!(branch.adv.get(&new.turn_id).unwrap().frames());
     assert_eq!(frames[0]["camera"], "near");
+    assert_eq!(
+        frames[0]["actors"][0]["expression"],
+        json!({"initial":"surprise","after":null})
+    );
     let stages = db
         .stages(&db.attempts(&fork.id).await.unwrap()[0].id)
         .await
@@ -313,11 +343,116 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     let req = stages.iter().find(|s| s.stage == "adv_direction").unwrap();
     let data: Value = serde_json::from_str(req.input.as_ref().unwrap()).unwrap();
     assert_eq!(data["previous"], json!(["巧克力", "香草"]));
+    assert_eq!(
+        data["previous_expressions"],
+        json!({"巧克力":"smile","香草":"surprise"})
+    );
+    assert_eq!(data["pages"], json!([[1, "香草：*问*嗯？"]]));
+    assert!(!data.to_string().contains("给香草的"));
+    for stage in stages.iter().filter(|s| s.stage != "adv_direction") {
+        let input = stage.input.as_deref().unwrap_or_default();
+        assert!(!input.contains("previous_expressions"), "{}", stage.stage);
+    }
     assert_eq!(calls.load(Ordering::SeqCst), 3);
     drop(runtime);
     drop(db);
     let report = nekos_storage_migrate::audit(dir.path().join("world.sqlite3")).unwrap();
     assert!(report.issues.is_empty(), "{report:?}");
+}
+
+#[tokio::test]
+async fn invalid_expressions_keep_shots_but_room_and_viewpoint_reset_faces() {
+    let (dir, db) = database().await;
+    let id = create(&db).await;
+    let cut = json!({"p":1,"op":"cut","who":["巧克力"]});
+    let (binding, calls) = binding(
+        dir.path(),
+        vec![
+            json!({"changes":[]}),
+            json!({"changes":[{"page":1,"background":"living-dawn"}]}),
+            json!({"changes":[{"page":1,"background":"shop-day"}]}),
+            json!({"changes":[]}),
+        ],
+        vec![
+            json!({"edits":[cut],"expressions":[{"p":1,"who":"巧克力","target":"smile","phrase":null}]}),
+            json!({
+                "edits":[{"p":1,"op":"near","who":["巧克力"]}],
+                "expressions":[
+                    {"p":1,"who":"巧克力","target":"surprise","phrase":null},
+                    {"p":1,"who":"香草","target":"sad","phrase":null}
+                ]
+            }),
+            json!({"edits":[cut],"expressions":[{"p":1,"who":"巧克力","target":"sad","phrase":"欢迎回来"}]}),
+            json!({"edits":[cut],"expressions":[]}),
+        ],
+        Failure::Abort,
+        None,
+    );
+    let runtime = fixture_runtime_with_adv(
+        db.clone(),
+        FakeWriter::successful(4),
+        FakeReviewClient::passing(4),
+        isolated_turn_prompts(),
+        Some(binding),
+    )
+    .unwrap();
+    runtime.run_turn(&id, "", "start").await.unwrap();
+    let invalid = runtime.run_turn(&id, "", "invalid").await.unwrap();
+    let moved = runtime.run_turn(&id, "", "move").await.unwrap();
+    let mut active = runtime.open_foreground(&id).unwrap();
+    runtime
+        .set_foreground_player(&mut active, "香草")
+        .await
+        .unwrap();
+    let switched = runtime
+        .run_turn_in(&mut active, "", "switch", &|_| {}, None)
+        .await
+        .unwrap()
+        .turn;
+    let snapshot = runtime.session_snapshot(&id).await.unwrap();
+    let track = snapshot.adv.get(&invalid.turn_id).unwrap();
+    assert_eq!(track.backgrounds().unwrap(), [Some("/adv/living-dawn.png")]);
+    let frames = json!(track.frames());
+    assert_eq!(frames[0]["camera"], "near");
+    assert_eq!(
+        frames[0]["actors"][0]["expression"],
+        json!({"initial":"smile","after":null})
+    );
+    let frames = json!(snapshot.adv.get(&moved.turn_id).unwrap().frames());
+    assert_eq!(
+        frames[0]["actors"][0]["expression"],
+        json!({
+            "initial":"neutral","after":{"phrase":"欢迎回来","target":"sad"}
+        })
+    );
+    let frames = json!(snapshot.adv.get(&switched.turn_id).unwrap().frames());
+    assert_eq!(
+        frames[0]["actors"][0]["expression"],
+        json!({"initial":"neutral","after":null})
+    );
+
+    let attempts = db.attempts(&id).await.unwrap();
+    let attempt = |name: &str| &attempts.iter().find(|a| a.request_id == name).unwrap().id;
+    let stages = db.stages(attempt("invalid")).await.unwrap();
+    assert!(
+        stages
+            .iter()
+            .any(|s| s.stage == "adv_expression_validation" && s.output.contains("表情"))
+    );
+    assert!(
+        stages
+            .iter()
+            .any(|s| s.stage == "adv_decision" && s.output.contains("表情指令未采用"))
+    );
+    assert!(!stages.iter().any(|s| s.stage == "adv_direction_validation"));
+    let stages = db.stages(attempt("switch")).await.unwrap();
+    let req = stages.iter().find(|s| s.stage == "adv_direction").unwrap();
+    let input: Value = serde_json::from_str(req.input.as_ref().unwrap()).unwrap();
+    assert_eq!(input["viewpoint"], "香草");
+    assert_eq!(input["previous"], json!([]));
+    assert_eq!(input["previous_expressions"], json!({}));
+    assert!(!input["actors"].as_array().unwrap().contains(&json!("香草")));
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
 }
 
 #[tokio::test]
@@ -327,7 +462,7 @@ async fn bad_direction_cannot_erase_valid_background_and_cancellation_never_comm
     let (bad, _) = binding(
         dir.path(),
         vec![json!({"changes":[{"page":1,"background":"shop-day"}]})],
-        vec![json!({"edits":[{"p":33,"op":"in","who":["红豆"]}]})],
+        vec![json!({"edits":[{"p":33,"op":"in","who":["红豆"]}],"expressions":[]})],
         Failure::Neutral,
         None,
     );
@@ -363,7 +498,7 @@ async fn bad_direction_cannot_erase_valid_background_and_cancellation_never_comm
     let (strict, _) = binding(
         dir.path(),
         vec![json!({"changes":[]})],
-        vec![json!({"edits":[{"p":1,"op":"lift","who":["红豆"]}]})],
+        vec![json!({"edits":[{"p":1,"op":"lift","who":["红豆"]}],"expressions":[]})],
         Failure::Abort,
         None,
     );

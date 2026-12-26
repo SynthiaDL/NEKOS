@@ -13,8 +13,11 @@ use nekos_inference::types::{CallInput, CallOptions, StructuredRequest};
 
 // Mirrors the Web reader's paragraphs, including JS whitespace, CRLF and
 // unfinished bracketed narration. The speaker markup stays in the model input.
+fn space(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+}
+
 fn paragraphs(text: &str) -> Vec<String> {
-    let space = |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
     let mut pages = vec![];
     let mut block = vec![];
     for line in text.split("\r\n").flat_map(|part| part.split('\n')) {
@@ -35,10 +38,10 @@ fn paragraphs(text: &str) -> Vec<String> {
     pages
 }
 
-fn turn_pages(input: &str, draft: &CheckedTurnDraft) -> (usize, Vec<String>) {
+fn turn_pages(input: &str, narrative: &str) -> (usize, Vec<String>) {
     let mut pages = paragraphs(input);
     let input_pages = pages.len();
-    pages.extend(paragraphs(&draft.narrative));
+    pages.extend(paragraphs(narrative));
     (input_pages, pages)
 }
 
@@ -62,7 +65,7 @@ impl<'a> Selection<'a> {
         let Some(start) = timeline.start(turn.context, painting.is_some()) else {
             return Ok(None);
         };
-        let (input_pages, pages) = turn_pages(turn.input, draft);
+        let (input_pages, pages) = turn_pages(turn.input, &draft.narrative);
         let mut payload = serde_json::json!({
             "catalog": timeline.assets.images(), "start": start, "viewpoint": turn.context.session.player_character,
             "input_pages": input_pages, "pages": pages,

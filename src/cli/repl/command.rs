@@ -185,7 +185,7 @@ enum DebugCommand {
     Config,
     /// 查看当前会话物理后端会话状态
     Lanes,
-    /// 查看当前提交的 ADV 背景与立绘分镜
+    /// 查看当前提交的 ADV 背景、立绘分镜与表情
     Adv {
         #[command(subcommand)]
         action: Option<DebugJsonCommand>,

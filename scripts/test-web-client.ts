@@ -1,12 +1,13 @@
 import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
-import layoutFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
+import manifestFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
+import { readPortraitManifest } from './adv-portraits.ts'
 import test, {type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
 import { createEffect, createRoot, flush } from 'solid-js'
 import { isServer } from '@solidjs/web'
 import { createClient, type Change } from '../src/cli/repl/web/frontend/client.ts'
 
-installPortraits(layoutFixture)
+installPortraits(readPortraitManifest(manifestFixture).portraits)
 
 // Explicitly drive refreshes, including an SSE invalidation before the
 // command reply. Only the lifecycle test provides browser event targets.

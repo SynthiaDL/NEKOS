@@ -4,7 +4,7 @@ pub use catalog::Catalog;
 use std::sync::Arc;
 mod direction;
 mod scenery;
-use super::{Selection, paragraphs};
+use super::{Selection, turn_pages};
 use crate::components::{
     context::StoryContext,
     error::{Error, Result},
@@ -320,7 +320,11 @@ impl CheckedTrack {
     pub(crate) fn documents(&self) -> persistence::Result<Vec<Document>> {
         let mut docs = vec![self.background_document()?];
         if let Some(record) = &self.direction {
-            docs.push(Document::encode(direction::KIND, VERSION, record)?);
+            docs.push(Document::encode(
+                direction::KIND,
+                direction::VERSION,
+                record,
+            )?);
         }
         Ok(docs)
     }
@@ -517,7 +521,7 @@ impl Timeline {
             };
             let direction = directions
                 .remove(&row.turn.id)
-                .map(|doc| doc.decode::<direction::Record>(VERSION))
+                .map(|doc| doc.decode::<direction::Record>(direction::VERSION))
                 .transpose()?;
             let (data, extension) = match (docs.remove(&row.turn.id), expanded.remove(&row.turn.id))
             {
@@ -547,10 +551,9 @@ impl Timeline {
             if first.is_none() {
                 return Err(invalid("场景未绑定背景目录"));
             }
-            let input = paragraphs(&row.turn.user_input).len();
-            let total = input + paragraphs(&row.narrative).len();
+            let (input, pages) = turn_pages(&row.turn.user_input, &row.narrative);
             if let Some(record) = &direction {
-                record.check(&assets.cast, input, total).map_err(invalid)?;
+                record.check(&assets.cast, input, &pages).map_err(invalid)?;
             }
             let track = Track {
                 data,
@@ -558,7 +561,7 @@ impl Timeline {
                 direction,
                 state: Unchecked,
             }
-            .check(assets, &expected, &timeline.registry, input, total)
+            .check(assets, &expected, &timeline.registry, input, pages.len())
             .map_err(invalid)?;
             expected = track.end().into();
             timeline.insert(row.turn.id.clone(), track);

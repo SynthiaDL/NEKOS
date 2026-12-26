@@ -208,6 +208,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  });
  assert.equal(publicContent.cache,'no-store');
  assert.deepEqual(Object.keys(publicContent.data).sort(),['idleBottom','notice','portraits']);
+ assert(!Object.hasOwn(publicContent.data.portraits as object,'expressionTracks'))
  const dynamic=process.env.NEKOS_TEST_EMOTE==='1';
  const automaticModels:string[]=[]
  const fixedRequests:string[]=[]
@@ -492,14 +493,14 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   const actor=document.querySelector<HTMLImageElement>('#adv img.adv-actor[data-actor=vanilla], #adv .adv-actor[data-actor=vanilla] img');
   return actor?.naturalWidth===width&&actor.naturalHeight===height;
  },canvas));
- assert.equal(await page.locator('#adv .adv-actor').getAttribute('data-camera'),'normal')
+ assert.deepEqual(await page.locator('#adv .adv-actor').evaluateAll(nodes=>nodes.map(el=>el.getAttribute('data-camera'))),['normal','normal'])
  if(dynamic){
-  const canvas=page.locator('#adv .adv-actor canvas:not([hidden])')
+  const canvas=page.locator('#adv .adv-actor[data-actor=vanilla] canvas:not([hidden])')
   await canvas.waitFor({state:'visible'})
   const first=await canvas.elementHandle()
   assert(first)
   await page.emulateMedia({reducedMotion:'reduce'})
-  const fallback=page.locator('#adv .adv-actor img')
+  const fallback=page.locator('#adv .adv-actor[data-actor=vanilla] img')
   await fallback.waitFor({state:'visible'})
   await page.locator('#adv [data-action=replay]').click()
   await until(c=>c.adv.dataset.page==='1-1'&&c.adv.dataset.complete==='true')
@@ -560,6 +561,47 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  assert.equal(await page.evaluate(()=>fetch('/adv/actors/v1/vanilla.png').then(r=>r.status)),404)
  await background('shop-day');
  await desktop(1440,900);
+ if(dynamic){
+  const listener=page.locator('#adv .adv-actor[data-actor=chocola] canvas:not([hidden])')
+  await listener.waitFor({state:'visible'})
+  const sampleListener=()=>listener.evaluate((canvas:HTMLCanvasElement)=>{
+   const copy=document.createElement('canvas')
+   copy.width=96
+   copy.height=144
+   const ctx=copy.getContext('2d')!
+   ctx.drawImage(canvas,0,0,copy.width,copy.height)
+   return {
+    text:document.querySelector('#adv .adv-line')?.textContent??'',
+    pixels:Array.from(ctx.getImageData(0,0,copy.width,copy.height).data)
+   }
+  })
+  await page.locator('[data-speed]').selectOption('slow')
+  await page.locator('#adv [data-action=replay]').click()
+  await until(()=>{
+   const text=document.querySelector('#adv .adv-line')?.textContent??''
+   return text.includes('欢迎回来')&&!text.includes('给巧克力的')
+  })
+  const before=await listener.boundingBox()
+  assert(before)
+  const beforeSample=await sampleListener()
+  assert(beforeSample.text.includes('欢迎回来')&&!beforeSample.text.includes('给巧克力的'),beforeSample.text)
+  assert(beforeSample.pixels.some((v,i)=>i%4===3&&v>128))
+  await screenshot('expression-before')
+  await page.locator('[data-speed]').selectOption('fast')
+  await until(c=>c.adv.dataset.complete==='true'&&document.querySelector('#adv .adv-line')?.textContent?.endsWith('给巧克力的。')===true)
+  assert.equal(await listener.isVisible(),true)
+  assert.deepEqual(await listener.boundingBox(),before)
+  await poll(async()=>{
+   const {pixels}=await sampleListener()
+   let changed=0
+   for(let i=0;i<pixels.length;i+=4){
+    if(Math.abs(pixels[i]-beforeSample.pixels[i])>16||
+       Math.abs(pixels[i+1]-beforeSample.pixels[i+1])>16||
+       Math.abs(pixels[i+2]-beforeSample.pixels[i+2])>16) changed++
+   }
+   return changed>=24
+  },'expression pixel change')
+ }
  await screenshot('desktop-shop');
  await touchViewport(568,320);
  await until(()=>innerWidth===568&&document.body.scrollWidth<=innerWidth);
@@ -670,7 +712,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await until(c=>c.adv.dataset.page==='1-1'&&c.adv.dataset.complete==='true')
  await background('shop-day')
  await until(()=>!!document.querySelector<HTMLImageElement>('#adv .adv-actor img, #adv img.adv-actor')?.naturalWidth)
- if(dynamic)await page.locator('#adv .adv-actor canvas:not([hidden])').waitFor({state:'visible',timeout:15000})
+ if(dynamic)await until(()=>document.querySelectorAll('#adv .adv-actor canvas:not([hidden])').length===2)
  await page.locator('#notice:not([hidden]) #dismiss').evaluateAll(buttons=>buttons.forEach(b=>(b as HTMLElement).click()))
  await screenshot('mobile-on-demand')
  await page.keyboard.press('ArrowLeft')
@@ -888,6 +930,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await page.locator('#debug-more > summary').click();
  await page.getByRole('button',{name:'演出原文',exact:true}).click();
  await until(c=>c.element('raw').textContent.includes('shop-day')&&c.element('raw').textContent.includes('vanilla')&&!c.element('details').hidden);
+ assert(await web.evaluate(c=>['closed_smile','surprise','给巧克力的'].every(token=>c.element('raw').textContent.includes(token))))
  await until(c=>!c.draft.disabled);
  const original=await web.evaluate(async c=>(await c.state()).session!.id);
  await poll(()=>page.evaluate(count=>performance.getEntriesByType('resource').filter(r=>r.name.includes('/api/adv/actors/')||/\/adv\/[^/]+\.png$/.test(r.name)).length>=count,expectedImages.length))

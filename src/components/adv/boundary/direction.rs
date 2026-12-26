@@ -1,4 +1,5 @@
 //! Sparse director decisions are applied once. History stores complete frames, never file paths.
+mod expression;
 use super::{Catalog, CheckedTrack, Data, Error, Timeline, cast::Cast};
 use crate::components::adv::turn_pages;
 use crate::components::{
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(super) const KIND: &str = "nekos.adv.direction";
+pub(super) const VERSION: u32 = 2;
 pub(crate) const STAGE: &str = "adv_direction";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, strum::VariantArray, PartialEq, Eq)]
@@ -34,6 +36,7 @@ struct Edit {
 #[serde(deny_unknown_fields)]
 struct Answer {
     edits: Vec<Edit>,
+    expressions: Vec<expression::Decision>,
 }
 
 fn schema(cast: &Cast) -> Value {
@@ -49,10 +52,26 @@ fn schema(cast: &Cast) -> Value {
         "required": ["p","op","who"],
         "additionalProperties": false
     });
+    // Keep cast membership and target identity semantic for expressions. A
+    // wrong choice must not invalidate independently usable camera edits.
+    let expression = json!({
+        "type":"object",
+        "properties":{
+            "p":{"type":"integer"},
+            "who":{"type":"string"},
+            "target":{"type":"string"},
+            "phrase":{"type":["string","null"]}
+        },
+        "required":["p","who","target","phrase"],
+        "additionalProperties":false
+    });
     json!({
         "type": "object",
-        "properties": {"edits":{"type":"array","items":edit}},
-        "required": ["edits"],
+        "properties": {
+            "edits":{"type":"array","items":edit},
+            "expressions":{"type":"array","items":expression}
+        },
+        "required": ["edits","expressions"],
         "additionalProperties": false
     })
 }
@@ -94,6 +113,9 @@ struct Slot {
     x: u8,
     // Retain the stored field for replay. Only Look and Lift use a single target.
     focus: bool,
+    // Only explicitly migrated idle-only records have null expressions.
+    #[serde(deserialize_with = "Option::deserialize")]
+    expression: Option<expression::Expression>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -155,6 +177,7 @@ impl Frame {
                 id: (*id).into(),
                 x,
                 focus: true,
+                expression: None,
             })
             .collect();
     }
@@ -240,7 +263,7 @@ impl Record {
         &self,
         cast: &Cast,
         input: usize,
-        total: usize,
+        pages: &[String],
     ) -> Result<(), &'static str> {
         if let Self::Directed {
             viewpoint,
@@ -250,13 +273,23 @@ impl Record {
         {
             if viewpoint.trim().is_empty()
                 || input != *input_pages
-                || total != frames.len()
-                || total <= input
+                || pages.len() != frames.len()
+                || pages.len() <= input
             {
                 return Err("立绘视点或分页与回合不符");
             }
-            for f in frames {
+            let mut with_expressions = None;
+            for (i, f) in frames.iter().enumerate() {
                 f.check(cast, viewpoint)?;
+                for slot in &f.actors {
+                    let present = slot.expression.is_some();
+                    if *with_expressions.get_or_insert(present) != present {
+                        return Err("立绘表情记录不完整");
+                    }
+                    if let Some(e) = &slot.expression {
+                        e.check(cast, &pages[i], i < input)?;
+                    }
+                }
             }
         }
         Ok(())
@@ -267,7 +300,16 @@ impl Record {
             Self::Directed { frames, .. } => {
                 let visible = frames.iter().filter(|f| !f.actors.is_empty()).count();
                 let close = frames.iter().filter(|f| f.camera == Camera::Near).count();
-                format!("立绘入镜 {visible}/{} 页，近景 {close} 页", frames.len())
+                let reactions = frames
+                    .iter()
+                    .flat_map(|f| &f.actors)
+                    .filter_map(|a| a.expression.as_ref())
+                    .filter(|e| e.after.is_some())
+                    .count();
+                format!(
+                    "立绘入镜 {visible}/{} 页，近景 {close} 页，短语触发表情 {reactions} 次",
+                    frames.len()
+                )
             }
         }
     }
@@ -388,7 +430,7 @@ impl Direction {
         draft: &CheckedTurnDraft,
         instructions: &str,
     ) -> (Self, StructuredRequest) {
-        let (input_pages, pages) = turn_pages(turn.input, draft);
+        let (input_pages, pages) = turn_pages(turn.input, &draft.narrative);
         let viewpoint = turn.context.session.player_character.clone();
         let parent = turn.context.transcript.last().map(|r| &r.turn.id);
         let prior = parent
@@ -441,16 +483,24 @@ impl Direction {
             .filter(|m| cast.actor(&self.viewpoint).is_none_or(|p| p.id != m.id))
             .map(|a| &a.name)
             .collect::<Vec<_>>();
+        let mut previous_expressions = std::collections::BTreeMap::new();
         let previous = self
             .previous
             .actors
             .iter()
-            .filter_map(|s| cast.actors.iter().find(|m| m.id == s.id).map(|m| &m.name))
+            .filter_map(|s| {
+                let actor = cast.actors.iter().find(|m| m.id == s.id)?;
+                previous_expressions.insert(&actor.name, s.end_expression(cast));
+                Some(&actor.name)
+            })
             .collect::<Vec<_>>();
         json!({
             "viewpoint": self.viewpoint,
             "actors": roster,
             "previous": previous,
+            "previous_expressions": previous_expressions,
+            "expressions": cast.expressions,
+            "speakers": self.pages.iter().enumerate().map(|(i, line)| expression::speaker(line, i < self.input_pages)).collect::<Vec<_>>(),
             "camera": self.previous.camera,
             "input_pages": self.input_pages,
             "pages": self.pages.iter().enumerate().map(|(i,line)|(i+1,line)).collect::<Vec<_>>()
@@ -461,15 +511,19 @@ impl Direction {
         value: Value,
         schema: &Value,
         track: &mut CheckedTrack,
-    ) -> crate::Result<()> {
+    ) -> crate::Result<Option<String>> {
         let answer: Answer = SchemaValue::new(value).check(schema, STAGE)?.decode()?;
-        let record = self
+        let (record, diagnostic) = self
             .compile(&answer, &track.room_changes())
             .map_err(|e| Error::InvalidModelOutput(e.into()))?;
         track.direction = Some(record);
-        Ok(())
+        Ok(diagnostic)
     }
-    fn compile(self, answer: &Answer, changes: &[usize]) -> Result<Record, &'static str> {
+    fn compile(
+        mut self,
+        answer: &Answer,
+        changes: &[usize],
+    ) -> Result<(Record, Option<String>), &'static str> {
         let total = self.pages.len();
         let mut last = 0;
         for edit in &answer.edits {
@@ -479,8 +533,13 @@ impl Direction {
             last = edit.p;
         }
         let mut edits = answer.edits.iter().peekable();
-        let mut frame = self.previous;
-        let mut blocking = self.blocking;
+        let mut frame = self.previous.clone();
+        // Only the second pass may inherit an expression. Never copy a
+        // phrase from the previous turn into every provisional frame.
+        for slot in &mut frame.actors {
+            slot.expression = None;
+        }
+        let blocking = &mut self.blocking;
         let cast = &self.assets.cast;
         let mut known = std::collections::BTreeSet::new();
         for member in &cast.actors {
@@ -528,13 +587,14 @@ impl Direction {
             }
             frames.push(frame.clone());
         }
+        let diagnostic = self.apply_expressions(&answer.expressions, changes, &mut frames);
         let record = Record::Directed {
             viewpoint: self.viewpoint,
             input_pages: self.input_pages,
             frames,
         };
-        record.check(cast, self.input_pages, total)?;
-        Ok(record)
+        record.check(cast, self.input_pages, &self.pages)?;
+        Ok((record, diagnostic))
     }
 }
 

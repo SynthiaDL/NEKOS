@@ -136,8 +136,14 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
   art.replaceChildren(layer)
   for (const el of old) if (!kept.has(el)) release(el)
   if (previousLastPublic && !kept.has(previousLastPublic)) release(previousLastPublic)
-  animation?.sync()
+  // Playback assigns the current text-dependent targets before the first
+  // paint, including on jumps and bookmark restores.
+  let first = true
   return (progress: number) => {
+    if (first) {
+      first = false
+      animation?.sync()
+    }
     if (from) {
       if (progress >= 1 && (!bg || !bg.hidden || bg.dataset.failed === 'yes')) from.remove()
       else if (!bg) from.style.opacity = String(1 - progress)

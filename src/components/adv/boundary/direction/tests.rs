@@ -12,13 +12,23 @@ fn task(lines: &[&str]) -> Direction {
     }
 }
 fn accept(task: Direction, edits: Value, reset: &[usize]) -> Result<Value, String> {
-    let mut response = json!({});
-    response["edits"] = edits;
+    let mut answer = json!({"expressions":[]});
+    answer["edits"] = edits;
+    let (frames, diagnostic) = decide(task, answer, reset)?;
+    assert_eq!(diagnostic, None);
+    Ok(frames)
+}
+fn decide(
+    task: Direction,
+    response: Value,
+    reset: &[usize],
+) -> Result<(Value, Option<String>), String> {
     let decoded = SchemaValue::new(response)
         .check(&schema(&task.assets.cast), STAGE)
         .map_err(|e| e.to_string())?;
     let answer: Answer = decoded.decode().map_err(|e| e.to_string())?;
-    Ok(json!(task.compile(&answer, reset)?)["frames"].take())
+    let (record, diagnostic) = task.compile(&answer, reset)?;
+    Ok((json!(record)["frames"].take(), diagnostic))
 }
 #[test]
 fn a_close_up_never_swaps_the_previous_pair_and_a_new_room_can() {
@@ -56,8 +66,8 @@ fn changing_speaker_never_selects_an_actor_and_old_reaction_targets_expire() {
     t.previous.actors[0].focus = false;
     let frames = accept(t, json!([{"p":2,"op":"lift","who":["巧克力"]}]), &[]).unwrap();
     let all = json!([
-        {"id":"chocola","x":31,"focus":true},
-        {"id":"vanilla","x":69,"focus":true}
+        {"id":"chocola","x":31,"focus":true,"expression":{"initial":"neutral","after":null}},
+        {"id":"vanilla","x":69,"focus":true,"expression":{"initial":"neutral","after":null}}
     ]);
     for page in [0, 2, 3] {
         assert_eq!(frames[page]["actors"], all);
@@ -85,7 +95,9 @@ fn every_cast_size_survives_replay_and_departures_close_the_gaps() {
         "status":"directed", "viewpoint":"嘉祥", "input_pages":0, "frames":frames
     }))
     .unwrap();
-    record.check(&catalog().cast, 0, lines.len()).unwrap();
+    record
+        .check(&catalog().cast, 0, &task(&lines).pages)
+        .unwrap();
     let Record::Directed { frames, .. } = record else {
         unreachable!()
     };
@@ -244,11 +256,13 @@ fn crossing_rooms_clears_the_old_cast_but_keeps_new_arrivals() {
 #[test]
 fn persisted_frames_are_rechecked_without_an_installed_pack() {
     let record = json!({"status":"directed","viewpoint":"嘉祥","input_pages":0,
-    "frames":[{"actors":[{"id":"vanilla","x":50,"focus":true}],"cue":"cut","camera":"normal"}]});
+    "frames":[{"actors":[{"id":"vanilla","x":50,"focus":true,"expression":null}],"cue":"cut","camera":"normal"}]});
     let check = |v: Value| {
-        serde_json::from_value::<Record>(v)
-            .unwrap()
-            .check(&catalog().cast, 0, 1)
+        serde_json::from_value::<Record>(v).unwrap().check(
+            &catalog().cast,
+            0,
+            &["[香草在。]".into()],
+        )
     };
     assert!(check(record.clone()).is_ok());
     for (path, value) in [
@@ -263,4 +277,290 @@ fn persisted_frames_are_rechecked_without_an_installed_pack() {
         *v.pointer_mut(path).unwrap() = value;
         assert!(check(v).is_err(), "{path}");
     }
+}
+
+#[test]
+fn expressions_follow_continuously_visible_actors_across_reblocking_only() {
+    let t = task(&[
+        "[巧克力和香草来了。]",
+        "巧克力：*递给香草*这是给香草的。",
+        "[枫走了过来。]",
+        "[香草红了脸。]",
+        "[两人相视。]",
+        "[一起进了店。]",
+    ]);
+    let response = json!({
+        "edits":[
+            {"p":1,"op":"cut","who":["巧克力","香草"]},
+            {"p":3,"op":"cut","who":["枫","香草","巧克力"]},
+            {"p":4,"op":"near","who":["香草"]},
+            {"p":5,"op":"cut","who":["巧克力","香草"]},
+            {"p":6,"op":"cut","who":["巧克力","香草"]}
+        ],
+        "expressions":[
+            {"p":2,"who":"香草","target":"surprise","phrase":"给香草的"},
+            {"p":2,"who":"巧克力","target":"smile","phrase":null},
+            {"p":3,"who":"巧克力","target":"smile","phrase":"过来"},
+            {"p":6,"who":"巧克力","target":"sad","phrase":null}
+        ]
+    });
+    let (frames, diagnostic) = decide(t, response, &[6]).unwrap();
+    assert_eq!(diagnostic, None);
+    let held = |target: &str| json!({"initial":target,"after":null});
+    let face = |i: usize, slot: usize| &frames[i]["actors"][slot]["expression"];
+    assert_eq!(frames[1]["cue"], "hold");
+    assert_eq!(face(1, 0), &held("smile"));
+    assert_eq!(
+        face(1, 1),
+        &json!({"initial":"neutral","after":{"phrase":"给香草的","target":"surprise"}})
+    );
+    assert_eq!(face(2, 0), &held("neutral"));
+    assert_eq!(frames[2]["actors"][1]["id"], "chocola");
+    assert_eq!(face(2, 1), &held("smile"));
+    assert_eq!(face(2, 2), &held("surprise"));
+    assert_eq!(face(3, 0), &held("surprise"));
+    assert_eq!(face(4, 0), &held("neutral"));
+    assert_eq!(face(4, 1), &held("surprise"));
+    assert_eq!(face(5, 0), &held("sad"));
+    assert_eq!(face(5, 1), &held("neutral"));
+}
+
+#[test]
+fn invalid_semantic_batch_keeps_camera_but_never_applies_partial_reactions() {
+    let scene = || task(&["枫：*抬头*哈哈哈。", "香草：*问*怎么了？"]);
+    let cut = json!({"p":1,"op":"cut","who":["枫"]});
+    let next = json!({"p":2,"who":"枫","target":"sad","phrase":null});
+    for (key, value, reason) in [
+        ("who", json!("未命名"), "名册"),
+        ("who", json!("香草"), "镜内"),
+        ("p", json!(-1), "越界"),
+        ("p", json!(0), "越界"),
+        ("p", json!(3), "越界"),
+        ("p", json!(2), "重复"),
+        ("target", json!("missing"), "目标"),
+        ("phrase", json!("抬头"), "短语"),
+        ("phrase", json!("枫"), "短语"),
+        ("phrase", json!("怎么了"), "短语"),
+        ("phrase", json!("哈哈"), "唯一"),
+        ("phrase", json!(""), "短语"),
+    ] {
+        let mut bad = json!({"p":1,"who":"枫","target":"smile","phrase":null});
+        *bad.get_mut(key).unwrap() = value;
+        let response = json!({"edits":[cut],"expressions":[next,bad]});
+        let (frames, diagnostic) = decide(scene(), response, &[]).unwrap();
+        assert!(diagnostic.unwrap().contains(reason));
+        assert_eq!(frames[0]["cue"], "cut");
+        assert_eq!(frames[1]["actors"][0]["expression"]["initial"], "neutral");
+    }
+    for malformed in [
+        json!({"edits":[cut]}),
+        json!({"edits":[cut],"expressions":[{"p":1,"who":"枫","target":"smile"}]}),
+        json!({"edits":[cut],"expressions":[{"p":1,"who":["枫"],"target":"smile","phrase":null}]}),
+    ] {
+        assert!(decide(scene(), malformed, &[]).is_err());
+    }
+}
+
+#[test]
+fn signatures_and_anchors_use_the_readers_literal_and_formatted_lines() {
+    let mut t = task(&[
+        "\u{feff}A. 嘉祥 :   早安🌥️",
+        "https://example.org",
+        " [招手] ",
+        "[她走来。\n门铃响了。]",
+        "水无月时雨：*说早安*早安。",
+        "枫：未署名",
+        "*张望*到啦。",
+        "### 时间：2026-12-25T12:34Z",
+    ]);
+    t.input_pages = 3;
+    assert_eq!(
+        t.payload()["speakers"],
+        json!(["A. 嘉祥", null, null, null, "水无月时雨", null, null, null])
+    );
+    let reaction = |i: usize, phrase: &str| {
+        let answer: Answer = serde_json::from_value(json!({
+            "edits":[],
+            "expressions":[{"p":i+1,"who":"香草","target":"smile","phrase":phrase}]
+        }))
+        .unwrap();
+        let mut scene = task(&[]);
+        scene.pages.clone_from(&t.pages);
+        scene.input_pages = t.input_pages;
+        scene
+            .previous
+            .set_cast(&catalog().cast, &["vanilla"], false);
+        scene.compile(&answer, &[]).unwrap().1.is_none()
+    };
+    for (i, good, bad) in [
+        (0, "早安🌥️", "嘉祥"),
+        (1, "https", "example.org "),
+        (2, "招手", "[招手]"),
+        (3, "门铃", "[她"),
+        (4, "早安", "说早安"),
+        (5, "未署名", "未署名\u{feff}"),
+        (6, "到啦", "张望"),
+    ] {
+        assert!(reaction(i, good));
+        assert!(!reaction(i, bad));
+    }
+    assert!(!reaction(7, "2026"));
+}
+
+#[test]
+fn expressions_resolve_actor_aliases_and_reject_alias_duplicates() {
+    let scene = || task(&["水无月时雨：*微笑*哥哥回来啦。"]);
+    let cut = json!({"p":1,"op":"cut","who":["时雨"]});
+    let (frames, diagnostic) = decide(
+        scene(),
+        json!({
+            "edits":[cut],
+            "expressions":[{"p":1,"who":"水无月时雨","target":"smile","phrase":null}]
+        }),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(diagnostic, None);
+    assert_eq!(frames[0]["actors"][0]["id"], "shigure");
+    assert_eq!(
+        frames[0]["actors"][0]["expression"],
+        json!({"initial":"smile","after":null})
+    );
+
+    let (frames, diagnostic) = decide(
+        scene(),
+        json!({
+            "edits":[cut],
+            "expressions":[
+                {"p":1,"who":"时雨","target":"smile","phrase":null},
+                {"p":1,"who":"水无月时雨","target":"sad","phrase":null}
+            ]
+        }),
+        &[],
+    )
+    .unwrap();
+    assert!(diagnostic.unwrap().contains("重复"));
+    assert_eq!(
+        frames[0]["actors"][0]["expression"],
+        json!({"initial":"neutral","after":null})
+    );
+}
+
+#[test]
+fn shared_cross_language_anchor_fixture_matches_rust_boundary() {
+    #[derive(Deserialize)]
+    struct Case {
+        origin: String,
+        line: String,
+        speaker: Option<String>,
+        anchor: String,
+        accept: Vec<String>,
+        reject: Vec<String>,
+    }
+    let cases: Vec<Case> = serde_json::from_str(include_str!(
+        "../../../../../tests/fixtures/adv-expression-anchors.json"
+    ))
+    .unwrap();
+    let inputs: Vec<&Case> = cases.iter().filter(|c| c.origin == "input").collect();
+    let bodies: Vec<&Case> = cases.iter().filter(|c| c.origin == "body").collect();
+    assert!(!inputs.is_empty() && !bodies.is_empty());
+    assert_eq!(inputs.len() + bodies.len(), cases.len());
+
+    let ordered: Vec<&Case> = inputs.iter().chain(&bodies).copied().collect();
+    let mut batch = task(&[]);
+    batch.pages = ordered.iter().map(|c| c.line.clone()).collect();
+    batch.input_pages = inputs.len();
+    let expected_speakers: Vec<Value> = ordered
+        .iter()
+        .map(|c| c.speaker.as_deref().map_or(Value::Null, |s| json!(s)))
+        .collect();
+    assert_eq!(batch.payload()["speakers"], Value::Array(expected_speakers));
+
+    let cast = &catalog().cast;
+    for (i, case) in ordered.iter().enumerate() {
+        let is_input = i < inputs.len();
+        assert_eq!(
+            expression::speaker(&case.line, is_input),
+            case.speaker.as_deref(),
+            "speaker mismatch for {:?}",
+            case.line
+        );
+        assert_eq!(
+            expression::anchor_text(&case.line, is_input).unwrap_or(""),
+            case.anchor,
+            "anchor mismatch for {:?}",
+            case.line
+        );
+        let check_phrase = |phrase: &str| {
+            let answer: Answer = serde_json::from_value(json!({
+                "edits":[],
+                "expressions":[{"p":i+1,"who":"香草","target":"smile","phrase":phrase}]
+            }))
+            .unwrap();
+            let mut scene = task(&[]);
+            scene.pages.clone_from(&batch.pages);
+            scene.input_pages = batch.input_pages;
+            scene.previous.set_cast(cast, &["vanilla"], false);
+            let (record, diagnostic) = scene.compile(&answer, &[]).unwrap();
+            assert!(record.check(cast, batch.input_pages, &batch.pages).is_ok());
+            diagnostic.is_none()
+        };
+        for phrase in &case.accept {
+            assert!(
+                check_phrase(phrase),
+                "expected accept for phrase {phrase:?} on {:?}",
+                case.line
+            );
+        }
+        for phrase in &case.reject {
+            assert!(
+                !check_phrase(phrase),
+                "expected reject for phrase {phrase:?} on {:?}",
+                case.line
+            );
+        }
+    }
+}
+
+#[test]
+fn persisted_expressions_require_explicit_fields_and_valid_page_text() {
+    let record = json!({"status":"directed","viewpoint":"嘉祥","input_pages":0,
+        "frames":[{"actors":[
+            {"id":"vanilla","x":31,"focus":true,"expression":{"initial":"neutral","after":{"target":"smile","phrase":"收下"}}},
+            {"id":"chocola","x":69,"focus":true,"expression":{"initial":"sad","after":null}}
+        ],"cue":"cut","camera":"normal"}]});
+    let check = |v: Value| {
+        serde_json::from_value::<Record>(v).is_ok_and(|r| {
+            r.check(&catalog().cast, 0, &["巧克力：*低头*收下吧。".into()])
+                .is_ok()
+        })
+    };
+    assert!(check(record.clone()));
+    for (field, bad) in [
+        ("initial", json!("unknown")),
+        ("after/phrase", json!("低头")),
+        ("after/target", json!("unknown")),
+        ("after/target", json!("neutral")),
+    ] {
+        let mut v = record.clone();
+        *v.pointer_mut(&format!("/frames/0/actors/0/expression/{field}"))
+            .unwrap() = bad;
+        assert!(!check(v));
+    }
+    for (path, field) in [
+        ("/frames/0/actors/0", "expression"),
+        ("/frames/0/actors/0/expression", "after"),
+    ] {
+        let mut v = record.clone();
+        v.pointer_mut(path)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(field)
+            .unwrap();
+        assert!(!check(v));
+    }
+    let mut mixed = record;
+    mixed["frames"][0]["actors"][1]["expression"] = Value::Null;
+    assert!(!check(mixed));
 }

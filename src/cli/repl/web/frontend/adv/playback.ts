@@ -1,7 +1,7 @@
-import { formatLine, playerAction } from '../format.ts'
+import { pageText } from './line.ts'
 import { prepareIdle, prepareStage, releaseImages, syncBackgrounds as syncStageBackgrounds, type StageImages } from './stage.ts'
 import type { BackgroundState } from '../boundary.ts'
-import type { IdleSession } from './idle.ts'
+import type { IdleSession, IdleStage } from './idle.ts'
 import { readStory, type Page } from './story.ts'
 
 const durations = { cut: 0, step: 400, slow: 760, fade: 350 }
@@ -26,17 +26,6 @@ export type Bookmark = {
   complete: boolean
 }
 
-type Line = Pick<Page, 'origin' | 'speaker' | 'text' | 'silent'>
-
-export function pageAction(page: Line) {
-  return page.origin === 'input' && !page.speaker ? playerAction(page.text) : null
-}
-
-export function pageText(page: Line) {
-  if (page.silent) return '……'
-  return page.origin === 'body' ? formatLine(page.text) : pageAction(page) ?? page.text
-}
-
 type Surface = {
   imagePool?: StageImages['pool']
   idleSession?: IdleSession
@@ -56,12 +45,38 @@ type Surface = {
   onEarlier?: () => void
 }
 
+// The typewriter and expressions use the same table of UTF-16 ends, so a
+// reaction can never split a grapheme. The validated phrase is unique in the
+// spoken suffix, but may also occur in the preceding action.
+function prepareLine(page: Page, animation: IdleStage | undefined, restore: boolean) {
+  const text = pageText(page)
+  const ends = [0]
+  for (const item of segmenter.segment(text)) ends.push(item.index + item.segment.length)
+  const actors = page.actors.map(({id, expression}) => {
+    const after = expression?.after
+    const end = after ? text.lastIndexOf(after.phrase) + after.phrase.length : undefined
+    return {id, initial: expression?.initial ?? null, after, end}
+  })
+  return {
+    length: ends.length - 1,
+    slice: (from: number, to = ends.length - 1) => text.slice(ends[from], ends[to]),
+    expressions(before: number, through: number) {
+      if (!animation) return
+      for (const {id, initial, after, end} of actors) {
+        if (after && end !== undefined && ends[through] >= end) {
+          if (before < 0 || ends[before] < end) animation.expression(id, after.target, before < 0 && restore)
+        } else if (before < 0) animation.expression(id, initial, restore)
+      }
+    }
+  }
+}
+
 // The clock owns incremental text and motion. The UI receives page changes,
 // completed text and whether the player needs to scroll before advancing.
 export function createPlayback(title: string, pages: Page[], ui: Surface) {
   const ids = new Set(pages.map(p => p.id))
   const { words, art, onEnd, onEarlier } = ui
-  let index: number, glyphs: string[], elapsed: number, cursor: number, duration: number
+  let index: number, glyphs: ReturnType<typeof prepareLine>, elapsed: number, cursor: number, duration: number
   let paint: (progress: number) => void, complete: boolean | undefined, visibleCount: number
   let frame = 0, last = 0, auto = false, idle = 0, stopped = false
   let furthest = 0, restoreScroll: number | undefined
@@ -109,16 +124,18 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
   function draw() {
     const n = Math.min(glyphs.length, Math.floor(cursor))
     if (visibleCount !== n) {
+      const before = visibleCount
       if (visibleCount < 0) words.replaceChildren(document.createTextNode(''))
       const text = words.firstChild as Text
-      text.appendData(glyphs.slice(Math.max(0, visibleCount), n).join(''))
+      text.appendData(glyphs.slice(Math.max(0, before), n))
       visibleCount = n
       // When the next line no longer fits, reveal the rest for manual scrolling.
       // Never move the reader away from the line they are reading.
       if (n < glyphs.length && words.clientHeight && hasUnreadLines()) {
-        text.appendData(glyphs.slice(n).join(''))
+        text.appendData(glyphs.slice(n))
         cursor = visibleCount = glyphs.length
       }
+      glyphs.expressions(before, visibleCount)
       measure()
     }
     paint(duration ? Math.min(elapsed / duration, 1) : 1)
@@ -162,7 +179,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     if (!complete || (auto && !boundary())) frame = requestAnimationFrame(update)
   }
 
-  function display(next: number, settled = false, mark?: Bookmark) {
+  function display(next: number, mode: 'play' | 'settle' | 'restore' = 'play', mark?: Bookmark) {
     if (!Number.isInteger(next) || !pages[next] || stopped) return
     // A deliberate jump from the log supersedes any deferred navigation.
     deferredReply = undefined
@@ -172,7 +189,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     ui.showText()
     ui.onPage(position())
     ui.onOverflow(false)
-    glyphs = Array.from(segmenter.segment(pageText(page)), item => item.segment)
+    glyphs = prepareLine(page, animation, mode !== 'play')
     duration = ui.reduced() || !index ? 0 : durations[page.motion]
     cursor = page.silent || ui.speed() === 'instant' ? glyphs.length : mark?.cursor ?? 0
     elapsed = mark?.elapsed ?? 0
@@ -181,7 +198,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     visibleCount = -1
     complete = undefined
     restoreScroll = mark?.scroll ?? 0
-    if (settled || mark?.complete) finish()
+    if (mode === 'settle' || mark?.complete) finish()
     else draw()
     wake()
   }
@@ -198,13 +215,13 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     }
     if (index + 1 < pages.length) display(index + 1)
     else if (onEnd) onEnd()
-    else display(0)
+    else display(0, 'restore')
   }
 
   function goTo(next: number) {
     if (stopped || !Number.isInteger(next) || !pages[next]) return
     setAuto(false)
-    display(next, true)
+    display(next, 'settle')
   }
   function back() {
     if (index > 0) goTo(index - 1)
@@ -213,7 +230,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
   function replay() {
     if (stopped) return
     setAuto(false)
-    display(index)
+    display(index, 'restore')
   }
 
   function destroy() {
@@ -243,7 +260,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
       setAuto(false)
       // The sender has already read the line. Keep it complete through the
       // handoff, including at slow typing speeds.
-      display(target, reply)
+      display(target, reply ? 'settle' : 'play')
     } else {
       // Leave a paused menu or hidden stage alone, then land on the input
       // when reading resumes, even if the tab was in the background at commit.
@@ -258,16 +275,16 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     setAuto(false)
     let first = pages.length - 1
     while (first && pages[first - 1].turn === pages[first].turn) first--
-    display(first)
+    display(first, 'restore')
   }
 
   function bookmark(): Bookmark {
     return { id: pages[index].id, furthest: pages[furthest].id, scroll: restoreScroll ?? words.scrollTop,
       cursor, elapsed, complete: !!complete }
   }
-  function start(initial: number, mark?: Bookmark) {
+  function start(initial: number, mark?: Bookmark, settled = false) {
     if (mark) furthest = pages.findIndex(p => p.id === mark.furthest)
-    display(initial, false, mark?.id === pages[initial].id ? mark : undefined)
+    display(initial, settled ? 'settle' : 'restore', mark?.id === pages[initial].id ? mark : undefined)
   }
   return { advance, back, replay, goTo, latest, append, wake, setAuto, destroy, measure,
     start, bookmark, syncBackgrounds, furthest: () => furthest, current: () => pages[index].id }
