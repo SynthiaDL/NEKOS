@@ -55,6 +55,7 @@ fn document_payload<'a>(
     turn: Option<usize>,
     turn_time: &'a dyn Fn(usize) -> Option<&'a str>,
     fallback_time: Option<&'a str>,
+    renames: &crate::ExpressionRenames,
 ) -> Result<(u32, String, bool)> {
     let mut value: Value = serde_json::from_str(payload)?;
     if !kind.starts_with("nekos.") {
@@ -140,6 +141,10 @@ fn document_payload<'a>(
                 migrate_direction_v1_to_v2(&mut value)?;
             }
             inspect_direction(&value)?;
+            if !renames.is_empty() {
+                rename_direction_expressions(&mut value, renames)?;
+                inspect_direction(&value)?;
+            }
             2
         }
         "nekos.adv.scenery" => {
@@ -201,16 +206,57 @@ fn migrate_direction_v1_to_v2(value: &mut Value) -> Result<()> {
     Ok(())
 }
 
+fn rename_direction_expressions(
+    value: &mut Value,
+    renames: &crate::ExpressionRenames,
+) -> Result<()> {
+    if value["status"] == "unavailable" {
+        return Ok(());
+    }
+    let remap = |slot: &mut Value| {
+        if let Some(id) = slot.as_str()
+            && let Some(target) = renames.get(id)
+        {
+            *slot = Value::String(target.to_owned());
+        }
+    };
+    for frame in value
+        .get_mut("frames")
+        .and_then(Value::as_array_mut)
+        .context("invalid direction frames")?
+    {
+        for actor in frame
+            .get_mut("actors")
+            .and_then(Value::as_array_mut)
+            .context("invalid direction cast")?
+        {
+            let Some(expression) = actor.get_mut("expression").and_then(Value::as_object_mut)
+            else {
+                continue;
+            };
+            if let Some(initial) = expression.get_mut("initial") {
+                remap(initial);
+            }
+            if let Some(after) = expression.get_mut("after").and_then(Value::as_object_mut)
+                && let Some(target) = after.get_mut("target")
+            {
+                remap(target);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn is_expression_id(s: &str) -> bool {
+    s.len() <= 64
+        && s.starts_with(|c: char| c.is_ascii_lowercase())
+        && s.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+}
+
 // Pack membership and phrase uniqueness in the actual text are checked by the runtime.
 fn inspect_expression(value: &Value) -> Result<()> {
-    let id = |v: &Value| {
-        v.as_str().is_some_and(|s| {
-            s.len() <= 64
-                && s.starts_with(|c: char| c.is_ascii_lowercase())
-                && s.bytes()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
-        })
-    };
+    let id = |v: &Value| v.as_str().is_some_and(is_expression_id);
     ensure!(
         value
             .as_object()
@@ -628,7 +674,7 @@ impl<'a> BranchTimes<'a> {
     }
 }
 
-fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
+fn plan(db: &Connection, invalidate: bool, renames: &crate::ExpressionRenames) -> Result<Plan> {
     let mut plan = Plan {
         clear_caches: invalidate,
         ..Plan::default()
@@ -777,8 +823,16 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
                 }
                 continue;
             }
-            match document_payload(&kind, version, &payload, None, &|_| None, fallback_time)
-                .with_context(|| location.clone())
+            match document_payload(
+                &kind,
+                version,
+                &payload,
+                None,
+                &|_| None,
+                fallback_time,
+                &crate::ExpressionRenames::none(),
+            )
+            .with_context(|| location.clone())
             {
                 Ok((current, converted, reset)) => {
                     if reset {
@@ -866,6 +920,7 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
                 turn,
                 &|number| turn_time(&owner, number),
                 fallback_time,
+                renames,
             )
             .with_context(|| location.clone())
             {
@@ -876,7 +931,9 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
                     if version != current || !same_payload(&payload, &converted) {
                         plan.inspection.legacy_records += 1;
                         plan.inspection.legacy_locations.push(location.clone());
-                        plan.clear_caches = true;
+                        if version != current || kind != "nekos.adv.direction" {
+                            plan.clear_caches = true;
+                        }
                         plan.documents.push(DocumentChange {
                             table: "commit_documents",
                             owner,
@@ -1118,7 +1175,15 @@ fn plan(db: &Connection, invalidate: bool) -> Result<Plan> {
         if !kind.starts_with("nekos.") {
             plan.inspection.opaque_documents.push(location.clone());
         }
-        match document_payload(&kind, version, &payload, None, &|_| None, None) {
+        match document_payload(
+            &kind,
+            version,
+            &payload,
+            None,
+            &|_| None,
+            None,
+            &crate::ExpressionRenames::none(),
+        ) {
             Ok((current, converted, _))
                 if current != version || !same_payload(&payload, &converted) =>
             {
@@ -1279,11 +1344,19 @@ fn materialize_inherited_planning<'a>(
     Ok(())
 }
 
-pub fn inspect(db: &Connection) -> Result<DataInspection> {
-    Ok(plan(db, false)?.inspection)
+pub fn inspect_with_options(
+    db: &Connection,
+    renames: &crate::ExpressionRenames,
+) -> Result<DataInspection> {
+    Ok(plan(db, false, renames)?.inspection)
 }
-pub fn migrate(db: &Connection, invalidate: bool, reset: bool) -> Result<crate::MigrationReport> {
-    let plan = plan(db, invalidate)?;
+pub fn migrate(
+    db: &Connection,
+    invalidate: bool,
+    reset: bool,
+    renames: &crate::ExpressionRenames,
+) -> Result<crate::MigrationReport> {
+    let plan = plan(db, invalidate, renames)?;
     ensure!(
         plan.inspection.issues.is_empty(),
         "unsupported or damaged persistent records:\n{}",
@@ -1341,7 +1414,7 @@ pub fn migrate(db: &Connection, invalidate: bool, reset: bool) -> Result<crate::
         }
         db.execute_batch("DELETE FROM prepared_results; DELETE FROM backend_conversations; DELETE FROM backend_prefix_caches; DELETE FROM derived_documents WHERE kind IN ('nekos.expression-tasks','nekos.balance');")?;
     }
-    let verified = inspect(db)?;
+    let verified = inspect_with_options(db, renames)?;
     ensure!(
         verified.issues.is_empty() && verified.legacy_records == 0,
         "post-migration format verification failed: {verified:?}"

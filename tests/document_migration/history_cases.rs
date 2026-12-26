@@ -20,8 +20,9 @@ fn migrate_decode_with_reset(source: &str, reset: bool) -> anyhow::Result<Planni
     drop(db);
     nekos_storage_migrate::apply_with_options(
         &path,
-        nekos_storage_migrate::MigrationOptions {
+        &nekos_storage_migrate::MigrationOptions {
             reset_unverified_activities: reset,
+            expression_renames: nekos_storage_migrate::ExpressionRenames::none(),
         },
     )?;
     let db = Connection::open(&path)?;

@@ -16,6 +16,9 @@ enum Command {
     Check {
         #[arg(long)]
         database: PathBuf,
+        /// Rename persisted ADV expression IDs (repeatable OLD=NEW pair).
+        #[arg(long = "rename-expression", value_name = "OLD=NEW")]
+        rename_expressions: Vec<String>,
     },
     /// Back up and migrate an existing database. Stop the runtime first.
     Apply {
@@ -24,13 +27,27 @@ enum Command {
         /// Explicitly discard unverified historical activity/scene records, preserving watermarks.
         #[arg(long)]
         reset_unverified_activities: bool,
+        /// Rename persisted ADV expression IDs (repeatable OLD=NEW pair).
+        #[arg(long = "rename-expression", value_name = "OLD=NEW")]
+        rename_expressions: Vec<String>,
     },
 }
 
 fn main() -> Result<()> {
     match Args::parse().command {
-        Command::Check { database } => {
-            let inspection = nekos_storage_migrate::audit(database)?;
+        Command::Check {
+            database,
+            rename_expressions,
+        } => {
+            let expression_renames =
+                nekos_storage_migrate::ExpressionRenames::parse_pairs(rename_expressions)?;
+            let inspection = nekos_storage_migrate::audit_with_options(
+                database,
+                &nekos_storage_migrate::MigrationOptions {
+                    reset_unverified_activities: false,
+                    expression_renames,
+                },
+            )?;
             let state = inspection.layout;
             match state {
                 nekos_storage_migrate::DatabaseState::Current => {
@@ -88,11 +105,15 @@ fn main() -> Result<()> {
         Command::Apply {
             database,
             reset_unverified_activities,
+            rename_expressions,
         } => {
+            let expression_renames =
+                nekos_storage_migrate::ExpressionRenames::parse_pairs(rename_expressions)?;
             let report = nekos_storage_migrate::apply_with_options(
                 database,
-                nekos_storage_migrate::MigrationOptions {
+                &nekos_storage_migrate::MigrationOptions {
                     reset_unverified_activities,
+                    expression_renames,
                 },
             )?;
             println!(

@@ -69,6 +69,7 @@ fn adv_inspection_accepts_only_current_commit_records() {
             Some(1),
             &|_| None,
             None,
+            &crate::ExpressionRenames::none(),
         )
     };
     for data in [
@@ -103,6 +104,7 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
             Some(1),
             &|_| None,
             None,
+            &crate::ExpressionRenames::none(),
         )
     };
     let mut current = json!({
@@ -173,6 +175,82 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
 }
 
 #[test]
+fn expression_renames_validate_bijectivity_and_rewrite_initial_and_triggered_targets() {
+    for bad in [
+        vec!["no_equals".into()],
+        vec!["a=b=c".into()],
+        vec!["Bad=ok".into()],
+        vec!["ok=../bad".into()],
+        vec!["same=same".into()],
+        vec!["dup=one".into(), "dup=two".into()],
+        vec!["one=same_target".into(), "two=same_target".into()],
+        vec!["a=b".into(), "b=c".into()],
+    ] {
+        assert!(
+            crate::ExpressionRenames::parse_pairs(bad.clone()).is_err(),
+            "{bad:?}"
+        );
+    }
+
+    let renames = crate::ExpressionRenames::parse_pairs(vec![
+        "old_a=new_a".into(),
+        "old_b=new_b".into(),
+    ])
+    .unwrap();
+    let doc = json!({
+        "status":"directed","viewpoint":"player","input_pages":0,
+        "frames":[{"camera":"normal","cue":"cut","actors":[
+            {"id":"a","x":30,"focus":true,"expression":{"initial":"old_a","after":null}},
+            {"id":"b","x":70,"focus":true,"expression":{"initial":"neutral","after":{
+                "phrase":"给你的","target":"old_b"
+            }}}
+        ]}]
+    });
+    let (ver, converted, reset) = document_payload(
+        "nekos.adv.direction",
+        2,
+        &doc.to_string(),
+        Some(1),
+        &|_| None,
+        None,
+        &renames,
+    )
+    .unwrap();
+    assert_eq!(ver, 2);
+    assert!(!reset);
+    let parsed: Value = serde_json::from_str(&converted).unwrap();
+    assert_eq!(parsed["frames"][0]["actors"][0]["expression"]["initial"], "new_a");
+    assert_eq!(
+        parsed["frames"][0]["actors"][1]["expression"]["after"]["target"],
+        "new_b"
+    );
+
+    // Renaming into a target that already matches the other side of a reaction is rejected.
+    let colliding = json!({
+        "status":"directed","viewpoint":"player","input_pages":0,
+        "frames":[{"camera":"normal","cue":"cut","actors":[
+            {"id":"a","x":50,"focus":true,"expression":{"initial":"old_a","after":{
+                "phrase":"给你的","target":"new_a"
+            }}}
+        ]}]
+    });
+    assert!(
+        document_payload(
+            "nekos.adv.direction",
+            2,
+            &colliding.to_string(),
+            Some(1),
+            &|_| None,
+            None,
+            &renames,
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("triggered expression")
+    );
+}
+
+#[test]
 fn scenery_checks_version_and_identity_after_parsing() {
     let id = "0193210b-abcd-7001-8000-000000000001";
     let mut scene = json!({
@@ -217,6 +295,7 @@ fn scenery_references_require_an_explicit_mode_and_an_earlier_base() {
             Some(2),
             &|_| None,
             None,
+            &crate::ExpressionRenames::none(),
         )
     };
     let scene = json!({

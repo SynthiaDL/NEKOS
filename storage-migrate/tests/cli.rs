@@ -873,8 +873,9 @@ fn activity_reset_requires_explicit_flag_and_preserves_watermark() {
     drop(db);
     let report = nekos_storage_migrate::apply_with_options(
         &path,
-        nekos_storage_migrate::MigrationOptions {
+        &nekos_storage_migrate::MigrationOptions {
             reset_unverified_activities: true,
+            expression_renames: nekos_storage_migrate::ExpressionRenames::none(),
         },
     )
     .unwrap();
@@ -1025,8 +1026,9 @@ fn version_six_invalidates_all_old_caches_and_reports_each_category() {
     drop(db);
     let report = nekos_storage_migrate::apply_with_options(
         &path,
-        nekos_storage_migrate::MigrationOptions {
+        &nekos_storage_migrate::MigrationOptions {
             reset_unverified_activities: false,
+            expression_renames: nekos_storage_migrate::ExpressionRenames::none(),
         },
     )
     .unwrap();
@@ -1038,8 +1040,9 @@ fn version_six_invalidates_all_old_caches_and_reports_each_category() {
     assert_eq!(check(&path).unwrap(), DatabaseState::Current);
     let again = nekos_storage_migrate::apply_with_options(
         &path,
-        nekos_storage_migrate::MigrationOptions {
+        &nekos_storage_migrate::MigrationOptions {
             reset_unverified_activities: false,
+            expression_renames: nekos_storage_migrate::ExpressionRenames::none(),
         },
     )
     .unwrap();
@@ -1069,8 +1072,9 @@ fn a_physical_legacy_commit_is_reported_as_one_reset_boundary() {
     );
     let report = nekos_storage_migrate::apply_with_options(
         &path,
-        nekos_storage_migrate::MigrationOptions {
+        &nekos_storage_migrate::MigrationOptions {
             reset_unverified_activities: true,
+            expression_renames: nekos_storage_migrate::ExpressionRenames::none(),
         },
     )
     .unwrap();
@@ -3246,8 +3250,9 @@ fn v10_to_v11_preserves_prefix_cache_key_replaces_index_and_clears_ephemeral_cac
 
     let report = nekos_storage_migrate::apply_with_options(
         &path,
-        nekos_storage_migrate::MigrationOptions {
+        &nekos_storage_migrate::MigrationOptions {
             reset_unverified_activities: false,
+            expression_renames: nekos_storage_migrate::ExpressionRenames::none(),
         },
     )
     .unwrap();
@@ -3432,8 +3437,9 @@ fn v11_to_v12_snapshots_scenes_onto_sessions_and_removes_scenes_table() {
 
     let report = nekos_storage_migrate::apply_with_options(
         &path,
-        nekos_storage_migrate::MigrationOptions {
+        &nekos_storage_migrate::MigrationOptions {
             reset_unverified_activities: false,
+            expression_renames: nekos_storage_migrate::ExpressionRenames::none(),
         },
     )
     .unwrap();
@@ -3556,8 +3562,9 @@ fn v12_and_v13_to_v14_retires_legacy_antigravity_and_strips_sealed_prefix_count(
 
     let report = nekos_storage_migrate::apply_with_options(
         &path,
-        nekos_storage_migrate::MigrationOptions {
+        &nekos_storage_migrate::MigrationOptions {
             reset_unverified_activities: false,
+            expression_renames: nekos_storage_migrate::ExpressionRenames::none(),
         },
     )
     .unwrap();
@@ -3649,8 +3656,9 @@ fn v14_to_v15_clears_implicit_cross_session_and_rejects_unknown_cache_strategy()
 
     let report = nekos_storage_migrate::apply_with_options(
         &path,
-        nekos_storage_migrate::MigrationOptions {
+        &nekos_storage_migrate::MigrationOptions {
             reset_unverified_activities: false,
+            expression_renames: nekos_storage_migrate::ExpressionRenames::none(),
         },
     )
     .unwrap();
@@ -3690,8 +3698,9 @@ fn v14_to_v15_clears_implicit_cross_session_and_rejects_unknown_cache_strategy()
     // Repeating apply on migrated v15 DB is a no-op.
     let noop = nekos_storage_migrate::apply_with_options(
         &path,
-        nekos_storage_migrate::MigrationOptions {
+        &nekos_storage_migrate::MigrationOptions {
             reset_unverified_activities: false,
+            expression_renames: nekos_storage_migrate::ExpressionRenames::none(),
         },
     )
     .unwrap();
@@ -3737,4 +3746,100 @@ fn v14_to_v15_clears_implicit_cross_session_and_rejects_unknown_cache_strategy()
         )
         .unwrap();
     assert_eq!(restored, "implicit_cross_session");
+}
+
+#[test]
+fn cli_rename_expression_rewrites_v2_directions_preserves_caches_and_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rename-expr.sqlite3");
+    let db = seed_current(&path);
+    db.execute_batch(
+        r#"INSERT INTO turns(id,session_id,request_id,turn_sequence,user_input,end_time,usage_json)
+             VALUES('t1','s','r1',1,'input','time','[]'),
+                   ('t2','s','r2',2,'input2','time2','[]');
+           UPDATE session_last_turns SET last_turn_id='t2' WHERE session_id='s';
+           INSERT INTO commit_documents(turn_id,kind,version,payload_json) VALUES
+             ('t1','nekos.adv.direction',2,'{"status":"directed","viewpoint":"player","input_pages":0,"frames":[{"camera":"normal","cue":"cut","actors":[{"id":"a","x":50,"focus":true,"expression":{"initial":"old_one","after":{"phrase":"你好","target":"old_two"}}}]}]}'),
+             ('t2','nekos.adv.direction',2,'{"status":"directed","viewpoint":"player","input_pages":0,"frames":[{"camera":"normal","cue":"hold","actors":[{"id":"a","x":50,"focus":true,"expression":null}]}]}');
+           INSERT INTO backend_prefix_caches VALUES('keep-cache','{"kind":"implicit_anchor","anchor_entry_id":"e1","active_turns":1,"compaction_generation":0,"last_input_tokens":100,"last_used_at":1764640000}');"#,
+    )
+    .unwrap();
+    drop(db);
+
+    let before = std::fs::read(&path).unwrap();
+    let check_out = Command::new(env!("CARGO_BIN_EXE_nekos-storage-migrate"))
+        .args([
+            "check",
+            "--database",
+            path.to_str().unwrap(),
+            "--rename-expression",
+            "old_one=new_one",
+            "--rename-expression",
+            "old_two=new_two",
+        ])
+        .output()
+        .unwrap();
+    assert!(check_out.status.success(), "{check_out:?}");
+    let stdout = String::from_utf8(check_out.stdout).unwrap();
+    assert!(stdout.contains("1 historical records"), "{stdout}");
+    assert!(stdout.contains("commit_documents/t1/nekos.adv.direction"), "{stdout}");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(backup_paths(dir.path()).is_empty());
+
+    let apply_out = Command::new(env!("CARGO_BIN_EXE_nekos-storage-migrate"))
+        .args([
+            "apply",
+            "--database",
+            path.to_str().unwrap(),
+            "--rename-expression",
+            "old_one=new_one",
+            "--rename-expression",
+            "old_two=new_two",
+        ])
+        .output()
+        .unwrap();
+    assert!(apply_out.status.success(), "{apply_out:?}");
+    let apply_stdout = String::from_utf8(apply_out.stdout).unwrap();
+    assert!(apply_stdout.contains("1 records migrated"), "{apply_stdout}");
+    assert_eq!(backup_paths(dir.path()).len(), 1);
+
+    let db = Connection::open(&path).unwrap();
+    let migrated: serde_json::Value = serde_json::from_str(
+        &db.query_row::<String, _, _>(
+            "SELECT payload_json FROM commit_documents WHERE turn_id='t1' AND kind='nekos.adv.direction'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        migrated["frames"][0]["actors"][0]["expression"],
+        serde_json::json!({"initial":"new_one","after":{"phrase":"你好","target":"new_two"}})
+    );
+    // Warm caches unrelated to ADV direction stay intact.
+    let cache_count: i64 = db
+        .query_row("SELECT count(*) FROM backend_prefix_caches", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(cache_count, 1);
+    drop(db);
+
+    // Repeating apply with the exact same renames is a read-only no-op.
+    let after_first = std::fs::read(&path).unwrap();
+    let repeat_out = Command::new(env!("CARGO_BIN_EXE_nekos-storage-migrate"))
+        .args([
+            "apply",
+            "--database",
+            path.to_str().unwrap(),
+            "--rename-expression",
+            "old_one=new_one",
+            "--rename-expression",
+            "old_two=new_two",
+        ])
+        .output()
+        .unwrap();
+    assert!(repeat_out.status.success(), "{repeat_out:?}");
+    assert!(String::from_utf8(repeat_out.stdout).unwrap().contains("0 records migrated"));
+    assert_eq!(std::fs::read(&path).unwrap(), after_first);
+    assert_eq!(backup_paths(dir.path()).len(), 1);
 }

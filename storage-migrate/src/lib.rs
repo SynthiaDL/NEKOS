@@ -3,12 +3,13 @@ mod data;
 mod migrations;
 mod planning;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 pub use nekos_storage_schema::DatabaseState;
 use nekos_storage_schema::{SQL, VERSION, inspect, rusqlite, validate};
 use rusqlite::{Connection, MAIN_DB, OpenFlags};
@@ -38,9 +39,79 @@ pub struct Inspection {
     pub issues: Vec<String>,
     pub opaque_documents: Vec<String>,
 }
-#[derive(Debug, Clone, Copy)]
+/// Validated, bijective, non-chaining mapping for renaming persisted ADV expression IDs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpressionRenames {
+    map: BTreeMap<String, String>,
+}
+
+impl ExpressionRenames {
+    pub fn none() -> Self {
+        Self {
+            map: BTreeMap::new(),
+        }
+    }
+
+    pub fn parse_pairs(entries: impl IntoIterator<Item = String>) -> Result<Self> {
+        let mut pairs = Vec::new();
+        for entry in entries {
+            let (old, new) = entry
+                .split_once('=')
+                .with_context(|| format!("invalid expression rename `{entry}`: expected OLD=NEW"))?;
+            ensure!(
+                !new.contains('='),
+                "invalid expression rename `{entry}`: expected single `=`"
+            );
+            pairs.push((old.to_owned(), new.to_owned()));
+        }
+        Self::from_pairs(pairs)
+    }
+
+    pub fn from_pairs(pairs: impl IntoIterator<Item = (String, String)>) -> Result<Self> {
+        let mut map = BTreeMap::new();
+        let mut targets = BTreeSet::new();
+        for (old, new) in pairs {
+            ensure!(
+                data::is_expression_id(&old),
+                "invalid source expression id `{old}`"
+            );
+            ensure!(
+                data::is_expression_id(&new),
+                "invalid target expression id `{new}`"
+            );
+            ensure!(old != new, "expression rename `{old}={new}` is a no-op");
+            ensure!(
+                !map.contains_key(&old),
+                "duplicate source expression id `{old}`"
+            );
+            ensure!(
+                targets.insert(new.clone()),
+                "duplicate target expression id `{new}`"
+            );
+            map.insert(old, new);
+        }
+        for target in &targets {
+            ensure!(
+                !map.contains_key(target),
+                "chained expression rename involving `{target}` is not allowed"
+            );
+        }
+        Ok(Self { map })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    pub(crate) fn get(&self, id: &str) -> Option<&str> {
+        self.map.get(id).map(String::as_str)
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct MigrationOptions {
     pub reset_unverified_activities: bool,
+    pub expression_renames: ExpressionRenames,
 }
 #[derive(Debug)]
 pub struct MigrationReport {
@@ -52,13 +123,26 @@ pub struct MigrationReport {
 }
 
 pub fn audit(path: impl AsRef<Path>) -> Result<Inspection> {
+    audit_with_options(
+        path,
+        &MigrationOptions {
+            reset_unverified_activities: false,
+            expression_renames: ExpressionRenames::none(),
+        },
+    )
+}
+
+pub fn audit_with_options(
+    path: impl AsRef<Path>,
+    options: &MigrationOptions,
+) -> Result<Inspection> {
     let layout = check(path.as_ref())?;
     let db = Connection::open_with_flags(path.as_ref(), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let version: i32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
     let data_checked =
         matches!(layout, DatabaseState::Current | DatabaseState::Legacy) && version >= 6;
     let inspected = if data_checked {
-        data::inspect(&db)?
+        data::inspect_with_options(&db, &options.expression_renames)?
     } else {
         data::DataInspection::default()
     };
@@ -77,8 +161,9 @@ pub fn audit(path: impl AsRef<Path>) -> Result<Inspection> {
 pub fn apply(path: impl AsRef<Path>) -> Result<()> {
     apply_with_options(
         path,
-        MigrationOptions {
+        &MigrationOptions {
             reset_unverified_activities: false,
+            expression_renames: ExpressionRenames::none(),
         },
     )
     .map(|_| ())
@@ -90,10 +175,10 @@ pub fn apply(path: impl AsRef<Path>) -> Result<()> {
 /// stages may already be committed; the reported backup contains the original database.
 pub fn apply_with_options(
     path: impl AsRef<Path>,
-    options: MigrationOptions,
+    options: &MigrationOptions,
 ) -> Result<MigrationReport> {
     let path = path.as_ref();
-    let inspection = audit(path)?;
+    let inspection = audit_with_options(path, options)?;
     let state = inspection.layout;
     match state {
         DatabaseState::Current
@@ -235,9 +320,13 @@ pub fn apply_with_options(
             }
             tx.execute_batch(SQL)?;
             validate(&tx).context("validate migrated database layout")?;
-            let mut report =
-                data::migrate(&tx, version < 12, options.reset_unverified_activities)
-                    .context("migrate persistent data formats")?;
+            let mut report = data::migrate(
+                &tx,
+                version < 12,
+                options.reset_unverified_activities,
+                &options.expression_renames,
+            )
+            .context("migrate persistent data formats")?;
             report.changed_records += conversation_updates + stage_cache_updates;
             for (category, count) in pre_cleared_caches {
                 *report.invalidated_caches.entry(category).or_default() += count;
