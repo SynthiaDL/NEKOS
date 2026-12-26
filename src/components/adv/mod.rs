@@ -8,7 +8,7 @@ pub use boundary::{
     Binding, Cache, Catalog, Checked, CheckedTrack, Failure, IdleFrame, IdlePortrait,
     IdleTimelines, Installation, Job, Painting, Policy, Portraits, Settings, Timeline,
 };
-pub(crate) use boundary::{Direction, ImageLease};
+pub(crate) use boundary::{CacheSnapshot, Direction, ImageLease};
 use nekos_inference::types::{CallInput, CallOptions, StructuredRequest};
 
 // Mirrors the Web reader's paragraphs, including JS whitespace, CRLF and

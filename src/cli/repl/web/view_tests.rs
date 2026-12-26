@@ -283,7 +283,7 @@ async fn published_page_handles_bounds_and_opening() {
 }
 
 #[tokio::test]
-async fn idle_asset_enforces_branch_auth_gzip_negotiation_and_page_includes_earlier_idle_actors() {
+async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
     use nekos::components::scenes::SceneFile;
     use nekos_contracts::persistence::{CommitBatch, Document};
     use std::collections::BTreeMap;
@@ -368,10 +368,6 @@ async fn idle_asset_enforces_branch_auth_gzip_negotiation_and_page_includes_earl
     }
 
     let snapshot = runtime.session_snapshot(&session.id).await.unwrap();
-    assert!(snapshot.adv.permits_actor("chocola"));
-    assert!(snapshot.adv.permits_actor("shigure"));
-    assert!(!snapshot.adv.permits_actor("vanilla"));
-
     let frame_json = r#"{"eyeX":600.0,"eyeY":400.0,"scale":1.2,"timelines":{"main":"\u901a\u5e38","waiting":"\u5f85\u6a5f"}}"#;
     let model_bytes: Arc<[u8]> = Arc::from(b"fake-gzip-psb".as_slice());
     let driver_bytes: Arc<[u8]> = Arc::from(b"export const driver = 1;".as_slice());
@@ -408,15 +404,23 @@ async fn idle_asset_enforces_branch_auth_gzip_negotiation_and_page_includes_earl
         ..Published::empty(crate::catalog_fixture::catalog())
     };
 
-    // Unauthorized actors return 404 for both model and driver.
-    assert_eq!(
-        published
-            .idle_asset("vanilla", IdleAsset::Model { accepts_gzip: true })
-            .status(),
-        Code::NOT_FOUND
-    );
+    // Vanilla never appeared in this branch.
+    assert_eq!(published.portrait("vanilla"), Some([7, 8, 9].as_slice()));
+    assert!(published.portrait("../vanilla").is_none());
     assert_eq!(
         published.idle_asset("vanilla", IdleAsset::Driver).status(),
+        Code::OK
+    );
+    let archive = published.idle_asset("vanilla", IdleAsset::Archive);
+    assert_eq!(archive.status(), Code::OK);
+    assert_eq!(archive.headers()[header::CONTENT_TYPE], "application/gzip");
+    assert!(!archive.headers().contains_key(header::CONTENT_ENCODING));
+    assert_eq!(
+        to_bytes(archive.into_body(), 65536).await.unwrap().as_ref(),
+        model_bytes.as_ref()
+    );
+    assert_eq!(
+        published.idle_asset("azuki", IdleAsset::Driver).status(),
         Code::NOT_FOUND
     );
     assert_eq!(
@@ -426,7 +430,7 @@ async fn idle_asset_enforces_branch_auth_gzip_negotiation_and_page_includes_earl
         Code::NOT_FOUND
     );
 
-    // Branch-permitted actor with static portrait but no idle library returns 204.
+    // Installed actor with static portrait but no idle library returns 204.
     assert_eq!(
         published
             .idle_asset("shigure", IdleAsset::Model { accepts_gzip: true })
@@ -501,13 +505,18 @@ async fn idle_asset_enforces_branch_auth_gzip_negotiation_and_page_includes_earl
     let driver_body = to_bytes(driver_resp.into_body(), 65_536).await.unwrap();
     assert_eq!(driver_body.as_ref(), driver_bytes.as_ref());
 
-    // Latest 15-turn window (turns 2..=16) still advertises chocola from turn 1 in idleActors,
-    // while excluding unauthorized vanilla and idle-less shigure.
     let latest = published.page(16);
     assert_eq!(latest.status(), Code::OK);
     let latest_json: Value =
         serde_json::from_slice(&to_bytes(latest.into_body(), 65_536).await.unwrap()).unwrap();
     assert_eq!(latest_json["before"], json!(1));
     assert_eq!(latest_json["turns"].as_array().unwrap().len(), 15);
-    assert_eq!(latest_json["idleActors"], json!(["chocola"]));
+    assert_eq!(latest_json["assets"]["portraits"], true);
+    assert!(
+        latest_json["assets"]["backgrounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|url| url == "/adv/living-morning.png")
+    );
 }

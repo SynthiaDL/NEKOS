@@ -12,8 +12,11 @@ import { pendingLine } from './pages.ts'
 import { createPlayback, pageAction, pageCue, pageText, type Bookmark, type Playback, type Position, type Speed } from './playback.ts'
 import { readStory, type Page } from './story.ts'
 import type { IdleSession } from './idle.ts'
+import type { ImagePool } from './images.ts'
+import type { BackgroundState } from '../boundary.ts'
 
 export type Options = {
+  images?: {pool: ImagePool, state: BackgroundState}
   idleSession?: IdleSession
   initialIndex?: number
   initialReply?: boolean
@@ -367,7 +370,7 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
   speed.value = options.speed ?? preferredSpeed(reduced.matches)
   const idlePaused = () => suspended || log.isOpen() || guide.isOpen() || document.hidden || portrait.matches
   player = createPlayback(title, pages, {
-    idleSession: options.idleSession,
+    imagePool: options.images?.pool, idleSession: options.idleSession,
     art, words, speed: getSpeed, reduced: () => reduced.matches,
     paused: () => idlePaused() || !!pendingWords || hidden,
     idlePaused,
@@ -411,6 +414,7 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
     }
   })
   try {
+    if (options.images) player.syncBackgrounds(options.images.state)
     if (options.initialReply && pages[index].origin === 'input') player.goTo(index)
     else player.start(index, options.bookmark)
     observer.observe(words)
@@ -424,8 +428,8 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
   if (orientation?.lock) {
     try { orientation.lock('landscape').catch(() => {}) } catch { /* CSS rotation permissions vary. */ }
   }
-  const { advance, back, replay, goTo, latest, append, current, bookmark } = player
-  return { advance, back, replay, goTo, latest, append, current, bookmark, speed: getSpeed,
+  const { advance, back, replay, goTo, latest, append, current, bookmark, syncBackgrounds } = player
+  return { advance, back, replay, goTo, latest, append, current, bookmark, syncBackgrounds, speed: getSpeed,
     history: commands.history, logPosition,
     suspend(value: boolean) { suspended = value; player.wake() },
     destroy() { observer.disconnect(); dispose() } }

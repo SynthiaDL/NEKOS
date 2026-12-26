@@ -3,7 +3,8 @@ import type { HistoryPage } from './boundary.ts'
 import type { Change, createClient, Direction } from './client.ts'
 import type { Bookmark } from './adv/playback.ts'
 import { createIdleSession, type IdleSession } from './adv/idle.ts'
-import { idleBottom } from './adv/portraits.ts'
+import { idleBottom, portraits } from './adv/portraits.ts'
+import { createImagePool, type ImagePool } from './adv/images.ts'
 import { pageId, paragraphs } from './adv/paragraphs.ts'
 import { formatTime, lineParts, playerAction } from './format.ts'
 import { Button } from './ui/Button.tsx'
@@ -51,7 +52,7 @@ function Empty() {
 
 export function createReader(client: Client, focusDraft: () => void, openSaves: (turn?: number) => void,
   openIdeas: () => void) {
-  const emptyHistory = (): HistoryPage => ({before: 0, opening: null, openingTime: null, openingBackground: null, turns: [], idleActors: []})
+  const emptyHistory = (): HistoryPage => ({before: 0, opening: null, openingTime: null, openingBackground: null, turns: [], assets: {backgrounds: [], portraits: false}})
   const [history, setHistory] = createStore<HistoryPage>(emptyHistory())
   const [active, setActive] = createSignal(false)
   const [ready, setReady] = createSignal(false)
@@ -68,8 +69,8 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
   const [unread, setUnread] = createSignal(0)
   const portrait = matchMedia('(orientation: portrait)')
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  let models: {session: string, idle: IdleSession} | undefined
-  let idleActors: string[] = []
+  let models: IdleSession | undefined
+  let images: ImagePool | undefined
   let story!: HTMLElement, pages!: HTMLElement, root!: HTMLDivElement
   let prefer = readPreference('reader-mode') === 'adv'
   let reader: Module | undefined
@@ -118,21 +119,31 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
   // the committed writing state before a new turn decides whether to follow.
   createEffect(writing, editing => { adv?.suspend(suspended || editing) })
 
-  function syncIdle(session = client.session()?.id) {
-    if (models && models.session !== session) {
-      models.idle.destroy()
-      models = undefined
-    }
-    if (!session || !idleBottom || (!prefer && !active())) return
-    models ??= {session, idle: createIdleSession(idleBottom, () => reduced.matches)}
-    if (idleActors.length) models.idle.preload(idleActors)
+  // Image status can change without a new story version. A session change
+  // replaces the reader and invalidates this callback.
+  createEffect(client.state, state => {
+    const mounted = adv
+    if (mounted && state?.session) queueMicrotask(() => {
+      if (!disposed && mounted === adv && client.state() === state) mounted.syncBackgrounds(state)
+    })
+  })
+
+  function releaseAssets() {
+    models?.destroy()
+    models = undefined
+    images?.destroy()
+    images = undefined
+  }
+
+  function preloadModels() {
+    models?.preload(portraits.actors.keys())
   }
 
   onSettled(() => {
     // The rotate screen is inside the stage. Leave edit mode so its text-mode
     // action is reachable after turning a device with the keyboard open.
     const rotate = () => { if (portrait.matches && writing()) resume() }
-    const motion = () => { if (!reduced.matches) syncIdle() }
+    const motion = () => { if (!reduced.matches) preloadModels() }
     portrait.addEventListener('change', rotate)
     reduced.addEventListener('change', motion)
     const observer = new ResizeObserver(() => {
@@ -149,7 +160,7 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
       reduced.removeEventListener('change', motion)
       observer.disconnect()
       adv?.destroy()
-      models?.idle.destroy()
+      releaseAssets()
       document.body.classList.remove('reading-adv')
     }
   })
@@ -200,7 +211,6 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
   function mount(start: Start, initialReply = false) {
     const session = client.session()
     if (!prefer || !reader || !session) return
-    syncIdle(session.id)
     const editing = writing() && !!start.bookmark
     stop()
     retryEarlier = false
@@ -208,10 +218,16 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
     setActive(true)
     setAdvTurn(undefined)
     setReady(true)
-    flush() // Commit the history window and reveal the host before mounting.
+    flush() // Commit the history window and reveal the host before reading its asset list.
+    images ??= createImagePool(matchMedia('(pointer: coarse) and (hover: none)').matches, history.assets)
+    images.select(session.id)
+    if (idleBottom && history.assets.portraits) {
+      models ??= createIdleSession(idleBottom, () => reduced.matches, undefined, images.mobile)
+      preloadModels()
+    }
     try {
       adv = reader.mountReplay(root, history, session.scene || '自由故事', start, {
-        onEnd: compose, initialReply, idleSession: models?.idle,
+        onEnd: compose, initialReply, idleSession: models, images: {pool: images, state: client.state()!},
         interaction: {
           locked: client.locked, loading: client.loading, pendingReply,
           historyActions: Navigation, turnTime,
@@ -227,6 +243,7 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
         onEarlier: client.before() ? () => earlier('previous') : undefined
       })
       setReady(!!adv)
+      images.preload()
       if (editing && adv) setWriting(true)
       adv?.suspend(suspended || editing)
       if (adv && !suspended && !editing && !start.log) root.focus({preventScroll: true})
@@ -261,10 +278,8 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
   }
 
   function publish(data: HistoryPage | null, change: Change) {
-    // Defer idle asset fetches and WebGL allocation out of pure text mode.
-    // Once ADV is entered for a save, pagination and mode toggles reuse it.
-    idleActors = data ? data.idleActors : []
-    syncIdle(data ? client.session()?.id : undefined)
+    if (!data) releaseAssets()
+    else images?.select(client.session()?.id)
     if (change === 'reset' || !data) {
       // Reconnecting may replace the history window without changing saves.
       if (!data || bookmark?.session !== client.session()?.id) bookmark = undefined
@@ -293,6 +308,8 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
       if (position?.end) position = undefined
       if (reader && adv) {
         const retain = change === 'reply' && dismissedReply() === client.state()?.last.id
+        // Appending can display the new background synchronously.
+        adv.syncBackgrounds(client.state()!)
         try { adv.append(reader.replayPages({turns: [row]}), retain ? 'retain' : change) }
         catch { mount({previous: false}, change === 'reply') }
       } else if (active()) mount({previous: false}, change === 'reply')

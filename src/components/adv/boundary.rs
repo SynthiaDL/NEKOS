@@ -14,9 +14,9 @@ pub use cast::{IdleFrame, IdlePortrait, IdleTimelines, Installation, Portraits};
 pub(crate) use direction::Direction;
 use nekos_contracts::{persistence::Document, state::Unchecked};
 use nekos_inference::types::SchemaValue;
-pub(crate) use scenery::ImageLease;
 pub(super) use scenery::expanded_schema;
 pub use scenery::{Cache, Job, Painting, Policy};
+pub(crate) use scenery::{CacheSnapshot, ImageLease};
 use scenery::{EXPANDED, ExpandedTrack, Extension, Registry};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -420,10 +420,10 @@ impl CheckedTrack {
 pub struct Timeline {
     pub(super) assets: Arc<Catalog>,
     tracks: BTreeMap<String, CheckedTrack>,
-    actors: std::collections::BTreeSet<String>,
     blocking: direction::Blocking,
     registry: Registry,
     visible: std::collections::BTreeSet<uuid::Uuid>,
+    predicted: std::collections::BTreeSet<uuid::Uuid>,
 }
 
 impl Timeline {
@@ -431,23 +431,29 @@ impl Timeline {
         Self {
             assets,
             tracks: BTreeMap::new(),
-            actors: std::collections::BTreeSet::new(),
             blocking: direction::Blocking::default(),
             registry: Registry::default(),
             visible: std::collections::BTreeSet::new(),
+            predicted: std::collections::BTreeSet::new(),
         }
     }
     pub fn opening_background(&self, scene: Option<&str>) -> Option<&str> {
         self.assets.opening_background(scene)
     }
-    pub fn permits_actor(&self, id: &str) -> bool {
-        self.actors.contains(id)
+    pub fn background_urls(&self) -> impl Iterator<Item = &str> {
+        self.assets.images().iter().map(|image| image.url.as_str())
     }
     pub fn get(&self, id: &str) -> Option<&CheckedTrack> {
         self.tracks.get(id)
     }
-    pub fn permits(&self, id: uuid::Uuid) -> bool {
+    pub fn arrived(&self, id: uuid::Uuid) -> bool {
         self.visible.contains(&id)
+    }
+    pub(crate) fn image_ids(&self, predictions: bool) -> impl Iterator<Item = uuid::Uuid> + '_ {
+        self.visible
+            .iter()
+            .chain(self.predicted.iter().filter(move |_| predictions))
+            .copied()
     }
     pub(super) fn registry_len(&self) -> usize {
         self.registry.len()
@@ -470,8 +476,19 @@ impl Timeline {
         self.remember_direction(&track);
         if let Some(extension) = &track.extension {
             self.registry.add(extension);
-            self.visible
-                .extend(extension.jobs().filter(|job| !job.predicted()).map(Job::id));
+            // Only checked jobs from the committed ancestor chain contribute
+            // permissions. A later forecast cannot undo an actual arrival.
+            for job in extension.jobs() {
+                let asset = job.id();
+                if job.predicted() {
+                    if !self.arrived(asset) {
+                        self.predicted.insert(asset);
+                    }
+                } else {
+                    self.predicted.remove(&asset);
+                    self.visible.insert(asset);
+                }
+            }
         }
         self.tracks.insert(id, track);
     }

@@ -1,7 +1,6 @@
 import { paragraphs } from './adv/paragraphs.ts'
 import { catalogId } from './adv/background.ts'
 import { framing } from './adv/direction.ts'
-import { portraits } from './adv/portraits.ts'
 
 // Decode Web service responses before publishing anything to subscribers.
 export class InvalidResponse extends TypeError {}
@@ -73,20 +72,34 @@ export function snapshot(value: unknown, requestId?: string) {
   if (active?.cancel && active.cancelling) invalid()
   if (requestId && (checked?.status === 'active') !== (active?.id === requestId)) invalid()
   if (requestId && last.id === requestId && checked?.status !== last.status) invalid()
+  const seen = new Set<string>()
+  function privateUrl(value: unknown) {
+    const src = text(value)
+    if (!s || !privateBackground.test(src) || seen.has(src)) invalid()
+    seen.add(src)
+    return src
+  }
+  const readyBackgrounds = list(data.readyBackgrounds, entry => ({
+    src: privateUrl(entry.src), predicted: flag(entry.predicted)
+  }))
+  if (!Array.isArray(data.pendingBackgrounds)) invalid()
+  const pendingBackgrounds = data.pendingBackgrounds.map(privateUrl)
   return {
-    version: text(data.version), last,
+    version: text(data.version), last, readyBackgrounds, pendingBackgrounds,
     session: s && {...session(s), options: s.options === null ? [] :
       list(s.options, o => ({input: text(o.input), note: optional(o.note)}))},
     active, receipt: checked, retry: retry(data.retry), roster: data.roster.map(text)
   }
 }
 export type Snapshot = ReturnType<typeof snapshot>
+export type BackgroundState = Pick<Snapshot, 'readyBackgrounds' | 'pendingBackgrounds'>
 
+const privateBackground = /^\/api\/adv\/[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 function background(value: unknown, privateAllowed: boolean) {
   if (value === null) return null
   const url = text(value)
   if (catalogId(/^\/adv\/(.+)\.png$/.exec(url)?.[1])) return url
-  if (privateAllowed && /^\/api\/adv\/[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(url)) return url
+  if (privateAllowed && privateBackground.test(url)) return url
   return invalid()
 }
 
@@ -99,11 +112,12 @@ function direction(input: unknown, pages: number) {
   })
 }
 
-function idleActors(value: unknown) {
-  if (!Array.isArray(value) || value.length > portraits.actors.size) invalid()
-  const ids = value.map(text)
-  if (new Set(ids).size !== ids.length || ids.some(id => !portraits.actors.has(id))) invalid()
-  return ids
+function fixedAssets(value: unknown) {
+  const row = record(value)
+  if (!Array.isArray(row.backgrounds)) invalid()
+  const backgrounds = row.backgrounds.map(item => background(item, false) ?? invalid())
+  if (new Set(backgrounds).size !== backgrounds.length) invalid()
+  return {backgrounds, portraits: flag(row.portraits)}
 }
 
 export function historyPage(value: unknown, end: number) {
@@ -123,7 +137,7 @@ export function historyPage(value: unknown, end: number) {
   const opening = optional(data.opening), openingTime = optional(data.openingTime)
   if (!!opening !== !!openingTime || (before > 0 && opening !== null)) invalid()
   return {before, opening, openingTime, openingBackground: background(data.openingBackground, false), turns,
-    idleActors: idleActors(data.idleActors)}
+    assets: fixedAssets(data.assets)}
 }
 export type HistoryPage = ReturnType<typeof historyPage>
 

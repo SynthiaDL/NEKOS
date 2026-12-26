@@ -375,8 +375,23 @@ fn selector(responses: Vec<Value>) -> Camera {
     }
 }
 
+async fn read_authorized(
+    access: nekos::orchestrator::ImageAccess,
+    timeline: &nekos::components::adv::Timeline,
+    asset: uuid::Uuid,
+) -> Option<Vec<u8>> {
+    access
+        .for_branch(timeline)
+        .await
+        .unwrap()
+        .read(asset)
+        .expect("asset should be authorized on branch")
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
-async fn predicted_picture_is_private_until_arrival_and_never_blocks_or_repeats() {
+async fn committed_prediction_can_preload_on_its_branch_without_arrival_or_repeat() {
     use nekos_test_fakes::{ControlSpec, TurnControl, sidecar_path};
     let (dir, storage) = database().await;
     let id = create(&storage).await;
@@ -421,14 +436,33 @@ async fn predicted_picture_is_private_until_arrival_and_never_blocks_or_repeats(
     let initial = runtime.session_snapshot(&id).await.unwrap();
     let first_track = initial.adv.get(&first.turn_id).unwrap();
     let asset = first_track.jobs().next().unwrap().id();
-    assert!(!initial.adv.permits(asset));
+    assert!(!initial.adv.arrived(asset));
+    let mut images = runtime
+        .image_access()
+        .for_branch(&initial.adv)
+        .await
+        .unwrap();
+    assert!(images.read(asset).is_some());
+    assert!(images.ready().next().is_none());
+    assert_eq!(images.pending().collect::<Vec<_>>(), [asset]);
+    let unrelated = create(&storage).await;
+    let unrelated = runtime.session_snapshot(&unrelated).await.unwrap();
+    assert!(
+        runtime
+            .image_access()
+            .for_branch(&unrelated.adv)
+            .await
+            .unwrap()
+            .read(asset)
+            .is_none()
+    );
     assert_eq!(
         first_track.backgrounds().unwrap(),
         [Some("/adv/living-morning.png"); 2]
     );
     let second = runtime.run_turn(&id, "出发", "two").await.unwrap();
     let arrived = runtime.session_snapshot(&id).await.unwrap();
-    assert!(arrived.adv.permits(asset));
+    assert!(arrived.adv.arrived(asset));
     assert_eq!(
         arrived
             .adv
@@ -442,13 +476,16 @@ async fn predicted_picture_is_private_until_arrival_and_never_blocks_or_repeats(
     let fork = sessions::fork_at_validating_planning(&storage, &id, Some(&first.turn_id))
         .await
         .unwrap();
+    let inherited = runtime.session_snapshot(&fork.id).await.unwrap();
+    assert!(!inherited.adv.arrived(asset));
     assert!(
-        !runtime
-            .session_snapshot(&fork.id)
+        runtime
+            .image_access()
+            .for_branch(&inherited.adv)
             .await
             .unwrap()
-            .adv
-            .permits(asset)
+            .read(asset)
+            .is_some()
     );
     // A second runtime arriving on the fork competes for the same file lease.
     let (other_fake, other_binding) = images::binding(
@@ -468,14 +505,49 @@ async fn predicted_picture_is_private_until_arrival_and_never_blocks_or_repeats(
         Some(other_binding),
     )
     .unwrap();
+    // A reader on the shared prediction has no local queue entry at all.
+    let mut observer = other
+        .image_access()
+        .for_branch(&inherited.adv)
+        .await
+        .unwrap();
+    assert_eq!(observer.pending().collect::<Vec<_>>(), [asset]);
     other.run_turn(&fork.id, "", "arrival").await.unwrap();
-    assert!(other.image_access().read(asset).await.unwrap().is_none());
+    let other_fork = other.session_snapshot(&fork.id).await.unwrap();
+    assert!(
+        read_authorized(other.image_access(), &other_fork.adv, asset)
+            .await
+            .is_none()
+    );
     assert_eq!(
         other.image_access().state(asset).await,
         ImageState::AnotherProcess
     );
+    let mut peer = other
+        .image_access()
+        .for_branch(&other_fork.adv)
+        .await
+        .unwrap();
+    assert_eq!(peer.pending().collect::<Vec<_>>(), [asset]);
+    assert!(peer.ready().next().is_none());
     std::fs::write(gate, "ok").unwrap();
-    let png = runtime.image_access().read(asset).await.unwrap().unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(15), images.wait_for_images())
+        .await
+        .unwrap();
+    assert_eq!(images.ready().collect::<Vec<_>>(), [asset]);
+    assert!(images.pending().next().is_none());
+    let png = images.read(asset).unwrap().await.unwrap().unwrap();
+    // No new turn or snapshot is needed on either reader.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(observer.wait_for_images(), peer.wait_for_images());
+    })
+    .await
+    .unwrap();
+    for branch in [&peer, &observer] {
+        assert_eq!(branch.ready().collect::<Vec<_>>(), [asset]);
+        assert!(branch.pending().next().is_none());
+        assert_eq!(branch.read(asset).unwrap().await.unwrap().unwrap(), png);
+    }
     assert_eq!(other.image_access().state(asset).await, ImageState::Ready);
     assert!(!sidecar_path(other_fake.binary_path(), "turn-count").exists());
     other.shutdown().await;
@@ -495,10 +567,79 @@ async fn predicted_picture_is_private_until_arrival_and_never_blocks_or_repeats(
         asset
     );
     assert_eq!(
-        runtime.image_access().read(asset).await.unwrap().unwrap(),
+        read_authorized(runtime.image_access(), &resumed.adv, asset)
+            .await
+            .unwrap(),
         png
     );
     runtime.shutdown().await;
+    // On reload the cache alone grants nothing. Shared ancestor predictions
+    // are eligible only with predictions enabled; arrivals remain readable.
+    let sibling = sessions::fork_at_validating_planning(&storage, &id, Some(&first.turn_id))
+        .await
+        .unwrap();
+    let (_reloaded_fake, reloaded_binding) = images::binding(
+        dir.path(),
+        &fixture_png(),
+        selector(vec![]),
+        &ControlSpec::default(),
+        images::policy(),
+    );
+    let reloaded = fixture_runtime_with_adv(
+        storage.clone(),
+        FakeWriter::successful(0),
+        FakeReviewClient::passing(0),
+        isolated_turn_prompts(),
+        Some(reloaded_binding),
+    )
+    .unwrap();
+    let reloaded_fork = reloaded.session_snapshot(&sibling.id).await.unwrap();
+    assert!(!reloaded_fork.adv.arrived(asset));
+    let restored = reloaded
+        .image_access()
+        .for_branch(&reloaded_fork.adv)
+        .await
+        .unwrap();
+    assert!(restored.read(asset).is_some());
+    assert_eq!(restored.ready().collect::<Vec<_>>(), [asset]);
+    reloaded.shutdown().await;
+    drop(reloaded);
+    let mut disabled = images::policy();
+    disabled["predict"] = false.into();
+    let (_disabled_fake, binding) = images::binding(
+        dir.path(),
+        &fixture_png(),
+        selector(vec![]),
+        &ControlSpec::default(),
+        disabled,
+    );
+    let disabled = fixture_runtime_with_adv(
+        storage.clone(),
+        FakeWriter::successful(0),
+        FakeReviewClient::passing(0),
+        isolated_turn_prompts(),
+        Some(binding),
+    )
+    .unwrap();
+    let forked = disabled.session_snapshot(&sibling.id).await.unwrap();
+    assert!(!forked.adv.arrived(asset));
+    let denied = disabled
+        .image_access()
+        .for_branch(&forked.adv)
+        .await
+        .unwrap();
+    assert!(denied.read(asset).is_none());
+    assert!(denied.ready().next().is_none());
+    let arrived = disabled.session_snapshot(&id).await.unwrap();
+    let allowed = disabled
+        .image_access()
+        .for_branch(&arrived.adv)
+        .await
+        .unwrap();
+    assert!(allowed.read(asset).is_some());
+    assert_eq!(allowed.ready().collect::<Vec<_>>(), [asset]);
+    disabled.shutdown().await;
+    drop(disabled);
     assert_eq!(
         std::fs::read_to_string(sidecar_path(fake.binary_path(), "turn-count")).unwrap(),
         "1"
@@ -561,9 +702,14 @@ async fn budget_reserves_demand_and_retries_only_before_submission() {
     .unwrap();
     let first = runtime.run_turn(&id, "", "one").await.unwrap();
     let snapshot = runtime.session_snapshot(&id).await.unwrap();
+    let branch = runtime
+        .image_access()
+        .for_branch(&snapshot.adv)
+        .await
+        .unwrap();
     let mut states = std::collections::BTreeMap::new();
     for job in snapshot.adv.get(&first.turn_id).unwrap().jobs() {
-        let _ = runtime.image_access().read(job.id()).await.unwrap();
+        let _ = branch.read(job.id()).unwrap().await.unwrap();
         states.insert(job.title(), runtime.image_access().state(job.id()).await);
     }
     assert_eq!(states["local-z"], ImageState::Ready);
@@ -579,7 +725,11 @@ async fn budget_reserves_demand_and_retries_only_before_submission() {
         .next()
         .unwrap()
         .id();
-    assert!(runtime.image_access().read(asset).await.unwrap().is_none());
+    assert!(
+        read_authorized(runtime.image_access(), &snapshot.adv, asset)
+            .await
+            .is_none()
+    );
     assert_eq!(
         runtime.image_access().state(asset).await,
         ImageState::Limited
@@ -643,7 +793,11 @@ async fn ambiguous_submission_needs_explicit_retry_and_shutdown_reaps_peer() {
         .id();
     let counter = sidecar_path(fake.binary_path(), "turn-count");
     for count in [1, 2] {
-        assert!(runtime.image_access().read(asset).await.unwrap().is_none());
+        assert!(
+            read_authorized(runtime.image_access(), &snapshot.adv, asset)
+                .await
+                .is_none()
+        );
         assert_eq!(
             runtime.image_access().state(asset).await,
             ImageState::Failed
@@ -681,7 +835,12 @@ async fn ambiguous_submission_needs_explicit_retry_and_shutdown_reaps_peer() {
     assert_eq!(charged, [20], "the rejected tool still has a receipt");
     session.close().await;
     runtime.run_turn(&id, "", "after-switch").await.unwrap();
-    assert!(runtime.image_access().read(asset).await.unwrap().is_none());
+    let after = runtime.session_snapshot(&id).await.unwrap();
+    assert!(
+        read_authorized(runtime.image_access(), &after.adv, asset)
+            .await
+            .is_none()
+    );
     assert_eq!(std::fs::read_to_string(&counter).unwrap(), "3");
     runtime.shutdown().await;
     assert_eq!(storage.history(&id).await.unwrap().len(), 2);
@@ -759,28 +918,19 @@ async fn concurrent_workers_share_budget_and_queued_arrival_overtakes_forecast()
         ImageState::Queued
     );
     std::fs::write(gate, "ok").unwrap();
+    let branch = runtime
+        .image_access()
+        .for_branch(&snapshot.adv)
+        .await
+        .unwrap();
     for job in [arrival, track(&third.turn_id).jobs().next().unwrap()] {
-        assert!(
-            runtime
-                .image_access()
-                .read(job.id())
-                .await
-                .unwrap()
-                .is_some()
-        );
+        assert!(branch.read(job.id()).unwrap().await.unwrap().is_some());
     }
     let last = track(&second.turn_id)
         .jobs()
         .find(|job| job.predicted())
         .unwrap();
-    assert!(
-        runtime
-            .image_access()
-            .read(last.id())
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(branch.read(last.id()).unwrap().await.unwrap().is_none());
     assert_eq!(
         runtime.image_access().state(last.id()).await,
         ImageState::Limited
@@ -829,7 +979,11 @@ async fn timed_out_picture_keeps_the_committed_turn_and_does_not_resubmit() {
         .next()
         .unwrap()
         .id();
-    assert!(runtime.image_access().read(asset).await.unwrap().is_none());
+    assert!(
+        read_authorized(runtime.image_access(), &snapshot.adv, asset)
+            .await
+            .is_none()
+    );
     assert_eq!(
         runtime.image_access().state(asset).await,
         ImageState::Failed
@@ -884,10 +1038,8 @@ async fn image_context_thresholds_keep_the_receipt_and_never_replay_on_restart()
         )
         .unwrap();
         let turn = runtime.run_turn(&id, "", "first").await.unwrap();
-        let asset = runtime
-            .session_snapshot(&id)
-            .await
-            .unwrap()
+        let snapshot = runtime.session_snapshot(&id).await.unwrap();
+        let asset = snapshot
             .adv
             .get(&turn.turn_id)
             .unwrap()
@@ -896,7 +1048,9 @@ async fn image_context_thresholds_keep_the_receipt_and_never_replay_on_restart()
             .unwrap()
             .id();
         assert_eq!(
-            runtime.image_access().read(asset).await.unwrap().is_some(),
+            read_authorized(runtime.image_access(), &snapshot.adv, asset)
+                .await
+                .is_some(),
             published
         );
         runtime.shutdown().await;
@@ -933,8 +1087,11 @@ async fn image_context_thresholds_keep_the_receipt_and_never_replay_on_restart()
         )
         .unwrap();
         runtime.run_turn(&id, "", "restart").await.unwrap();
+        let restarted = runtime.session_snapshot(&id).await.unwrap();
         assert_eq!(
-            runtime.image_access().read(asset).await.unwrap().is_some(),
+            read_authorized(runtime.image_access(), &restarted.adv, asset)
+                .await
+                .is_some(),
             published
         );
         let counter = sidecar_path(second.binary_path(), "turn-count");
@@ -942,7 +1099,11 @@ async fn image_context_thresholds_keep_the_receipt_and_never_replay_on_restart()
         if !published {
             let session = runtime.open_foreground(&id).unwrap();
             runtime.retry_images(&session, &turn.turn_id).await.unwrap();
-            assert!(runtime.image_access().read(asset).await.unwrap().is_some());
+            assert!(
+                read_authorized(runtime.image_access(), &restarted.adv, asset)
+                    .await
+                    .is_some()
+            );
             assert_eq!(std::fs::read_to_string(counter).unwrap(), "1");
         }
         runtime.shutdown().await;
@@ -1005,10 +1166,8 @@ async fn changing_credentials_discards_inflight_picture_without_losing_usage() {
         .unwrap();
     assert!(prior.check_identity().is_err());
     std::fs::write(gate, "go").unwrap();
-    let asset = runtime
-        .session_snapshot(&id)
-        .await
-        .unwrap()
+    let snapshot = runtime.session_snapshot(&id).await.unwrap();
+    let asset = snapshot
         .adv
         .get(&turn.turn_id)
         .unwrap()
@@ -1016,7 +1175,11 @@ async fn changing_credentials_discards_inflight_picture_without_losing_usage() {
         .next()
         .unwrap()
         .id();
-    assert!(runtime.image_access().read(asset).await.unwrap().is_none());
+    assert!(
+        read_authorized(runtime.image_access(), &snapshot.adv, asset)
+            .await
+            .is_none()
+    );
     runtime.shutdown().await;
     assert_eq!(
         std::fs::read_to_string(sidecar_path(fake.binary_path(), "turn-count")).unwrap(),

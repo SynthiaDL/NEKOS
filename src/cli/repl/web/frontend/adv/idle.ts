@@ -1,6 +1,8 @@
-import { createDevice, type Device, type IdleFrame, type IdleTimelines, type Player } from './emote.ts'
+import { createDevice, prepareDriver, type Device, type IdleFrame, type IdleTimelines, type Player } from './emote.ts'
 import { isTimelineName } from './idle-format.ts'
 import { portraits } from './portraits.ts'
+import { portraitUrl } from './direction.ts'
+import { sourceOf } from './images.ts'
 
 export type { IdleFrame, IdleTimelines }
 export type DeviceFactory = (url: string, source: {width: number, height: number}, signal: AbortSignal) => Promise<Device>
@@ -8,6 +10,7 @@ export type DeviceFactory = (url: string, source: {width: number, height: number
 type Model = {
   canvas: HTMLCanvasElement
   player?: Player
+  archive?: {blob: Blob, frame: IdleFrame}
 }
 type Appearance = {
   layer: HTMLElement
@@ -42,17 +45,22 @@ export function readFrame(header: string | null): IdleFrame {
 export type IdleSession = ReturnType<typeof createIdleSession>
 export type IdleStage = ReturnType<IdleSession['attach']>
 
-// One device and one player per authorized actor for the selected save.
+// A pairing owns one device and the installed models across saves.
 // Only a mounted stage owns DOM layers and a frame clock.
-export function createIdleSession(bottom: number, reduced: () => boolean, openDevice: DeviceFactory = createDevice) {
+export function createIdleSession(bottom: number, reduced: () => boolean, openDevice?: DeviceFactory, mobile = false) {
   const models = new Map<string, Model>()
   const queued = new Set<string>()
   const loadingActors = new Set<string>()
+  const wanted = new Set<string>()
+  const upcoming = new Set<string>()
+  const needed = (id: string) => wanted.has(id) || upcoming.has(id)
   const lifetime = new AbortController()
   const {signal} = lifetime
+  let driver: Promise<Awaited<ReturnType<typeof prepareDriver>> | undefined> | undefined
   let loading: Promise<Device | undefined> | undefined
   let device: Device | undefined
   let stage: {wake(): void, destroy(): void} | undefined
+  let pumpScheduled = false
 
   function finish(model: Model) {
     const player = model.player
@@ -69,42 +77,78 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
     try { device?.destroy() } catch { /* device lost */ }
     device = undefined
     loading = undefined
+    driver = undefined
     lifetime.abort()
+  }
+
+  async function open(url: string) {
+    if (openDevice) return openDevice(url, portraits.canvas, signal)
+    const prepared = await driver
+    driver = undefined
+    return createDevice(url, portraits.canvas, signal, prepared)
+  }
+
+  function ensureDevice(url: string) {
+    if (loading) return loading
+    const attempt = open(url).then(
+      ready => {
+        if (signal.aborted) {
+          try { ready.destroy() } catch { /* already lost */ }
+          return undefined
+        }
+        device = ready
+        return ready
+      },
+      error => {
+        if (loading === attempt) loading = undefined
+        throw error
+      }
+    )
+    loading = attempt
+    return attempt
   }
 
   async function load(id: string, model: Model) {
     const url = '/api/adv/idle/v1/' + id
     try {
-      const download = AbortSignal.any([signal, AbortSignal.timeout(60_000)])
-      const response = await fetch(url + '.psb', {mode: 'same-origin', cache: 'no-store', signal: download})
-      if (response.status !== 200) {
-        await response.body?.cancel()
+      let frame: IdleFrame | undefined
+      let data: Uint8Array | undefined
+      if (!model.archive) {
+        const download = AbortSignal.any([signal, AbortSignal.timeout(60_000)])
+        const response = await fetch(url + (mobile ? '.psb.gz' : '.psb'),
+          {mode: 'same-origin', cache: 'no-store', signal: download})
+        if (response.status !== 200) {
+          await response.body?.cancel()
+          return
+        }
+        frame = readFrame(response.headers.get('x-nekos-idle-frame'))
+        if (mobile) {
+          model.archive = {blob: await response.blob(), frame}
+          if (!openDevice && !loading && !signal.aborted && !reduced()) {
+            driver ??= prepareDriver(url + '.js', signal).catch(() => undefined)
+          }
+        } else data = new Uint8Array(await response.arrayBuffer())
+      }
+      if (model.archive) {
+        if (!needed(id) || reduced() || signal.aborted) return
+        frame = model.archive.frame
+        try {
+          const stream = model.archive.blob.stream().pipeThrough(new DecompressionStream('gzip'))
+          data = new Uint8Array(await new Response(stream).arrayBuffer())
+        } catch {
+          model.archive = undefined
+          return
+        }
+      }
+      if (signal.aborted || reduced() || (mobile && !needed(id)) || !data || !frame) return
+      if (data.length < 40 || data[0] !== 80 || data[1] !== 83 || data[2] !== 66 || data[3] !== 0) {
+        model.archive = undefined
         return
       }
-      const data = new Uint8Array(await response.arrayBuffer())
-      const frame = readFrame(response.headers.get('x-nekos-idle-frame'))
-      if (signal.aborted || reduced() || data.length < 40 || data[0] !== 80 || data[1] !== 83 ||
-          data[2] !== 66 || data[3] !== 0) return
-      if (!loading) {
-        const attempt = openDevice(url + '.js', portraits.canvas, signal).then(
-          ready => {
-            if (signal.aborted) {
-              try { ready.destroy() } catch { /* already lost */ }
-              return undefined
-            }
-            device = ready
-            return ready
-          },
-          error => {
-            if (loading === attempt) loading = undefined
-            throw error
-          }
-        )
-        loading = attempt
-      }
-      const ready = await loading
-      if (!ready || signal.aborted || reduced()) return
+      const ready = await ensureDevice(url + '.js')
+      if (!ready || signal.aborted || reduced() || (mobile && !needed(id))) return
       model.player = ready.open(data, frame, model.canvas)
+      model.archive = undefined
       if (signal.aborted) {
         finish(model)
         return
@@ -118,16 +162,31 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
     }
   }
 
-  // Leave HTTP/1.1 connections for SSE, cancellation and the static fallback.
-  // Only a subsequent preload can retry a failed download.
+  // Bound simultaneous model transfers and inflation even on HTTP/2.
+  // Retry failed downloads on a subsequent preload or mobile appearance.
   function pump() {
     if (signal.aborted || reduced()) return
-    for (const id of queued) {
-      if (loadingActors.size >= 2) break
+    while (queued.size && loadingActors.size < 2) {
+      const id = [...wanted, ...upcoming].find(id => queued.has(id)) ?? queued.values().next().value!
       queued.delete(id)
       loadingActors.add(id)
       void load(id, models.get(id)!)
     }
+  }
+
+  // Mount and page renders populate wanted and upcoming in the same call stack.
+  // Coalesce mobile pumps into one microtask so visible/upcoming actors fill both slots first.
+  function schedulePump() {
+    if (!mobile) {
+      pump()
+      return
+    }
+    if (pumpScheduled) return
+    pumpScheduled = true
+    queueMicrotask(() => {
+      pumpScheduled = false
+      pump()
+    })
   }
 
   function preload(ids: Iterable<string>) {
@@ -142,9 +201,9 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
         canvas.style.maskImage = 'linear-gradient(black ' + (edge - 7) + '%, transparent ' + edge + '%)'
         models.set(id, {canvas})
       }
-      queued.add(id)
+      if (!models.get(id)?.archive || needed(id)) queued.add(id)
     }
-    pump()
+    schedulePump()
   }
 
   function attach(art: HTMLElement, paused: () => boolean = () => false) {
@@ -169,6 +228,8 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
         model.canvas.remove()
         image.style.visibility = ''
       }
+      wanted.clear()
+      upcoming.clear()
       visible.clear()
       art.style.removeProperty('--idle-bottom')
       stage = undefined
@@ -233,10 +294,38 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       }
     }
 
+    function prepare(ids: readonly string[]) {
+      if (!mobile || signal.aborted || stage !== mounted) return
+      upcoming.clear()
+      for (const id of ids) {
+        const model = models.get(id)
+        if (!model || model.player) continue
+        upcoming.add(id)
+        if (!loadingActors.has(id)) queued.add(id)
+      }
+      // Overlap the shared device setup with transfer and inflation. Only
+      // actor() may put the prepared player on stage or advance its clock.
+      const first = upcoming.values().next().value
+      if (first && !reduced()) {
+        void ensureDevice('/api/adv/idle/v1/' + first + '.js').catch(() => {})
+      }
+      schedulePump()
+    }
+
     function actor(id: string, image: HTMLImageElement, exiting: boolean): HTMLElement {
       const model = models.get(id)
       if (!model ||
-          image.src !== new URL('/api/adv/actors/v1/' + id + '.png', document.baseURI).href) return image
+          sourceOf(image) !== new URL(portraitUrl(id), document.baseURI).href) return image
+      if (!exiting) {
+        wanted.add(id)
+        if (mobile && !model.player) {
+          if (!reduced()) void ensureDevice('/api/adv/idle/v1/' + id + '.js').catch(() => {})
+          if (!loadingActors.has(id)) {
+            queued.add(id)
+            schedulePump()
+          }
+        }
+      }
       const old = visible.get(id)
       image.className = ''
       if (old && old.image === image) {
@@ -260,6 +349,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
         if (layer.parentElement === art) continue
         model.canvas.remove()
         image.style.visibility = ''
+        wanted.delete(id)
         visible.delete(id)
       }
     }
@@ -280,7 +370,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       draw(performance.now())
     }
 
-    const mounted = {actor, sync, prune, wake, destroy: detach}
+    const mounted = {actor, prepare, sync, prune, wake, destroy: detach}
     stage = mounted
     return mounted
   }

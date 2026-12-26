@@ -368,9 +368,6 @@ impl Timeline {
                 self.blocking.clear();
             }
             self.blocking.remember(frame);
-            for slot in &frame.actors {
-                self.actors.insert(slot.id.clone());
-            }
         }
     }
 }

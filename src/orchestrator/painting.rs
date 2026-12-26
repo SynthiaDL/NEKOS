@@ -3,13 +3,14 @@
 use super::{AttemptTrace, LocalDiagnosticStage};
 use crate::{
     Result,
-    components::adv::{Cache, Checked, ImageLease, Job, Painting, Policy},
+    components::adv::{Cache, CacheSnapshot, Checked, ImageLease, Job, Painting, Policy, Timeline},
 };
+use futures::future::{BoxFuture, OptionFuture};
 use nekos_contracts::persistence::{AttemptKind, CheckedGenerationAttempt};
 use nekos_inference::{backends::codex_app_server::images::ImageClient, types::ModelOutput};
 use nekos_storage::{SessionOwner, Storage};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, OnceLock},
     time::Duration,
 };
@@ -49,23 +50,203 @@ impl ImageState {
 }
 type States = BTreeMap<Uuid, ImageState>;
 
+// The queue watch is process-local. Other writers share only the file lease
+// and the atomically published PNG. Never occupy a painting slot to observe it.
+const CACHE_RECHECK: Duration = Duration::from_secs(1);
+const IDLE_RECHECK_MAX: Duration = Duration::from_secs(16);
+
+async fn scan_cache(cache: Cache, ids: BTreeSet<Uuid>) -> Result<CacheSnapshot> {
+    Ok(tokio::task::spawn_blocking(move || {
+        cache.snapshot(ids).unwrap_or_else(|error| {
+            tracing::warn!(%error, "ADV cache unavailable");
+            CacheSnapshot::default()
+        })
+    })
+    .await?)
+}
+
 #[derive(Clone)]
 pub struct ImageAccess {
     cache: Option<Cache>,
     states: Option<watch::Receiver<States>>,
+    predictions: bool,
     wait: Duration,
 }
+
+// Authorization and notifications share the same fixed branch snapshot.
+pub struct BranchImages {
+    access: ImageAccess,
+    allowed: BTreeSet<Uuid>,
+    files: CacheSnapshot,
+    pending: BTreeSet<Uuid>,
+    handoff: BTreeSet<Uuid>,
+    recheck_delay: Duration,
+    scan_epoch: u64,
+    recheck: Option<BoxFuture<'static, (u64, Result<CacheSnapshot>)>>,
+}
+
+impl BranchImages {
+    // Return only a single read bound to the checked ID, never a cache handle.
+    pub fn read(
+        &self,
+        id: Uuid,
+    ) -> Option<impl Future<Output = Result<Option<Vec<u8>>>> + Send + use<>> {
+        self.allowed
+            .contains(&id)
+            .then(|| self.access.clone().read(id))
+    }
+
+    pub fn ready(&self) -> impl DoubleEndedIterator<Item = Uuid> + '_ {
+        self.files.ready.iter().copied()
+    }
+
+    pub fn pending(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.pending.iter().copied()
+    }
+
+    // A completed local job can race a disk scan. Never clear its ready
+    // flag when merging an older scan, or announce it a second time.
+    fn refresh(&mut self, scan: Option<CacheSnapshot>) -> bool {
+        let count = self.files.ready.len();
+        let checked_disk = scan.is_some();
+        if let Some(scan) = scan {
+            self.files.ready.extend(scan.ready);
+            self.files.busy = scan.busy;
+            self.handoff.clear();
+        }
+        let current = self
+            .access
+            .states
+            .as_mut()
+            .map(watch::Receiver::borrow_and_update);
+        let mut changed = false;
+        let mut entered_handoff = false;
+        for id in &self.allowed {
+            let state = current.as_ref().and_then(|map| map.get(id)).copied();
+            if state == Some(ImageState::Ready) {
+                self.files.ready.insert(*id);
+            }
+            let active = state.is_some_and(ImageState::active) || self.files.busy.contains(id);
+            // When a queued job loses its lease, keep the existing waiting
+            // node until a disk scan started after the handoff resolves it.
+            let handoff = !checked_disk
+                && !active
+                && !self.files.ready.contains(id)
+                && state == Some(ImageState::AnotherProcess)
+                && self.pending.contains(id);
+            if handoff {
+                entered_handoff |= self.handoff.insert(*id);
+            } else {
+                self.handoff.remove(id);
+            }
+            if (active || handoff) && !self.files.ready.contains(id) {
+                changed |= self.pending.insert(*id);
+            } else {
+                changed |= self.pending.remove(id);
+            }
+        }
+        if entered_handoff {
+            self.scan_epoch = self.scan_epoch.wrapping_add(1);
+            self.recheck = None;
+            self.recheck_delay = CACHE_RECHECK;
+        }
+        let notified = changed || self.files.ready.len() != count;
+        if self.files.ready.len() == self.allowed.len() {
+            self.recheck = None;
+            self.recheck_delay = CACHE_RECHECK;
+        } else if !self.pending.is_empty() || notified {
+            if self.recheck_delay > CACHE_RECHECK {
+                self.recheck = None;
+            }
+            self.recheck_delay = CACHE_RECHECK;
+        } else if checked_disk {
+            self.recheck_delay = (self.recheck_delay.saturating_mul(2)).min(IDLE_RECHECK_MAX);
+        }
+        notified
+    }
+
+    pub async fn wait_for_images(&mut self) {
+        loop {
+            // The controller repeatedly drops this wait in select! while
+            // handling requests. Keep both the timer and in-flight scan.
+            if self.recheck.is_none()
+                && self.files.ready.len() < self.allowed.len()
+                && let Some(cache) = self.access.cache.clone()
+            {
+                let ids = self
+                    .allowed
+                    .difference(&self.files.ready)
+                    .copied()
+                    .collect();
+                let epoch = self.scan_epoch;
+                let delay = tokio::time::sleep(self.recheck_delay);
+                self.recheck = Some(Box::pin(async move {
+                    delay.await;
+                    (epoch, scan_cache(cache, ids).await)
+                }));
+            }
+            let scan = tokio::select! {
+                Some(result) = OptionFuture::from(self.access.states.as_mut().map(watch::Receiver::changed)) => {
+                    if result.is_err() {
+                        self.access.states = None;
+                    }
+                    None
+                }
+                Some((epoch, result)) = OptionFuture::from(self.recheck.as_mut()) => {
+                    self.recheck = None;
+                    if epoch != self.scan_epoch {
+                        continue;
+                    }
+                    match result {
+                        Ok(scan) => Some(scan),
+                        Err(error) => {
+                            tracing::warn!(%error, "ADV cache refresh failed");
+                            continue;
+                        }
+                    }
+                }
+                else => std::future::pending().await,
+            };
+            if self.refresh(scan) {
+                return;
+            }
+        }
+    }
+}
+
 impl ImageAccess {
     pub(super) fn new(storage: &Storage, queue: Option<&Queue>) -> Self {
         Self {
             cache: Cache::for_database(storage.path()),
             states: queue.map(|q| q.states.clone()),
+            predictions: queue.is_some_and(|q| q.worker.settings.policy().predict()),
             wait: queue.map_or(Duration::ZERO, |q| {
                 Duration::from_secs(q.worker.settings.policy().wait_seconds().get())
             }),
         }
     }
-    pub async fn read(mut self, id: Uuid) -> Result<Option<Vec<u8>>> {
+    pub async fn for_branch(self, timeline: &Timeline) -> Result<BranchImages> {
+        let allowed: BTreeSet<_> = timeline.image_ids(self.predictions).collect();
+        let files = if let Some(cache) = self.cache.clone().filter(|_| !allowed.is_empty()) {
+            scan_cache(cache, allowed.clone()).await?
+        } else {
+            CacheSnapshot::default()
+        };
+        let mut images = BranchImages {
+            access: self,
+            allowed,
+            files,
+            pending: BTreeSet::new(),
+            handoff: BTreeSet::new(),
+            recheck_delay: CACHE_RECHECK,
+            scan_epoch: 0,
+            recheck: None,
+        };
+        // Include jobs that started or finished during the disk scan.
+        images.refresh(None);
+        Ok(images)
+    }
+    async fn read(mut self, id: Uuid) -> Result<Option<Vec<u8>>> {
         let Some(cache) = self.cache else {
             return Ok(None);
         };
@@ -86,13 +267,27 @@ impl ImageAccess {
         if let Some(active) = state.filter(|s| s.active()) {
             return active;
         }
-        if self.clone().read(id).await.is_ok_and(|v| v.is_some()) {
-            ImageState::Ready
-        } else {
-            state
-                .filter(|s| *s != ImageState::Ready)
-                .unwrap_or(ImageState::Failed)
-        }
+        // A missed claim is a historical event. Recheck the lease for
+        // diagnostics as well, including branches with no local job.
+        let missing = state
+            .filter(|s| !matches!(s, ImageState::Ready | ImageState::AnotherProcess))
+            .unwrap_or(ImageState::Failed);
+        let Some(cache) = self.cache.clone() else {
+            return missing;
+        };
+        tokio::task::spawn_blocking(move || {
+            if let Ok(files) = cache.snapshot([id]) {
+                if files.busy.contains(&id) {
+                    return ImageState::AnotherProcess;
+                }
+                if files.ready.contains(&id) && cache.read(id).is_ok_and(|v| v.is_some()) {
+                    return ImageState::Ready;
+                }
+            }
+            missing
+        })
+        .await
+        .unwrap_or(missing)
     }
 }
 

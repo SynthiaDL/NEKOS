@@ -4,8 +4,9 @@ import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { pendingLine, replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
 import { type Position, createPlayback, pageAction, pageCue, pageText } from '../src/cli/repl/web/frontend/adv/playback.ts'
-import { prepareStage, renderStage, type StageImages } from '../src/cli/repl/web/frontend/adv/stage.ts'
+import { syncBackgrounds, prepareIdle, prepareStage, releaseImages, renderStage, type StageImages } from '../src/cli/repl/web/frontend/adv/stage.ts'
 import { type Page, actorTracks, frameAt, readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
+import { createImagePool } from '../src/cli/repl/web/frontend/adv/images.ts'
 import type { IdleStage } from '../src/cli/repl/web/frontend/adv/idle.ts'
 
 const base = 'http://localhost:3000/reader/'
@@ -91,16 +92,29 @@ test('拒绝跨源图片、重复 ID、越界坐标和非静默空文', () => {
 })
 
 function fakeStage(t: TestContext) {
+  const created: FakeImage[] = []
   class FakeImage {
+    constructor() { created.push(this) }
     src = ''
     className = ''
     hidden = false
     decoded = Promise.withResolvers<void>()
+    requests = 0
     dataset: Record<string,string> = {}
     style = { translate:'', opacity:'', setProperty(name:string, value:string) { Reflect.set(this,name,value) } }
     classList = { contains: (key:string) => this.className.split(' ').includes(key) }
     get previousElementSibling(): FakeImage | undefined { return art.children[art.children.indexOf(this)-1] }
-    decode() { return this.decoded.promise }
+    get parentElement(): unknown { return art.children.includes(this) ? art : null }
+    decode() {
+      this.requests++
+      this.decoded = Promise.withResolvers<void>()
+      return this.decoded.promise
+    }
+    removeAttribute(key: string) {
+      assert.equal(key, 'src')
+      this.src = ''
+      this.decoded.reject(new Error('cancelled'))
+    }
     async load() { this.decoded.resolve() }
     async fail() { this.decoded.reject(new Error('decode failed')) }
     remove() { art.children = art.children.filter(el => el !== this) }
@@ -128,7 +142,7 @@ function fakeStage(t: TestContext) {
     })
   }
   const preload: StageImages = { upcoming: new Map() }
-  return { art, element: art as unknown as HTMLElement, preload,
+  return { created, art, element: art as unknown as HTMLElement, preload,
     pending: (src: string) => preload.upcoming.get(src) as unknown as FakeImage | undefined }
 }
 
@@ -336,6 +350,390 @@ test('来回切景复用淡出层，失败的预载到页重试，私有图离�
 })
 
 
+test('预测图预载不换景，重连不重复，预测转为到达后保留至该页实际显示', async t => {
+  const { element, art, preload, created } = fakeStage(t)
+  preload.pool = createImagePool(false,{backgrounds:[], portraits:false})
+  const src = '/api/adv/0193210b-abcd-7001-8000-000000000002'
+  const url = new URL(src,base).href
+  const pages = [page('home', [])]
+  prepareStage(element,pages,0,preload)(1)
+  const home = art.children[0]
+  await home.load()
+  const ready = {readyBackgrounds:[{src,predicted:true}],pendingBackgrounds:[]}
+  syncBackgrounds(element,preload,ready)
+  const forecast = created.find(el=>el.src===url)!
+  assert.ok(forecast)
+  await forecast.load()
+  syncBackgrounds(element,preload,ready)
+  assert.equal(created.filter(el=>el.src===url).length,1)
+  pages.push({...page('later', []),background:url})
+  prepareStage(element,pages,0,preload)(1)
+  syncBackgrounds(element,preload,{readyBackgrounds:[{src,predicted:false}],pendingBackgrounds:[]})
+  assert.deepEqual(art.children,[home])
+  prepareStage(element,pages,1,preload)(1)
+  assert.deepEqual(art.children,[forecast])
+  assert.equal(forecast.requests,1)
+  assert.equal(forecast.hidden,false)
+})
+
+test('桌面后台解码全部就绪私图，切档清除私图并复用内置背景', async t => {
+  const { created, element, preload } = fakeStage(t)
+  const pool = createImagePool(false,{backgrounds:['/adv/home.png'],portraits:false})
+  preload.pool = pool
+  pool.select('one')
+  pool.preload()
+  const home = created[0]
+  await home.load()
+  await Promise.resolve()
+  const rows = Array.from({length: 7}, (_,i) => ({
+    src: '/api/adv/0193210b-abcd-7001-8000-00000000000' + i, predicted: i > 1
+  }))
+  syncBackgrounds(element,preload,{readyBackgrounds:rows,pendingBackgrounds:[]})
+  assert.equal(created.length,3)
+  for (let i=1;i<7;i++) {
+    await created[i].load()
+    await Promise.resolve()
+  }
+  assert.equal(created.length,8)
+  syncBackgrounds(element,preload,{readyBackgrounds:rows,pendingBackgrounds:[]})
+  assert.equal(created.length,8)
+  const url = created[1].src
+  assert.equal(pool.get(url),created[1])
+  pool.select('two')
+  assert.equal(created[7].src,'')
+  assert.equal(pool.get(home.src),home)
+  assert.notEqual(pool.get(url),created[1])
+  pool.destroy()
+})
+
+test('手机只下载压缩图，实际用时解码，复用同一下载，切档取消私图', async t => {
+  const {created} = fakeStage(t)
+  const requests:AbortSignal[]=[]
+  t.mock.method(globalThis,'fetch',async (_url:string, init:RequestInit) => {
+    requests.push(init.signal!)
+    return new Response('png',{headers:{'Content-Type':'image/png'}})
+  })
+  const pool = createImagePool(true,{backgrounds:['/adv/home.png'],portraits:false})
+  pool.select('one')
+  pool.preload()
+  const src = new URL('/adv/home.png',base).href
+  const privateUrl = new URL('/api/adv/0193210b-abcd-7001-8000-000000000001',base).href
+  pool.ready(new Set([privateUrl]),new Set())
+  await new Promise(done=>setImmediate(done))
+  assert.equal(requests.length,2)
+  assert.equal(created.length,0)
+  const actor = pool.get(src)
+  await new Promise(done=>setImmediate(done))
+  assert.match(actor.src,/^blob:/)
+  assert.equal(created[0].requests,1)
+  await created[0].load()
+  pool.select('two')
+  assert(!requests[0].aborted && requests[1].aborted)
+  pool.get(src)
+  assert.equal(requests.length,2)
+  pool.destroy()
+  assert(requests[0].aborted)
+})
+
+test('手机保留在场与最近背景的 blob 地址并在离场或卸载时撤销，重试解码失败清除缓存', async t => {
+  const { created, element, art, preload } = fakeStage(t)
+  const activeUrls = new Set<string>()
+  let seq = 0
+  t.mock.method(URL, 'createObjectURL', () => {
+    const url = 'blob:https://localhost/' + (++seq)
+    activeUrls.add(url)
+    return url
+  })
+  t.mock.method(URL, 'revokeObjectURL', (url: string) => {
+    activeUrls.delete(url)
+  })
+  let fetchCount = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    fetchCount++
+    return new Response('png', {headers: {'Content-Type': 'image/png'}})
+  })
+  const pool = createImagePool(true, {backgrounds: ['/adv/home.png', '/adv/shop.png', '/adv/cafe.png'], portraits: false})
+  preload.pool = pool
+  pool.select('save-1')
+
+  const p0 = {...page('home', []), background: new URL('/adv/home.png', base).href}
+  const p1 = {...page('shop', []), background: new URL('/adv/shop.png', base).href}
+  const p2 = {...page('cafe', []), background: new URL('/adv/cafe.png', base).href}
+  renderStage(element, p0, p0, preload)(1)
+  await new Promise(done => setImmediate(done))
+  const homeEl = art.children[0]
+  await homeEl.load()
+  await new Promise(done => setImmediate(done))
+  assert.equal(homeEl.hidden, false)
+  assert.equal(activeUrls.size, 1)
+  assert(activeUrls.has(homeEl.src))
+
+  // Switch home -> shop: home stays valid in lastPublic for fast back-flip.
+  renderStage(element, p0, p1, preload)(1)
+  await new Promise(done => setImmediate(done))
+  const shopEl = art.children[1]
+  await shopEl.load()
+  await new Promise(done => setImmediate(done))
+  assert.equal(shopEl.hidden, false)
+  assert.equal(activeUrls.size, 2)
+  assert(activeUrls.has(homeEl.src) && activeUrls.has(shopEl.src))
+
+  // Back-flip shop -> home reuses homeEl with its still-valid blob URL.
+  renderStage(element, p1, p0, preload)(1)
+  assert.equal(art.children[0], homeEl)
+  assert(activeUrls.has(homeEl.src) && activeUrls.has(shopEl.src))
+  renderStage(element, p0, p1, preload)(1)
+  assert.equal(art.children[0], shopEl)
+
+  // Switch shop -> cafe: home leaves lastPublic and its blob URL is revoked.
+  renderStage(element, p1, p2, preload)(1)
+  await new Promise(done => setImmediate(done))
+  const cafeEl = art.children[1]
+  await cafeEl.load()
+  await new Promise(done => setImmediate(done))
+  assert(!activeUrls.has(homeEl.src))
+  assert(activeUrls.has(shopEl.src) && activeUrls.has(cafeEl.src))
+
+  // Destroying playback revokes all active stage + lastPublic blob URLs.
+  releaseImages(preload, element)
+  assert.equal(activeUrls.size, 0)
+
+  // Retry decode failure on mobile must evict the cached blob so next get re-fetches.
+  const priv = '/api/adv/0193210b-abcd-7001-8000-000000000099'
+  const privUrl = new URL(priv, base).href
+  const pPriv = {...page('priv', []), background: privUrl}
+  fetchCount = 0
+  renderStage(element, pPriv, pPriv, preload)(1)
+  await new Promise(done => setImmediate(done))
+  const privEl = created.at(-1)!
+  assert.equal(fetchCount, 1)
+  await privEl.fail()
+  await new Promise(done => setImmediate(done))
+  assert.equal(activeUrls.size, 0)
+  // Retry fails decoding too -> cached blob must still be evicted.
+  syncBackgrounds(element, preload, {readyBackgrounds:[{src: priv, predicted: false}],pendingBackgrounds:[]})
+  await new Promise(done => setImmediate(done))
+  assert.equal(fetchCount, 2)
+  await privEl.fail()
+  await new Promise(done => setImmediate(done))
+  assert.equal(activeUrls.size, 0)
+  // A subsequent replay/get must trigger a fresh fetch (fetchCount === 3).
+  renderStage(element, pPriv, pPriv, preload)(1)
+  await new Promise(done => setImmediate(done))
+  assert.equal(fetchCount, 3)
+  releaseImages(preload, element)
+  pool.destroy()
+})
+
+for (const mobile of [false,true]) {
+  test((mobile?'手机':'桌面')+'等待出图时翻页和重播不下载，失败退出等待，重试就绪原位只下载一次', async t => {
+    const {element,art,preload,created}=fakeStage(t)
+    const src='/api/adv/0193210b-abcd-7001-8000-000000000003'
+    const url=new URL(src,base).href
+    const current={...page('current',[]),background:url}
+    const home={...page('home',[]),background:null}
+    let downloads=0
+    t.mock.method(globalThis,'fetch',async (path:string)=>{
+      assert.equal(path,url)
+      downloads++
+      return new Response('png',{headers:{'Content-Type':'image/png'}})
+    })
+    preload.pool=createImagePool(mobile,{backgrounds:[],portraits:false})
+    const pending={readyBackgrounds:[],pendingBackgrounds:[src]}
+    const ready={readyBackgrounds:[{src,predicted:false}],pendingBackgrounds:[]}
+    syncBackgrounds(element,preload,pending)
+    renderStage(element,current,current,preload)(1)
+    const first=art.children[0]
+    renderStage(element,current,home,preload)(1)
+    renderStage(element,home,current,preload)(1)
+    const bg=art.children[0]
+    assert.notEqual(first,bg)
+    renderStage(element,current,current,preload)(1)
+    syncBackgrounds(element,preload,pending)
+    assert.equal(art.children[0],bg)
+    assert.ok(bg.hidden && !bg.dataset.failed && !bg.src)
+    syncBackgrounds(element,preload,{readyBackgrounds:[],pendingBackgrounds:[]})
+    assert.equal(bg.dataset.failed,'yes')
+    syncBackgrounds(element,preload,pending)
+    assert.equal(bg.dataset.failed,undefined)
+    assert.equal(downloads,0)
+    assert.ok(created.every(el=>!el.requests))
+    syncBackgrounds(element,preload,ready)
+    syncBackgrounds(element,preload,ready)
+    await new Promise(done=>setImmediate(done))
+    assert.equal(bg.requests,1)
+    assert.equal(first.requests,0)
+    await bg.load()
+    await new Promise(done=>setImmediate(done))
+    syncBackgrounds(element,preload,ready)
+    assert.equal(art.children[0],bg)
+    assert.equal(bg.hidden,false)
+    assert.equal(bg.requests,1)
+    assert.equal(downloads,mobile?1:0)
+    releaseImages(preload,element)
+    preload.pool.destroy()
+  })
+}
+
+test('离开等待页后收到就绪只预载，返回时接管同一在途请求', async t=>{
+  const {element,art,preload,created}=fakeStage(t)
+  const src='/api/adv/0193210b-abcd-7001-8000-000000000003'
+  const current={...page('current',[]),background:new URL(src,base).href}
+  const home={...page('home',[]),background:null}
+  preload.pool=createImagePool(false,{backgrounds:[],portraits:false})
+  syncBackgrounds(element,preload,{readyBackgrounds:[],pendingBackgrounds:[src]})
+  renderStage(element,current,current,preload)(1)
+  const placeholder=art.children[0]
+  renderStage(element,current,home,preload)(1)
+  syncBackgrounds(element,preload,{readyBackgrounds:[{src,predicted:false}],pendingBackgrounds:[]})
+  assert.equal(art.children.length,0)
+  assert.equal(placeholder.requests,0)
+  const loading=created.at(-1)!
+  renderStage(element,home,current,preload)(1)
+  assert.equal(art.children[0],loading)
+  await loading.load()
+  assert.equal(loading.requests,1)
+  assert.equal(loading.hidden,false)
+})
+
+for (const mobile of [false,true]) {
+  test((mobile?'手机':'桌面')+'在途直连失败晚于就绪推送时仅补载一次，已翻离节点不重放', async t => {
+    const {element,art,preload}=fakeStage(t)
+    const src1='/api/adv/0193210b-abcd-7001-8000-000000000011'
+    const src2='/api/adv/0193210b-abcd-7001-8000-000000000012'
+    const url1=new URL(src1,base).href
+    const url2=new URL(src2,base).href
+    const p1={...page('p1',[]),background:url1}
+    const p2={...page('p2',[]),background:url2}
+    const blank={...page('blank',[]),background:null}
+    const activeUrls=new Set<string>()
+    let seq=0
+    t.mock.method(URL,'createObjectURL',()=>{
+      const u='blob:https://localhost/'+(++seq)
+      activeUrls.add(u)
+      return u
+    })
+    t.mock.method(URL,'revokeObjectURL',(u:string)=>{ activeUrls.delete(u) })
+    const gates=new Map<string, ReturnType<typeof Promise.withResolvers<Response>>>()
+    const fetches=new Map<string, number>()
+    t.mock.method(globalThis,'fetch',async (path:string)=>{
+      const count=(fetches.get(path)??0)+1
+      fetches.set(path,count)
+      if (count===1) {
+        const gate=Promise.withResolvers<Response>()
+        gates.set(path,gate)
+        return gate.promise
+      }
+      return new Response('png',{headers:{'Content-Type':'image/png'}})
+    })
+    preload.pool=createImagePool(mobile,{backgrounds:[],portraits:false})
+
+    // First direct GET starts before SSE delivers ready; duplicate ready does not double-retry.
+    renderStage(element,p1,p1,preload)(1)
+    const bg1=art.children[0]
+    const ready1={readyBackgrounds:[{src:src1,predicted:false}],pendingBackgrounds:[]}
+    syncBackgrounds(element,preload,ready1)
+    syncBackgrounds(element,preload,ready1)
+    if (mobile) gates.get(url1)!.resolve(new Response('missing',{status:404}))
+    else await bg1.fail()
+    await new Promise(done=>setImmediate(done))
+    assert.equal(bg1.requests,mobile?1:2)
+    await bg1.load()
+    await new Promise(done=>setImmediate(done))
+    assert.equal(bg1.hidden,false)
+    assert.equal(bg1.dataset.failed,undefined)
+    assert.equal(fetches.get(url1)??0,mobile?2:0)
+
+    // Flipping away before the in-flight GET fails must not reload the detached node.
+    renderStage(element,p1,p2,preload)(1)
+    const bg2=art.children[0]
+    syncBackgrounds(element,preload,{readyBackgrounds:[{src:src1,predicted:false},{src:src2,predicted:false}],pendingBackgrounds:[]})
+    renderStage(element,p2,blank,preload)(1)
+    if (mobile) gates.get(url2)!.resolve(new Response('missing',{status:404}))
+    else await bg2.fail()
+    await new Promise(done=>setImmediate(done))
+    assert.equal(bg2.requests,mobile?0:1)
+    assert.equal(fetches.get(url2)??0,mobile?1:0)
+    releaseImages(preload,element)
+    assert.equal(activeUrls.size,0)
+    preload.pool.destroy()
+  })
+
+  test((mobile?'手机':'桌面')+'在途直连遇排队不留失败标记，重叠重下时旧失败不覆盖新载荷或撤销新 blob', async t => {
+    const {element,art,preload}=fakeStage(t)
+    const src1='/api/adv/0193210b-abcd-7001-8000-000000000021'
+    const src2='/api/adv/0193210b-abcd-7001-8000-000000000022'
+    const url1=new URL(src1,base).href
+    const url2=new URL(src2,base).href
+    const p1={...page('p1',[]),background:url1}
+    const p2={...page('p2',[]),background:url2}
+    const activeUrls=new Set<string>()
+    let seq=0
+    t.mock.method(URL,'createObjectURL',()=>{
+      const u='blob:https://localhost/'+(++seq)
+      activeUrls.add(u)
+      return u
+    })
+    t.mock.method(URL,'revokeObjectURL',(u:string)=>{ activeUrls.delete(u) })
+    let failFirstFetch=true
+    const firstGate=Promise.withResolvers<Response>()
+    t.mock.method(globalThis,'fetch',async (path:string)=>{
+      if (path===url1 && failFirstFetch) {
+        failFirstFetch=false
+        return firstGate.promise
+      }
+      return new Response('png',{headers:{'Content-Type':'image/png'}})
+    })
+    preload.pool=createImagePool(mobile,{backgrounds:[],portraits:false})
+
+    // In-flight direct GET fails after pending arrives -> stays pending without dataset.failed.
+    renderStage(element,p1,p1,preload)(1)
+    const bg1=art.children[0]
+    syncBackgrounds(element,preload,{readyBackgrounds:[],pendingBackgrounds:[src1]})
+    if (mobile) firstGate.resolve(new Response('missing',{status:404}))
+    else await bg1.fail()
+    await new Promise(done=>setImmediate(done))
+    assert.equal(bg1.hidden,true)
+    assert.equal(bg1.dataset.failed,undefined)
+    syncBackgrounds(element,preload,{readyBackgrounds:[{src:src1,predicted:false}],pendingBackgrounds:[]})
+    await new Promise(done=>setImmediate(done))
+    await bg1.load()
+    await new Promise(done=>setImmediate(done))
+    assert.equal(bg1.hidden,false)
+    assert.equal(bg1.dataset.failed,undefined)
+
+    // Overlapping decode: stale rejection from attempt 1 must not clobber attempt 2 or revoke its blob URL.
+    renderStage(element,p1,p2,preload)(1)
+    const bg2=art.children[0]
+    await new Promise(done=>setImmediate(done))
+    assert.equal(bg2.requests,1)
+    const staleDecode=bg2.decoded
+    const firstBlob=bg2.src
+    syncBackgrounds(element,preload,{readyBackgrounds:[{src:src1,predicted:false}],pendingBackgrounds:[src2]})
+    syncBackgrounds(element,preload,{readyBackgrounds:[{src:src1,predicted:false},{src:src2,predicted:false}],pendingBackgrounds:[]})
+    await new Promise(done=>setImmediate(done))
+    assert.equal(bg2.requests,2)
+    const currentBlob=bg2.src
+    if (mobile) {
+      assert.notEqual(currentBlob,firstBlob)
+      assert(!activeUrls.has(firstBlob))
+      assert(activeUrls.has(currentBlob))
+    }
+    staleDecode.reject(new Error('stale decode failed'))
+    await new Promise(done=>setImmediate(done))
+    assert.equal(bg2.dataset.failed,undefined)
+    if (mobile) assert(activeUrls.has(currentBlob))
+    await bg2.load()
+    await new Promise(done=>setImmediate(done))
+    assert.equal(bg2.hidden,false)
+    assert.equal(bg2.dataset.failed,undefined)
+    if (mobile) assert(activeUrls.has(currentBlob))
+    releaseImages(preload,element)
+    assert.equal(activeUrls.size,0)
+    preload.pool.destroy()
+  })
+}
+
 test('Web 客户端仅对有明确语法的台词提取说话人，动作和跨行旁白保留原文', () => {
   const story = {
     opening: '### 开场\n\n[第一段。\n\n第二段。]',
@@ -534,6 +932,18 @@ test('installPortraits 严格校验待机下界，拒绝非整数、越界或过
   assert.equal(idleBottom, 321)
 })
 
+test('只预热四页内第一组新角色，跳页后更新，不给已在场的人重复预热', () => {
+  const seen:string[][]=[]
+  const animation: IdleStage = {
+    prepare(ids) { seen.push([...ids]) }, actor(_id,img) {return img},
+    sync() {}, prune() {}, wake() {}, destroy() {}
+  }
+  const pages = [['a'],['a'],['a'],['a'],['a'],['a','b','c'],['d']].map((ids,i) =>
+    page(String(i),ids.map((id,k)=>actor(id,20+k*20))))
+  for (const i of [0,1,5,6,2]) prepareIdle(animation,pages,i)
+  assert.deepEqual(seen,[[],['b','c'],['d'],[],['b','c']])
+})
+
 test('renderStage 与 prepareStage 兼容待机图层包装，复用内层图片节点并在退场结束时触发 prune', t => {
   const { art, element, preload } = fakeStage(t)
   const wrappers = new Map<string, {
@@ -564,6 +974,7 @@ test('renderStage 与 prepareStage 兼容待机图层包装，复用内层图片
       wrappers.set(id, wrapper)
       return wrapper as unknown as HTMLElement
     },
+    prepare() {},
     sync() { syncCalls++ },
     prune() { pruneCalls++ },
     wake() {},

@@ -211,6 +211,8 @@ impl Controller {
                 Json(json!({
                     "version": self.published.version,
                     "session": self.published.info,
+                    "readyBackgrounds": self.published.ready_backgrounds(),
+                    "pendingBackgrounds": self.published.pending_backgrounds(),
                     "last": self.last,
                     "active": active,
                     "receipt": receipt,
@@ -230,6 +232,7 @@ impl Controller {
             Action::IdleModel { id, accepts_gzip } => self
                 .published
                 .idle_asset(&id, view::IdleAsset::Model { accepts_gzip }),
+            Action::IdleArchive(id) => self.published.idle_asset(&id, view::IdleAsset::Archive),
             Action::IdleDriver(id) => self.published.idle_asset(&id, view::IdleAsset::Driver),
             Action::Portrait(id) => match self.published.portrait(&id) {
                 Some(bytes) => {
@@ -238,7 +241,7 @@ impl Controller {
                 None => Code::NOT_FOUND.into_response(),
             },
             Action::Image(id) => {
-                if let Some(access) = self.published.image(id) {
+                if let Some(read) = self.published.image(id) {
                     let revoked = self.image_scope.clone();
                     let mut reply = reply;
                     tokio::spawn(async move {
@@ -246,7 +249,7 @@ impl Controller {
                             biased;
                             () = revoked.cancelled() => Code::FORBIDDEN.into_response(),
                             () = reply.closed() => return,
-                            result = access.read(id) => match result {
+                            result = read => match result {
                                 Ok(Some(bytes)) => ([(header::CONTENT_TYPE,"image/png")],bytes).into_response(),
                                 _ => Code::NOT_FOUND.into_response(),
                             },
@@ -353,6 +356,9 @@ impl Service {
                         }
                     }
                     Some(result) = workers.next() => super::report_worker(result),
+                    () = controller.published.wait_for_images() => {
+                        controller.updates.send_replace("images");
+                    }
                     Some(m) = rx.recv() => if let Some(job) = controller.receive(m) { break job }
                 }
             };
@@ -430,6 +436,9 @@ impl Service {
                             }
                         }
                         Some(m) = rx.recv() => { controller.receive(m); }
+                        () = controller.published.wait_for_images() => {
+                            controller.updates.send_replace("images");
+                        }
                         Some(result) = workers.next() => super::report_worker(result),
                     }
                 }

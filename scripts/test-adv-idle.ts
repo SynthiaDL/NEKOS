@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
+import { gzipSync } from 'node:zlib'
 import test, { type TestContext } from 'node:test'
 import layoutFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with { type: 'json' }
 import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
 import { createIdleSession, readFrame, type DeviceFactory, type IdleFrame } from '../src/cli/repl/web/frontend/adv/idle.ts'
-import { createDevice, type Device } from '../src/cli/repl/web/frontend/adv/emote.ts'
+import { createDevice, prepareDriver, type Device } from '../src/cli/repl/web/frontend/adv/emote.ts'
 
 const base = 'http://localhost:3000/'
 const validFrame: IdleFrame = {
@@ -202,7 +203,7 @@ test('readFrame 校验命名 JSON 字段范围与时间轴名称，拒绝旧数�
   }
 })
 
-test('八人预载最多并发两份响应体，重复请求去重，切档取消在途并丢弃排队项', async t => {
+test('八人预载最多并发两份响应体，重复请求去重，解除配对取消在途并丢弃排队项', async t => {
   setupEnv(t)
   const requests: {url: string, signal: AbortSignal, finish(): void}[] = []
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
@@ -229,6 +230,120 @@ test('八人预载最多并发两份响应体，重复请求去重，切档取�
   await flushAsync()
   assert(requests[0].signal.aborted && requests[2].signal.aborted)
   assert.equal(requests.length, 3)
+})
+
+test('触屏按后续镜头提前解压，不绘制画外角色，跨档复用播放器', async t => {
+  const env = setupEnv(t)
+  const paths: string[] = []
+  const loaded = Promise.withResolvers<void>()
+  let opened = 0, draws = 0
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    paths.push(url)
+    return new Response(new Uint8Array(gzipSync(validPsb())), {headers:psbResponse().headers})
+  })
+  const session = createIdleSession(1600, () => false, async () => ({
+    resize() {}, destroy() {},
+    open(bytes) {
+      assert.deepEqual(bytes,validPsb())
+      opened++
+      loaded.resolve()
+      return {finish() {}, draw() {draws++}}
+    }
+  }), true)
+  session.preload(['vanilla','azuki'])
+  await flushAsync()
+  assert.deepEqual(paths,['/api/adv/idle/v1/vanilla.psb.gz','/api/adv/idle/v1/azuki.psb.gz'])
+  assert.equal(opened,0)
+  for (let i=0;i<2;i++) {
+    const stage=session.attach(env.artEl)
+    stage.prepare(['vanilla'])
+    await loaded.promise
+    assert.equal(opened,1)
+    if (!i) assert.equal(draws,0)
+    const img=env.makeImage('vanilla')
+    const layer=stage.actor('vanilla',img as unknown as HTMLImageElement,false) as unknown as FakeElement
+    env.art.append(layer)
+    stage.sync()
+    if (!i) assert.equal(draws,1)
+    stage.destroy()
+    session.preload(['vanilla','azuki'])
+  }
+  assert.equal(opened,1)
+  assert.equal(paths.length,2)
+  session.destroy()
+})
+
+test('触屏挂载合批后优先下载全部同屏及即将入镜角色，驱动瞬时失败保留压缩包且坏包可重拉', async t => {
+  const env = setupEnv(t)
+  const requests: {url: string, finish(resp: Response): void}[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const response = Promise.withResolvers<Response>()
+    requests.push({url, finish: resp => response.resolve(resp)})
+    return response.promise
+  })
+  let deviceAttempts = 0
+  let opened = 0
+  const firstDevice = Promise.withResolvers<Device>()
+  const session = createIdleSession(1600, () => false, async () => {
+    deviceAttempts++
+    if (deviceAttempts === 1) return firstDevice.promise
+    return {
+      resize() {}, destroy() {},
+      open(bytes) {
+        assert.deepEqual(bytes, validPsb())
+        opened++
+        return {finish() {}, draw() {}}
+      }
+    }
+  }, true)
+
+  const ids = layoutFixture.actors.map(a => a.id)
+  assert.notEqual(ids[0], 'vanilla')
+  assert.notEqual(ids[0], 'coconut')
+  session.preload(ids)
+  const stage = session.attach(env.artEl)
+  // Two visible actors rendered synchronously in one mount must claim both slots
+  // before the first off-screen actor in the manifest.
+  stage.actor('vanilla', env.makeImage('vanilla') as unknown as HTMLImageElement, false)
+  stage.actor('coconut', env.makeImage('coconut') as unknown as HTMLImageElement, false)
+  stage.prepare(['azuki'])
+  assert.equal(requests.length, 0)
+  assert.equal(deviceAttempts, 1)
+  await flushAsync()
+  assert.deepEqual(
+    requests.slice(0, 2).map(r => r.url),
+    ['/api/adv/idle/v1/vanilla.psb.gz', '/api/adv/idle/v1/coconut.psb.gz']
+  )
+
+  // First device attempt fails while vanilla is awaiting it, so vanilla keeps
+  // her valid gzip archive and reopens on retry without a second network
+  // download. Corrupt gzip for coconut discards the archive so retry fetches again.
+  requests[0].finish(new Response(new Uint8Array(gzipSync(validPsb())), {headers: psbResponse().headers}))
+  requests[1].finish(new Response(new Uint8Array([1, 2, 3, 4]), {headers: psbResponse().headers}))
+  await flushAsync()
+  firstDevice.reject(Error('transient device failure'))
+  await flushAsync()
+  assert.equal(opened, 0)
+
+  const beforeRetry = requests.filter(r => r.url.endsWith('/vanilla.psb.gz')).length
+  const beforeCorruptRetry = requests.filter(r => r.url.endsWith('/coconut.psb.gz')).length
+  assert.equal(beforeRetry, 1)
+  assert.equal(beforeCorruptRetry, 1)
+
+  // Complete remaining queued downloads or trigger preload retry directly.
+  session.preload(['vanilla', 'coconut'])
+  for (const pending of requests.slice(2)) {
+    pending.finish(new Response(new Uint8Array(gzipSync(validPsb())), {headers: psbResponse().headers}))
+  }
+  await flushAsync()
+  const coconutRetry = requests.filter(r => r.url.endsWith('/coconut.psb.gz'))
+  assert.equal(coconutRetry.length, 2)
+  coconutRetry[1].finish(new Response(new Uint8Array(gzipSync(validPsb())), {headers: psbResponse().headers}))
+  await flushAsync()
+
+  assert.equal(requests.filter(r => r.url.endsWith('/vanilla.psb.gz')).length, 1)
+  assert.equal(opened, 3)
+  session.destroy()
 })
 
 test('初始减少动态时只挂静态层，下载中暂停或失败后能重试原角色并恢复当前页', async t => {
@@ -731,7 +846,16 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
   }
 
   const controller = new AbortController()
-  const device = await createDevice('/api/adv/idle/v1/vanilla.js', { width: 1200, height: 1800 }, controller.signal)
+  const url = '/api/adv/idle/v1/vanilla.js'
+  const discarded = new AbortController()
+  await prepareDriver(url, discarded.signal)
+  discarded.abort()
+  assert.equal(frames, 0)
+  const prepared = await prepareDriver(url, controller.signal)
+  assert.equal(frames, 1)
+  assert.equal(memoryAttempts.length, 0)
+  assert.equal(canvasListeners.size, 0)
+  const device = await createDevice(url, { width: 1200, height: 1800 }, controller.signal, prepared)
   assert.equal(frames, 1)
   assert.deepEqual(memoryAttempts, [1024 ** 3, 512 * 1024 * 1024])
 

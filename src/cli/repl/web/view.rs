@@ -16,6 +16,7 @@ use std::io::Write as _;
 #[derive(Clone, Copy)]
 pub(super) enum IdleAsset {
     Model { accepts_gzip: bool },
+    Archive,
     Driver,
 }
 
@@ -41,14 +42,6 @@ impl PortraitAssets {
             Self::Loaded(portraits) => portraits.get(id),
             #[cfg(test)]
             Self::Synthetic { static_actors, .. } => static_actors.get(id).map(Vec::as_slice),
-        }
-    }
-
-    fn idle_actor_ids(&self) -> Vec<&str> {
-        match self {
-            Self::Loaded(portraits) => portraits.idle_actor_ids().collect(),
-            #[cfg(test)]
-            Self::Synthetic { idle, .. } => idle.keys().map(String::as_str).collect(),
         }
     }
 
@@ -190,7 +183,7 @@ pub(super) struct Published {
     opening_time: Option<String>,
     adv: Arc<nekos::components::adv::Timeline>,
     portraits: Option<PortraitAssets>,
-    images: Option<nekos::orchestrator::ImageAccess>,
+    images: Option<nekos::orchestrator::BranchImages>,
 }
 impl Published {
     pub(super) fn empty(catalog: Arc<nekos::components::adv::Catalog>) -> Self {
@@ -216,10 +209,14 @@ impl Published {
         update: Option<(&Self, Uuid)>,
     ) -> Result<Self> {
         let Some(id) = executor.current_session_id() else {
-            return Ok(Self::empty(executor.catalog()));
+            return Ok(Self {
+                portraits: executor.portraits().map(PortraitAssets::Loaded),
+                ..Self::empty(executor.catalog())
+            });
         };
         let version = Uuid::now_v7();
         let snapshot = executor.snapshot(id).await?;
+        let images = executor.image_access().for_branch(&snapshot.adv).await?;
         let echo = executor.session_echo(id).await?;
         let info = json!({"id":id,"scene":echo.scene_title.or(echo.scene_id),"player":echo.player_character,"count":echo.turn_count,"time":echo.world_time,"options":echo.options.as_ref().map(|o|&o.options)});
         Ok(Self {
@@ -233,7 +230,7 @@ impl Published {
             opening_time: snapshot.opening_time,
             adv: snapshot.adv,
             portraits: executor.portraits().map(PortraitAssets::Loaded),
-            images: Some(executor.image_access()),
+            images: Some(images),
         })
     }
 
@@ -290,12 +287,8 @@ impl Published {
         }
     }
 
-    // Called only after pairing. Authorize the requested actor against the
-    // current published branch on every read, including shared driver reads.
+    // Pairing covers the installed pack, independently of the selected save.
     pub fn idle_asset(&self, id: &str, kind: IdleAsset) -> Response {
-        if !self.adv.permits_actor(id) {
-            return Code::NOT_FOUND.into_response();
-        }
         let Some(assets) = self.portraits.as_ref().filter(|p| p.get(id).is_some()) else {
             return Code::NOT_FOUND.into_response();
         };
@@ -324,6 +317,17 @@ impl Published {
                 axum::body::Bytes::from_owner(model),
             )
                 .into_response(),
+            IdleAsset::Archive => (
+                [
+                    (header::CONTENT_TYPE, "application/gzip"),
+                    (
+                        header::HeaderName::from_static("x-nekos-idle-frame"),
+                        frame_json.as_str(),
+                    ),
+                ],
+                axum::body::Bytes::from_owner(model),
+            )
+                .into_response(),
             IdleAsset::Driver => (
                 [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
                 axum::body::Bytes::from_owner(driver),
@@ -332,13 +336,31 @@ impl Published {
         }
     }
     pub fn portrait(&self, id: &str) -> Option<&[u8]> {
-        if !self.adv.permits_actor(id) {
-            return None;
-        }
         self.portraits.as_ref()?.get(id)
     }
-    pub fn image(&self, id: Uuid) -> Option<nekos::orchestrator::ImageAccess> {
-        self.images.clone().filter(|_| self.adv.permits(id))
+    pub fn image(
+        &self,
+        id: Uuid,
+    ) -> Option<impl Future<Output = Result<Option<Vec<u8>>>> + Send + use<>> {
+        self.images.as_ref()?.read(id)
+    }
+    pub fn ready_backgrounds(&self) -> Vec<Value> {
+        self.images.iter().flat_map(|images| images.ready().rev()).map(|id| {
+            json!({"src":nekos::components::adv::Job::image_url(id),"predicted":!self.adv.arrived(id)})
+        }).collect()
+    }
+    pub fn pending_backgrounds(&self) -> Vec<String> {
+        self.images
+            .iter()
+            .flat_map(nekos::orchestrator::BranchImages::pending)
+            .map(nekos::components::adv::Job::image_url)
+            .collect()
+    }
+    pub async fn wait_for_images(&mut self) {
+        match &mut self.images {
+            Some(images) => images.wait_for_images().await,
+            None => std::future::pending().await,
+        }
     }
     pub fn page(&self, end: usize) -> Response {
         let Some(story) = &self.story else {
@@ -365,16 +387,11 @@ impl Published {
         } else {
             None
         };
-        // The visible history window can omit earlier appearances. A prefetch
-        // hint never grants access. Both asset endpoints recheck the branch.
-        let idle_actors: Vec<_> = self
-            .portraits
-            .iter()
-            .flat_map(PortraitAssets::idle_actor_ids)
-            .filter(|id| self.adv.permits_actor(id))
-            .collect();
         Json(json!({
-            "idleActors":idle_actors,
+            "assets": {
+                "backgrounds": self.adv.background_urls().collect::<Vec<_>>(),
+                "portraits": self.portraits.is_some(),
+            },
             "before":start,
             "opening":(start==0).then_some(&story.scene_context),
             "openingTime":(start==0).then_some(&self.opening_time),

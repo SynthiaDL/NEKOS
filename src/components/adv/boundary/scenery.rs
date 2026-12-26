@@ -1,5 +1,5 @@
 use super::{Change, Checked, Data, Error, Result, Unchecked};
-pub(crate) use cache::ImageLease;
+pub(crate) use cache::{CacheSnapshot, ImageLease};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -262,6 +262,9 @@ pub struct Job {
     url: String,
 }
 impl Job {
+    pub fn image_url(id: Uuid) -> String {
+        format!("/api/adv/{id}")
+    }
     pub fn id(&self) -> Uuid {
         self.place.asset
     }
@@ -344,7 +347,7 @@ impl Extension {
                 Job {
                     place: place.clone(),
                     predicted,
-                    url: format!("/api/adv/{}", place.asset),
+                    url: Job::image_url(place.asset),
                 },
             );
         }

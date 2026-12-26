@@ -1,5 +1,6 @@
 import { formatLine, playerAction } from '../format.ts'
-import { prepareStage, type StageImages } from './stage.ts'
+import { prepareIdle, prepareStage, releaseImages, syncBackgrounds as syncStageBackgrounds, type StageImages } from './stage.ts'
+import type { BackgroundState } from '../boundary.ts'
 import type { IdleSession } from './idle.ts'
 import { readStory, type Page } from './story.ts'
 
@@ -37,6 +38,7 @@ export function pageText(page: Line) {
 }
 
 type Surface = {
+  imagePool?: StageImages['pool']
   idleSession?: IdleSession
   art: HTMLElement
   words: HTMLElement
@@ -64,7 +66,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
   let frame = 0, last = 0, auto = false, idle = 0, stopped = false
   let furthest = 0, restoreScroll: number | undefined
   let deferredReply: number | undefined
-  const preload: StageImages = { upcoming: new Map() }
+  const preload: StageImages = { upcoming: new Map(), pool: ui.imagePool }
   const animation = ui.idleSession?.attach(art, ui.idlePaused ?? ui.paused)
   const boundary = () => pages[index + 1]?.turn !== pages[index].turn
   const position = () => ({index, page: pages[index], total: pages.length, boundary: boundary()})
@@ -218,8 +220,12 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     stopped = true
     animation?.destroy()
     cancelAnimationFrame(frame)
-    preload.upcoming.clear()
-    preload.lastPublic = undefined
+    releaseImages(preload, art)
+    if (ui.imagePool) art.replaceChildren()
+  }
+
+  function syncBackgrounds(state: BackgroundState) {
+    if (!stopped) syncStageBackgrounds(art, preload, state)
   }
 
   function append(rows: unknown, source: 'reply' | 'append' | 'retain' = 'append') {
@@ -242,6 +248,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
       // Leave a paused menu or hidden stage alone, then land on the input
       // when reading resumes, even if the tab was in the background at commit.
       if (reply) deferredReply = target
+      prepareIdle(animation, pages, index)
       ui.onPage(position())
     }
   }
@@ -263,5 +270,5 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     display(initial, false, mark?.id === pages[initial].id ? mark : undefined)
   }
   return { advance, back, replay, goTo, latest, append, wake, setAuto, destroy, measure,
-    start, bookmark, furthest: () => furthest, current: () => pages[index].id }
+    start, bookmark, syncBackgrounds, furthest: () => furthest, current: () => pages[index].id }
 }

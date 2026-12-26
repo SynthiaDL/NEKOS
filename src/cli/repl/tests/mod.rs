@@ -3920,6 +3920,12 @@ impl nekos_inference::types::StructuredClient for WebModel {
                     ],"predictions":["local-lane"]})
                 } else if data["input_pages"] == 1 {
                     serde_json::json!({"changes":[{"page":1,"background":"local-lane"},{"page":2,"background":"shop-day"}],"additions":[],"predictions":[]})
+                } else if data["locations"]
+                    .as_array()
+                    .is_some_and(|rows| rows.len() == 1)
+                {
+                    serde_json::json!({"changes":[{"page":1,"background":"local-yard"},{"page":2,"background":"shop-day"}],
+                        "additions":[{"id":"local-yard","title":"小院","space":"门后的花园","condition":"晴天"}],"predictions":[]})
                 } else {
                     serde_json::json!({"changes":[],"additions":[],"predictions":[]})
                 }
@@ -4081,11 +4087,20 @@ async fn web_browser_fixture() {
         include_str!("../../../../content/nekopara/NOTICE.md"),
     )
     .unwrap();
+    let mut controls = nekos_test_fakes::ControlSpec::default();
+    if let Some(path) = std::env::var_os("NEKOS_TEST_IMAGE_GATES") {
+        controls.turns = ["forecast", "arrival"]
+            .map(|name| nekos_test_fakes::TurnControl {
+                start_reply_gate: Some(Path::new(&path).join(name)),
+                ..nekos_test_fakes::TurnControl::default()
+            })
+            .into();
+    }
     let (_fake, binding) = adv_images::binding(
         dir.path(),
         include_bytes!("../../../../content/nekopara/assets/backgrounds/street-day.png"),
         WebModel,
-        &nekos_test_fakes::ControlSpec::default(),
+        &controls,
         adv_images::policy(),
     );
     let binding = binding

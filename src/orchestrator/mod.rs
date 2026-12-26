@@ -5,7 +5,7 @@ use crate::components::planning::persistence as planning_storage;
 use crate::components::turns::persistence as turn_storage;
 mod adv;
 mod painting;
-pub use painting::{ImageAccess, ImageState};
+pub use painting::{BranchImages, ImageAccess, ImageState};
 mod assembly;
 pub mod config;
 use crate::config::Error as ConfigError;

@@ -60,7 +60,7 @@ export async function checkWorkspaceChange(source:Page, url:string) {
           const session={id:save,scene:title(),player,count,time,options:null}
           const status=receipt?.id===request.headers()['x-request']?receipt:null
           return route.fulfill({headers:{'X-NEKOS-Host':host},json:{
-            version:String(version),session,active:null,roster:[],last,receipt:status,retry,
+            version:String(version),session,active:null,roster:[],readyBackgrounds:[],pendingBackgrounds:[],last,receipt:status,retry,
           }})
         }
         case '/api/history': {
@@ -70,7 +70,7 @@ export async function checkWorkspaceChange(source:Page, url:string) {
             body:i===0?passage:
               i===1?'['+title()+'的灯亮了。]':'[来客推门走了进来。]',
           }))
-          return route.fulfill({json:{idleActors:[],opening:null,openingTime:null,openingBackground:null,before:0,turns}})
+          return route.fulfill({json:{assets:{backgrounds:[],portraits:false},opening:null,openingTime:null,openingBackground:null,before:0,turns}})
         }
         case '/api/events': return route.fulfill({status:204})
         case '/api/command': {

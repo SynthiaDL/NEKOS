@@ -41,6 +41,8 @@ function fixture(t: TestContext, published?: (client: Client, change: Change) =>
   })
   const state = {
     version:'v1', active:null as Active | null, retry:null as {kind:string; input:string; origin:string} | null, roster:[], last:{},
+    readyBackgrounds:[] as {src:string; predicted:boolean}[],
+    pendingBackgrounds:[] as string[],
     session:{id:'A',scene:null,player:'店长',count:0,time:'09:00',options:null}
   }
   const changes: Change[] = [], commands: Command[] = [], checks: (string|undefined)[] = []
@@ -53,7 +55,7 @@ function fixture(t: TestContext, published?: (client: Client, change: Change) =>
     command:({id})=>Response.json({accepted:id}),
     cancel:()=>Response.json({}),
     status:()=>null,
-    history:()=>Response.json({before:0,opening:'序幕',openingTime:'09:00',openingBackground:null,turns:[],idleActors:[]})
+    history:()=>Response.json({before:0,opening:'序幕',openingTime:'09:00',openingBackground:null,turns:[],assets:{backgrounds:[],portraits:false}})
   }
   t.mock.method(globalThis,'fetch',async (url: string,init: {headers:Record<string,string>; body:string})=>{
     if(url==='/api/state') {
@@ -104,7 +106,7 @@ test('先到的历史只跟随本页提交的玩家输入，迟到的受理回�
   const f=fixture(t), c=f.client
   await c.sync()
   const row=(turn:number)=>({turn,input:'早安',body:'你好',time:'09:01',backgrounds:null})
-  f.history=()=>Response.json({before:0,opening:null,openingTime:null,openingBackground:null,idleActors:[],
+  f.history=()=>Response.json({before:0,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},
     turns:Array.from({length:f.state.session.count},(_,i)=>row(i+1))})
   f.command=async ({id})=>{
     f.state.session.count=1
@@ -163,9 +165,9 @@ test('同次刷新结算旧稿并切档，阅读器同步看到新档和新游�
   f.state.session.count=2
   const row=(turn:number)=>({turn,time:'09:00',input:'',body:'早安。',backgrounds:null})
   const opening=f.history
-  f.history=()=>Response.json({before:1,opening:null,openingTime:null,openingBackground:null,turns:[row(2)],idleActors:[]})
+  f.history=()=>Response.json({before:1,opening:null,openingTime:null,openingBackground:null,turns:[row(2)],assets:{backgrounds:[],portraits:false}})
   await c.sync()
-  f.history=()=>Response.json({before:0,opening:null,openingTime:null,openingBackground:null,turns:[row(1)],idleActors:[]})
+  f.history=()=>Response.json({before:0,opening:null,openingTime:null,openingBackground:null,turns:[row(1)],assets:{backgrounds:[],portraits:false}})
   assert.deepEqual(await Promise.all([c.earlier(),c.earlier()]),[true,false])
   f.state.version='v3'
   f.state.session.id='A'
@@ -221,7 +223,7 @@ test('浏览器卸载后关闭订阅和监听，进行中的同步不能重建�
   dispose=undefined
   assert.equal(f.streams[0].readyState,2)
   const requests=f.checks.length
-  response.resolve(Response.json({before:0,opening:null,openingTime:null,openingBackground:null,turns:[],idleActors:[]}))
+  response.resolve(Response.json({before:0,opening:null,openingTime:null,openingBackground:null,turns:[],assets:{backgrounds:[],portraits:false}}))
   await Promise.all([refresh,queued])
   f.streams[0].onmessage()
   window.dispatchEvent(new Event('online'))
@@ -409,6 +411,31 @@ test('历史读取失败保留原档草稿，成功后按档恢复；反复未�
   assert.equal(f.resets,1)
   assert.equal(c.hasDrafts(),false)
   assert.deepEqual(f.changes,['reset','reset','reset','reset'])
+})
+
+test('图片通知和重连补齐同版本就绪列表，不重发历史、打断草稿或重复提交',async t=>{
+  const f=fixture(t), c=f.client
+  await c.sync()
+  c.setDraft('保留原稿')
+  const forecast={src:'/api/adv/0193210b-abcd-7001-8000-000000000001',predicted:true}
+  f.state.pendingBackgrounds=[forecast.src]
+  f.streams[0].onmessage()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(c.state()!.pendingBackgrounds,[forecast.src])
+  f.state.pendingBackgrounds=[]
+  f.state.readyBackgrounds=[forecast]
+  f.streams[0].onmessage()
+  f.streams[0].onmessage()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(c.state()!.readyBackgrounds,[forecast])
+  assert.deepEqual(c.state()!.pendingBackgrounds,[])
+  f.state.readyBackgrounds=[{...forecast,predicted:false}]
+  f.streams[0].onopen()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(c.state()!.readyBackgrounds,f.state.readyBackgrounds)
+  assert.deepEqual(f.changes,['reset'])
+  assert.equal(c.draft(),'保留原稿')
+  assert.equal(f.commands.length,0)
 })
 
 test('事件流接通后补读版本，明确拒绝超长请求时不进入待确认状态',async t=>{

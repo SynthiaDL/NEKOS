@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
 // Run with Node 22+, Chrome, NEKOS_TEST_TLS and a compiled Rust test binary.
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
-import {readFile,writeFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
 import {connect} from 'node:tls';
@@ -16,7 +17,7 @@ import {checkWorkspaceChange} from './test-web-workspace.ts';
 import type {HistoryPage, Snapshot} from '../src/cli/repl/web/frontend/boundary.ts';
 
 type Command = {input:string; id:string; version:string}
-type State = Pick<Snapshot,'version'|'active'|'last'> & {
+type State = Pick<Snapshot,'version'|'active'|'last'|'readyBackgrounds'|'pendingBackgrounds'> & {
  session:(Pick<NonNullable<Snapshot['session']>,'id'|'count'> & {options:unknown[]|null}) | null
 }
 type Replay = typeof import('../src/cli/repl/web/frontend/adv/replay.ts')
@@ -111,21 +112,41 @@ async function pairingUrl(fixture: ChildProcessWithoutNullStreams) {
  throw Error(log);
 }
 
-const fixture=spawn(process.argv[2],['web_browser_fixture','--ignored','--nocapture'],{windowsHide:true});
+async function checkTls() {
+ assert(process.env.NEKOS_TEST_TLS,'Set NEKOS_TEST_TLS to the test certificate directory')
+ const ca=await readFile(join(process.env.NEKOS_TEST_TLS,'root.crt'));
+ for(const [protocols,expected] of [
+  [['http/1.1','h2'],'h2'], [['http/1.1'],'http/1.1'], [undefined,false]
+ ] as const){
+  const tls=connect({host:'127.0.0.1',port:18443,ca,ALPNProtocols:protocols&&[...protocols]});
+  tls.setTimeout(10000,()=>tls.destroy(Error('TLS fixture timed out')));
+  try {
+   await once(tls,'secureConnect');
+   assert.equal(tls.getProtocol(),'TLSv1.3');
+   assert.equal(tls.getCipher().standardName,'TLS_AES_256_GCM_SHA384');
+   assert.equal(tls.alpnProtocol,expected);
+   if(expected!=='h2'){
+    tls.write('GET /api/state HTTP/1.1\r\nHost: 127.0.0.1:18443\r\nConnection: close\r\n\r\n');
+    let reply='';
+    for await(const bytes of tls)reply+=bytes;
+    assert.match(reply,/^HTTP\/1\.1 401 /);
+   }
+  } finally {
+   tls.destroy();
+  }
+ }
+}
+
+const imageGates=await mkdtemp(join(tmpdir(),'nekos-web-images-'));
+const fixture=spawn(process.argv[2],['web_browser_fixture','--ignored','--nocapture'],{
+ windowsHide:true,env:{...process.env,NEKOS_TEST_IMAGE_GATES:imageGates}
+});
 await once(fixture,'spawn');
 const interrupt=new AbortController();
 process.once('SIGINT',()=>interrupt.abort());
 try {
  const url=await pairingUrl(fixture);
- assert(process.env.NEKOS_TEST_TLS,'Set NEKOS_TEST_TLS to the test certificate directory')
- const tls=connect({host:'127.0.0.1',port:18443,ca:await readFile(join(process.env.NEKOS_TEST_TLS,'root.crt'))});
- try {
-  await once(tls,'secureConnect');
-  assert.equal(tls.getProtocol(),'TLSv1.3');
-  assert.equal(tls.getCipher().standardName,'TLS_AES_256_GCM_SHA384');
- } finally {
-  tls.destroy();
- }
+ await checkTls();
  await withBrowser(browser=>exercise(url,browser),{signal:interrupt.signal,ignoreHTTPSErrors:true});
  console.log('Web client Chrome + TLS offline fixture passed');
 } finally {
@@ -134,6 +155,7 @@ try {
   fixture.kill();
   await closed;
  }
+ await rm(imageGates,{recursive:true,force:true});
 }
 
 async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession) {
@@ -162,7 +184,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  const until:WaitForState=condition=>poll(()=>web.evaluate(condition),String(condition));
  async function background(id:string){
   await poll(()=>page.evaluate(path=>Array.from(document.querySelectorAll<HTMLImageElement>('#adv .adv-bg'))
-   .some(img=>!img.hidden&&!img.classList.contains('adv-out')&&img.naturalWidth>0&&new URL(img.src).pathname===path),'/adv/'+id+'.png'));
+   .some(img=>!img.hidden&&!img.classList.contains('adv-out')&&img.naturalWidth>0&&new URL(img.dataset.source ?? img.src).pathname===path),'/adv/'+id+'.png'));
  }
  const touchViewport=(width:number,height:number)=>setViewport(width,height,{mobile:true,dpr:2});
  const desktop=setViewport;
@@ -188,13 +210,26 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  assert.deepEqual(Object.keys(publicContent.data).sort(),['idleBottom','notice','portraits']);
  const dynamic=process.env.NEKOS_TEST_EMOTE==='1';
  const automaticModels:string[]=[]
+ const fixedRequests:string[]=[]
  const trackModels=(request:{url():string})=>{
   const path=new URL(request.url()).pathname
   if(path.startsWith('/api/adv/idle/v1/'))automaticModels.push(path)
+  if(path.startsWith('/api/adv/actors/v1/')||/^\/adv\/[^/]+\.png$/.test(path))fixedRequests.push(path)
  }
  page.on('request',trackModels)
  assert.equal(publicContent.data.idleBottom!==null,dynamic);
- const {canvas}=checkPortraitCatalog(publicContent.data.portraits);
+ const {canvas,actors}=checkPortraitCatalog(publicContent.data.portraits);
+ const catalog:{backgrounds:{id:string}[]}=JSON.parse(await readFile(new URL('../content/nekopara/assets/backgrounds/manifest.json',import.meta.url),'utf8'));
+ const expectedImages=[...catalog.backgrounds.map(b=>'/adv/'+b.id+'.png'),...actors.map(a=>'/api/adv/actors/v1/'+a.id+'.png')].sort()
+ async function checkModels(mobile:boolean){
+  if(!dynamic){assert.equal(automaticModels.length,0);return}
+  await poll(async()=>automaticModels.filter(p=>!p.endsWith('.js')).length>=actors.length,'all idle models')
+  assert.deepEqual(automaticModels.filter(p=>!p.endsWith('.js')).sort(),actors.map(a=>'/api/adv/idle/v1/'+a.id+(mobile?'.psb.gz':'.psb')).sort())
+  assert.equal(automaticModels.filter(p=>p.endsWith('.js')).length,1)
+ }
+ assert.equal(await page.evaluate(()=>fetch('/api/adv/actors/v1/azuki.png',{credentials:'omit'}).then(r=>r.status)),401)
+ assert.equal(await page.evaluate(()=>fetch('/api/adv/actors/v1/azuki.png').then(r=>r.status)),200)
+ fixedRequests.length=0
  assert.equal(publicContent.data.notice,(await readFile(new URL('../content/nekopara/NOTICE.md',import.meta.url),'utf8')).trim());
  await page.locator('#menu').click();
  await page.locator('#home [data-page=guide]').click();
@@ -216,7 +251,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await until(c=>c.state().then(state=>state.session?.count===0&&!c.button('mode').disabled&&!c.draft.disabled&&!state.active));
  assert.equal(await web.evaluate(c=>c.state().then(s=>!document.body.innerText.includes(s.session!.id.slice(-8)))),true);
  await web.evaluate(c=>c.typeDraft('模式切换保留草稿'));
- assert.deepEqual(automaticModels,[]);
+ assert.equal(automaticModels.length,0);
  await page.locator('#mode').click();
  await until(c=>c.adv.dataset.ready==='yes'&&c.adv.dataset.complete==='true');
  const clock=page.locator('#adv .adv-head time');
@@ -226,6 +261,9 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  assert.equal(await page.locator('.adv-who.is-narration').evaluate(el=>getComputedStyle(el,'::before').content),'none');
  assert.equal(await page.evaluate(()=>navigator.maxTouchPoints===0&&innerWidth===1440),true);
  await background('living-morning');
+ await poll(async()=>fixedRequests.length>=expectedImages.length,'desktop pack preload')
+ assert.deepEqual([...fixedRequests].sort(),expectedImages)
+ await checkModels(false)
  await screenshot('desktop-opening');
  await page.locator('#adv [data-action=guide]').click();
  await until(c=>c.dialog('adv-guide').open&&!!c.dialog('adv-guide').querySelector<HTMLElement>('kbd'));
@@ -254,12 +292,11 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await touchViewport(844,390);
  await until(c=>document.querySelector<HTMLElement>('.adv-stage')!.offsetHeight>0&&c.adv.dataset.complete==='true');
  await until(()=>(document.querySelector<HTMLImageElement>('#adv .adv-bg')?.naturalWidth??0)>0);
- assert.equal(await page.evaluate(()=>new URL(document.querySelector<HTMLImageElement>('#adv .adv-bg')!.src).pathname),'/adv/living-morning.png');
+ assert.equal(await page.evaluate(()=>new URL(document.querySelector<HTMLImageElement>('#adv .adv-bg')!.dataset.source!).pathname),'/adv/living-morning.png');
  assert.equal(await page.evaluate(()=>fetch('/adv/../runtime.toml').then(r=>r.status)),404);
  for (const path of ['/adv/index.html','/adv/manifest.json','/adv/unlisted.png','/adv/unknown.png']) {
   assert.equal(await page.evaluate(path=>fetch(path).then(r=>r.status),path),404);
  }
- const catalog:{backgrounds:{id:string}[]}=JSON.parse(await readFile(new URL('../content/nekopara/assets/backgrounds/manifest.json',import.meta.url),'utf8'));
  for(const {id} of catalog.backgrounds){
   const path='/adv/'+id+'.png';
   assert.equal(await page.evaluate(async path=>{
@@ -410,11 +447,27 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await until(c=>!c.draft.disabled&&c.draft.value==='');
  await until(c=>c.adv.dataset.page==='1-input-0'&&c.adv.dataset.complete==='true');
  assert.equal(await page.locator('[data-pending-reply]').count(),0);
- // Only the last page includes Vanilla. The model and driver must be
- // requested before the reader advances to her first appearance.
+ // Finish the prediction after the turn has been published. The open SSE
+ // connection must wake the reader without a page change or command.
+ const initial=await web.evaluate(c=>c.state());
+ assert.deepEqual(initial.readyBackgrounds,[]);
+ const predictedResponse=page.waitForResponse(r=>/\/api\/adv\/[a-f0-9-]+$/.test(r.url())&&r.request().resourceType()==='image');
+ await writeFile(join(imageGates,'forecast'),'ready');
+ const predicted=await predictedResponse;
+ const forecast=new URL(predicted.url()).pathname;
+ assert.deepEqual(initial.pendingBackgrounds,[forecast]);
+ assert.equal(predicted.status(),200);
+ assert.equal(predicted.headers()['cache-control'],'no-store');
+ const withForecast=await web.evaluate(c=>c.state());
+ assert.deepEqual(withForecast.pendingBackgrounds,[]);
+ assert.equal(withForecast.version,initial.version);
+ assert.deepEqual(withForecast.readyBackgrounds,[{src:forecast,predicted:true}]);
+ assert.equal(await page.locator('#adv .adv-bg[data-private]').count(),0);
+ await background('living-morning');
+ await screenshot('mobile-forecast');
+ // No new model downloads on first appearance.
  assert.equal(await page.locator('#adv .adv-actor').count(),0)
- if(dynamic)await poll(async()=>automaticModels.length>=2,'preload before first appearance')
- assert.deepEqual(automaticModels,dynamic?['/api/adv/idle/v1/vanilla.psb','/api/adv/idle/v1/vanilla.js']:[])
+ await checkModels(false)
  assert.equal(await clock.innerText(),'9 月 4 日 08:01');
  assert.equal(await web.evaluate(c=>c.composer.hidden&&document.querySelector<HTMLElement>('#adv .adv-name')!.textContent==='嘉祥'),true);
  assert.equal(await page.evaluate(()=>document.querySelector<HTMLElement>('#adv .adv-line')!.textContent),'早安');
@@ -469,17 +522,17 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   await canvas.waitFor({state:'visible'})
   assert(await first.evaluate(node=>node===document.querySelector('#adv .adv-actor canvas:not([hidden])')))
   await first.dispose()
-  assert.equal(automaticModels.length,2)
+  await checkModels(false)
  }
  page.off('request',trackModels)
- assert.equal(await page.evaluate(()=>fetch('/api/adv/actors/v1/azuki.png').then(r=>r.status)),404)
- for (const ext of ['psb','js']) {
-  const statuses=await page.evaluate(async ext=>Promise.all(['azuki','vanilla'].map(async id=>{
+ assert.equal(await page.evaluate(()=>fetch('/api/adv/actors/v1/unknown.png').then(r=>r.status)),404)
+ for (const ext of ['psb','psb.gz','js']) {
+  const statuses=await page.evaluate(async ext=>Promise.all(['unknown','azuki','vanilla'].map(async id=>{
    const response=await fetch('/api/adv/idle/v1/'+id+'.'+ext)
    await response.body?.cancel()
    return [response.status,response.headers.get('cache-control')]
   })),ext)
-  assert.deepEqual(statuses,[[404,'no-store'],[dynamic?200:204,'no-store']])
+  assert.deepEqual(statuses,[[404,'no-store'],[dynamic?200:204,'no-store'],[dynamic?200:204,'no-store']])
  }
  if(dynamic){
   const sprite=page.locator('#adv .adv-actor[data-actor=vanilla] canvas:not([hidden])')
@@ -549,9 +602,39 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await until(c=>!c.panel.open);
  await web.evaluate(c=>c.openPage('saves'));
  await until(c=>c.panel.open&&!!document.querySelector<HTMLElement>('#saves [data-menu-status]'));
- await page.locator('#panel #cancel').click();
- await touchViewport(844,390);
- await until(c=>c.state().then(state=>state.last.status==='cancelled'&&!c.draft.disabled));
+ // Keep six responses open through the real cancel and subsequent state read.
+ // SSE gives deterministic overlap, independent of image size or LAN speed.
+ await cdp.send('Network.enable');
+ const streams=new Map<string,number>();
+ const observed=(event:{response:{url:string,protocol?:string,connectionId:number}})=>{
+  const {url,protocol,connectionId}=event.response;
+  const {pathname,search}=new URL(url);
+  if(protocol==='h2'&&(pathname==='/api/cancel'||pathname==='/api/state'||
+      (pathname==='/api/events'&&search.startsWith('?stream='))))streams.set(pathname+search,connectionId);
+ };
+ cdp.on('Network.responseReceived',observed);
+ const held=await page.evaluateHandle(async()=>{
+  const controller=new AbortController();
+  const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]);
+  const responses=await Promise.all(Array.from({length:6},async(_,i)=>{
+   const response=await fetch('/api/events?stream='+i,{signal,cache:'no-store'});
+   if(!response.ok||!response.headers.get('content-type')?.startsWith('text/event-stream'))throw Error('SSE unavailable');
+   return response;
+  }));
+  return {controller,signal,responses};
+ });
+ try{
+  await page.locator('#panel #cancel').click();
+  await touchViewport(844,390);
+  await until(c=>c.state().then(state=>state.last.status==='cancelled'&&!c.draft.disabled));
+  assert.equal(await held.evaluate(({signal})=>signal.aborted),false);
+  assert.equal(streams.size,8,'six HTTP/2 responses plus cancel and state');
+  assert.equal(new Set(streams.values()).size,1,'all requests multiplexed on the same connection');
+ }finally{
+  cdp.off('Network.responseReceived',observed);
+  await held.evaluate(({controller})=>controller.abort());
+  await held.dispose();
+ }
  await until(c=>!!document.querySelector<HTMLElement>('#list [aria-current=true]')&&!c.draft.disabled);
  assert.equal(await web.evaluate(c=>c.draft.value),':options');
  await page.locator('#panel [data-action=close]').click();
@@ -561,17 +644,39 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await page.keyboard.press('Control+Enter');
  await until(c=>c.state().then(state=>state.active?.cancel===true&&!c.element('cancel').hidden&&state.active.phase!=='处理中'));
  automaticModels.length=0
+ fixedRequests.length=0
  page.on('request',trackModels)
  await visit();
  await until(c=>c.state().then(state=>state.active?.cancel===true&&document.querySelector<HTMLTextAreaElement>('#draft')?.disabled===true));
- if(dynamic)await poll(async()=>automaticModels.length>=2,'preload when opening save')
+ await checkModels(true)
+ await poll(async()=>fixedRequests.length>=expectedImages.length,'mobile pack preload')
+ assert.deepEqual([...fixedRequests].sort(),expectedImages)
  page.off('request',trackModels)
- assert.deepEqual(automaticModels,dynamic?['/api/adv/idle/v1/vanilla.psb','/api/adv/idle/v1/vanilla.js']:[])
  assert.equal(await page.locator('#size').inputValue(),'22');
  assert.equal(await page.locator('#theme').inputValue(),'light');
  await until(c=>c.adv.dataset.ready==='yes'&&c.story.hidden);
  await web.evaluate(c=>c.element('cancel').click());
  await until(c=>c.state().then(state=>state.last.status==='cancelled'&&!state.active&&state.session?.count===1&&!c.draft.disabled));
+ await until(c=>c.adv.dataset.page==='1-input-0'&&c.adv.dataset.complete==='true')
+ assert(await page.locator('#adv .adv-bg:not(.adv-out)').evaluate(el=>el.getAttribute('src')?.startsWith('blob:')))
+ await page.keyboard.press('ArrowRight')
+ await until(c=>c.adv.dataset.page==='1-0'&&c.adv.dataset.complete==='true')
+ // The next actor has been prepared offscreen. Require the dynamic layer
+ // on the very first render, before any asynchronous work can finish.
+ assert.equal(await page.evaluate(()=>{
+  document.querySelector<HTMLButtonElement>('#adv [data-action=advance]')!.click()
+  return !!document.querySelector('#adv .adv-actor canvas:not([hidden])')
+ }),dynamic)
+ await until(c=>c.adv.dataset.page==='1-1'&&c.adv.dataset.complete==='true')
+ await background('shop-day')
+ await until(()=>!!document.querySelector<HTMLImageElement>('#adv .adv-actor img, #adv img.adv-actor')?.naturalWidth)
+ if(dynamic)await page.locator('#adv .adv-actor canvas:not([hidden])').waitFor({state:'visible',timeout:15000})
+ await page.locator('#notice:not([hidden]) #dismiss').evaluateAll(buttons=>buttons.forEach(b=>(b as HTMLElement).click()))
+ await screenshot('mobile-on-demand')
+ await page.keyboard.press('ArrowLeft')
+ await until(c=>c.adv.dataset.page==='1-0')
+ await page.keyboard.press('ArrowLeft')
+ await until(c=>c.adv.dataset.page==='1-input-0')
  await page.locator('#reply').click();
  await page.locator('#draft').fill('这份草稿不能被覆盖');
  await page.locator('[data-run=":retry"]').click();
@@ -653,26 +758,18 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  const keptDraft=await page.locator('#draft').inputValue();
  await page.locator('#composer [data-page=ideas]').click();
  await until(()=>!!document.querySelector<HTMLElement>('#options button:not(:disabled)'));
- let privateImage: Route | undefined;
- await page.route('**/api/adv/*',route=>{privateImage=route},{times:1});
+ const requests:string[]=[];
+ const trackForecast=(r:import('playwright-core').Request)=>{if(new URL(r.url()).pathname===forecast)requests.push(r.url())};
+ page.on('request',trackForecast);
  await page.getByRole('button',{name:'嘉祥：看看茶具。'}).click();
  await until(c=>c.state().then(state=>state.session?.count===2&&!state.active&&!c.draft.disabled));
  assert.equal(await web.evaluate(c=>!c.panel.open&&c.composer.hidden&&c.adv.dataset.turn==='2'&&document.activeElement===c.adv),true);
  assert.equal(await page.locator('#draft').inputValue(),keptDraft);
- await until(c=>!!document.querySelector<HTMLImageElement>('#adv .adv-bg[data-private]')?.hidden&&c.adv.dataset.complete==='true');
- const hint=()=>page.locator('#adv .adv-art').evaluate(el=>getComputedStyle(el,'::after').content);
- assert.ok((await hint()).includes('等待背景'));
- assert.equal(await page.evaluate(()=>document.querySelector<HTMLImageElement>('#adv .adv-bg.adv-out')),null);
- await screenshot('mobile-wait');
- assert(privateImage);
- assert.equal(privateImage.request().resourceType(),'image');
- await privateImage.abort('failed');
- await until(()=>document.querySelector<HTMLImageElement>('#adv .adv-bg[data-private]')?.dataset.failed==='yes');
- assert.ok((await hint()).includes('暂不可用'));
- await screenshot('mobile-missing');
- await page.evaluate(()=>document.querySelector<HTMLButtonElement>('#adv [data-action=replay]')!.click());
  await until(c=>!!document.querySelector('#adv .adv-bg[data-private]:not([hidden])')&&c.adv.dataset.complete==='true');
- const generated=await page.evaluate(()=>new URL(document.querySelector<HTMLImageElement>('#adv .adv-bg[data-private]')!.src).pathname);
+ page.off('request',trackForecast);
+ assert.deepEqual(requests,[]);
+ const generated=await page.evaluate(()=>new URL(document.querySelector<HTMLImageElement>('#adv .adv-bg[data-private]')!.dataset.source!).pathname);
+ assert.equal(generated,forecast);
  assert.match(generated,/^\/api\/adv\//);
  assert.equal(await page.evaluate(path=>fetch(path,{credentials:'omit'}).then(r=>r.status),generated),401);
  assert.equal(await page.evaluate(path=>caches.match(path).then(Boolean),generated),false);
@@ -692,7 +789,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   root.id='transition';
   Object.assign(root.style,{position:'fixed',inset:'0',zIndex:'100'});
   document.body.append(root);
-  const mounted=reader.mountReplay(root,{before:0,opening:null,openingTime:null,openingBackground:null,idleActors:[],turns:[
+  const mounted=reader.mountReplay(root,{before:0,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[
    {turn:1,input:'',time:'2026-09-04T08:00:00+09:00',body:'[走下楼梯。]',backgrounds:['/adv/stairs-day.png']},
    {turn:2,input:'',time:'2026-09-04T08:01:00+09:00',body:'[店外的步道。]\n[推开门。]\n[走进厨房。]',backgrounds:[generated,generated,'/adv/kitchen-day.png']}
   ]},'换景',{turn:2,previous:false},{speed:'instant'});
@@ -723,6 +820,12 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  });
  await transitionReader.dispose();
  await touchViewport(844,390);
+ const arrivals:string[]=[];
+ const trackArrival=(r:import('playwright-core').Request)=>{
+  const path=new URL(r.url()).pathname;
+  if(/^\/api\/adv\/[a-f0-9-]+$/.test(path)&&path!==forecast)arrivals.push(path);
+ };
+ page.on('request',trackArrival);
  const testReq=await web.evaluate(c=>c.command(':continue'));
  assert.equal(await web.evaluate(async(c,command)=>(await c.send(command)).status,testReq),202);
  assert.equal(await web.evaluate(async(c,command)=>{
@@ -732,6 +835,45 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   return result.duplicate;
  },testReq),true);
  await until(c=>c.state().then(state=>state.session?.count===3&&!state.active&&!c.draft.disabled));
+ // The image worker is gated. No GET should start on append, return or reload.
+ const waitingPage=()=>until(c=>c.adv.dataset.page==='3-0'&&c.adv.dataset.complete==='true'&&
+  !!document.querySelector('#adv .adv-bg[data-private][hidden]:not([src]):not([data-failed])'));
+ await waitingPage();
+ const hint=()=>page.locator('#adv .adv-art').evaluate(el=>getComputedStyle(el,'::after').content);
+ assert.ok((await hint()).includes('等待背景'));
+ assert.equal(await page.locator('#adv .adv-bg.adv-out').count(),0);
+ await screenshot('mobile-wait');
+ await page.keyboard.press('ArrowRight');
+ await until(c=>c.adv.dataset.page==='3-1');
+ await page.keyboard.press('ArrowLeft');
+ await waitingPage();
+ await desktop(1440,900);
+ await visit();
+ await waitingPage();
+ await screenshot('desktop-wait');
+ await touchViewport(844,390);
+ await visit();
+ await waitingPage();
+ await page.locator('#adv [data-action=replay]').click();
+ await waitingPage();
+ const line=await page.evaluateHandle(()=>document.querySelector('#adv .adv-line')!.firstChild!);
+ const late=await page.evaluate(()=>new URL(document.querySelector<HTMLImageElement>('#adv .adv-bg[data-private]')!.dataset.source!).pathname);
+ assert.notEqual(late,forecast);
+ const waiting=await web.evaluate(c=>c.state());
+ assert.deepEqual(waiting.pendingBackgrounds,[late]);
+ assert.deepEqual(arrivals,[]);
+ await writeFile(join(imageGates,'arrival'),'ready');
+ await until(c=>c.adv.dataset.page==='3-0'&&!!document.querySelector('#adv .adv-bg[data-private]:not([hidden])'));
+ page.off('request',trackArrival);
+ assert.deepEqual(arrivals,[late]);
+ assert.deepEqual(await web.evaluate(async c=>(await c.state()).pendingBackgrounds),[]);
+ assert(await line.evaluate(node=>node===document.querySelector('#adv .adv-line')!.firstChild));
+ await line.dispose();
+ assert.equal(await web.evaluate(async c=>(await c.state()).version),waiting.version);
+ await screenshot('mobile-recovered');
+ await desktop(1440,900);
+ await screenshot('desktop-recovered');
+ await touchViewport(844,390);
  assert.equal(await web.evaluate(async(c,command)=>(await c.send({...command,id:crypto.randomUUID()})).status,testReq),409);
  assert.equal(await web.evaluate(c=>c.execute(':quit')),403);
  assert.ok((await web.evaluate(c=>c.exported())).includes('Turns: 3'));
@@ -748,6 +890,10 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await until(c=>c.element('raw').textContent.includes('shop-day')&&c.element('raw').textContent.includes('vanilla')&&!c.element('details').hidden);
  await until(c=>!c.draft.disabled);
  const original=await web.evaluate(async c=>(await c.state()).session!.id);
+ await poll(()=>page.evaluate(count=>performance.getEntriesByType('resource').filter(r=>r.name.includes('/api/adv/actors/')||/\/adv\/[^/]+\.png$/.test(r.name)).length>=count,expectedImages.length))
+ fixedRequests.length=0
+ automaticModels.length=0
+ page.on('request',trackModels)
  await web.evaluate(c=>{
   c.panel.close();
   c.button('reply').click();
@@ -767,7 +913,9 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await until(c=>c.connected()&&c.element('subtitle').textContent.endsWith('第 1 回合')&&!c.draft.disabled);
  // The branch starts at turn one, but the opening keeps the root scene's clock.
  assert.equal(await web.evaluate(c=>c.openingTime()),'2026-09-04T08:00:00+09:00');
- assert.equal(await page.evaluate(path=>fetch(path).then(r=>r.status),generated),404);
+ assert.equal(await page.evaluate(path=>fetch(path).then(r=>r.status),generated),200);
+ assert.equal(await page.evaluate(path=>fetch(path).then(r=>r.status),late),404);
+ assert.deepEqual(await web.evaluate(async c=>(await c.state()).readyBackgrounds),[{src:forecast,predicted:true}]);
  assert.equal(await web.evaluate(c=>c.draft.value),'');
  await web.evaluate(c=>{c.button('reply').click();c.typeDraft('分叉草稿');c.openPage('player')});
  await page.locator('#character').fill('香草');
@@ -779,6 +927,9 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await until(c=>c.adv.dataset.turn==='3'&&c.story.hidden&&!c.draft.disabled);
  assert.equal(await web.evaluate(c=>c.state().then(s=>s.session?.id)),original);
  assert.equal(await web.evaluate(c=>c.draft.value),'原存档草稿');
+ page.off('request',trackModels)
+ assert.deepEqual(fixedRequests,[])
+ assert.deepEqual(automaticModels.filter(path=>!path.endsWith('.js')),[])
  // Publish a direct choice over SSE while its acceptance reply is still
  // pending, then drop the reply. The choices must not pause the new turn.
  await page.locator('#adv-ideas').click();
@@ -880,7 +1031,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  page.on('request',trackModels);
  await visit();
  await until(c=>c.state().then(state=>state.session?.count===16&&!!document.getElementById('pages')&&!c.pages.textContent.includes('早安')&&c.element('subtitle').textContent.endsWith('第 16 回合')&&!c.story.hidden));
- assert.deepEqual(automaticModels,[]);
+ assert.equal(automaticModels.length,0);
  page.off('request',trackModels);
  await page.context().setOffline(true);
  await until(c=>!c.connected());
@@ -921,6 +1072,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await until(c=>!c.connected()&&!c.draft.value&&!c.adv.childElementCount);
  assert.equal(await web.evaluate(c=>c.adv.childElementCount===0&&!c.draft.value),true);
  assert.equal(await page.evaluate(()=>fetch('/api/state').then(r=>r.status)),401);
+ assert.equal(await page.evaluate(path=>fetch(path).then(r=>r.status),forecast),401);
 
  await until(()=>document.querySelector<HTMLElement>('#pages .intro')?.textContent?.includes('配对链接')===true);
  assert.equal(await web.evaluate(c=>c.element('notice').hidden&&c.composer.hidden),true);

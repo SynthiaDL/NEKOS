@@ -1,7 +1,7 @@
 use super::*;
 use axum::{
     body::{Bytes, to_bytes},
-    http::{HeaderMap, Method},
+    http::{HeaderMap, Method, Version},
 };
 
 fn test_controller() -> (Controller, String) {
@@ -47,7 +47,8 @@ fn send(
     let wire = WireRequest {
         headers: request_headers(&controller.host, cookie, method == Method::POST),
         method,
-        path: path.to_owned(),
+        version: Version::HTTP_11,
+        uri: path.parse().unwrap(),
         body: Bytes::copy_from_slice(body),
     };
     let (reply, mut rx) = oneshot::channel();
@@ -63,7 +64,8 @@ async fn state_for(controller: &mut Controller, cookie: &str, id: Option<Uuid>) 
     }
     let wire = WireRequest {
         method: Method::GET,
-        path: "/api/state".into(),
+        version: Version::HTTP_11,
+        uri: "/api/state".parse().unwrap(),
         headers,
         body: Bytes::new(),
     };
@@ -346,7 +348,8 @@ async fn pairing_rate_limit_logout_dedup_and_cancel_state_machine() {
     );
     assert_eq!(state["roster"], json!(["嘉祥"]));
 
-    // Logout revokes cookie and closes old SSE subscribers.
+    // Logout revokes pending private reads as well as old SSE subscribers.
+    let pending_images = controller.image_scope.clone();
     let mut watcher = controller.updates.subscribe();
     let (_, logout_resp) = send(
         &mut controller,
@@ -356,6 +359,8 @@ async fn pairing_rate_limit_logout_dedup_and_cancel_state_machine() {
         b"{}",
     );
     assert_eq!(logout_resp.unwrap().status(), Code::OK);
+    assert!(pending_images.is_cancelled());
+    assert!(!controller.image_scope.is_cancelled());
     assert!(watcher.changed().await.is_err());
 
     let (_, after_logout) = send(

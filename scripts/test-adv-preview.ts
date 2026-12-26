@@ -109,7 +109,7 @@ test('背景清单、预览与历史地址使用相同的内置编号边界', as
     const entry = {id, title:'测试', place:'room', caption:'空镜', condition:'日间', reference:null}
     const preview = () => tour({scenes:{demo:id}, backgrounds:[entry]}, 'demo')
     const openingBackground = '/adv/' + id + '.png'
-    const history = () => historyPage({before:0, opening:'开场', openingTime:'09:00', openingBackground, turns:[], idleActors:[]}, 0)
+    const history = () => historyPage({before:0, opening:'开场', openingTime:'09:00', openingBackground, turns:[], assets:{backgrounds:[],portraits:false}}, 0)
     if (accepted) {
       assert.equal(preview().pages[0].background, './assets/' + id + '.png')
       assert.equal(history().openingBackground, openingBackground)

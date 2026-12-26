@@ -263,9 +263,6 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|p| p == TurnProgress::AdvDirection));
     let cold = runtime.session_snapshot(&id).await.unwrap();
     let track = cold.adv.get(&first.turn_id).unwrap();
-    assert!(cold.adv.permits_actor("vanilla"));
-    assert!(!cold.adv.permits_actor("azuki"));
-    assert!(!cold.adv.permits_actor("../vanilla"));
     let frames = json!(track.frames());
     assert_eq!(frames[0]["actors"], json!([]));
     assert_eq!(

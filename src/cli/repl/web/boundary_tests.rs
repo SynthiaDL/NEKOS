@@ -27,15 +27,58 @@ fn headers() -> HeaderMap {
 fn wire(headers: HeaderMap, method: Method, path: &str, body: &[u8]) -> WireRequest {
     WireRequest {
         method,
-        path: path.to_owned(),
+        version: Version::HTTP_11,
+        uri: path.parse().unwrap(),
         headers,
         body: Bytes::copy_from_slice(body),
     }
 }
 
 #[test]
+fn http2_requires_the_https_authority_and_preserves_pairing_and_origin_checks() {
+    let mut request = wire(headers(), Method::GET, "https://localhost/api/state", &[]);
+    request.version = Version::HTTP_2;
+    request.headers.remove(header::HOST);
+    let status = |request: &WireRequest, paired| {
+        decode(request, "localhost", |_| paired)
+            .map_or_else(|response| response.status(), |_| StatusCode::OK)
+    };
+    assert_eq!(status(&request, false), StatusCode::UNAUTHORIZED);
+    assert_eq!(status(&request, true), StatusCode::OK);
+    request
+        .headers
+        .insert(header::HOST, "localhost".parse().unwrap());
+    assert_eq!(status(&request, true), StatusCode::OK);
+    for uri in [
+        "/api/state",
+        "http://localhost/api/state",
+        "https://localhost:8443/api/state",
+    ] {
+        request.uri = uri.parse().unwrap();
+        assert_eq!(status(&request, true), StatusCode::FORBIDDEN, "{uri}");
+    }
+    request.uri = "https://localhost/api/state".parse().unwrap();
+    request
+        .headers
+        .append(header::HOST, "localhost".parse().unwrap());
+    assert_eq!(status(&request, true), StatusCode::FORBIDDEN);
+    request
+        .headers
+        .insert(header::HOST, "other".parse().unwrap());
+    assert_eq!(status(&request, true), StatusCode::FORBIDDEN);
+    request.headers.remove(header::HOST);
+    request
+        .headers
+        .insert(header::ORIGIN, "https://other".parse().unwrap());
+    assert_eq!(status(&request, true), StatusCode::FORBIDDEN);
+    request.headers.remove(header::ORIGIN);
+    request.version = Version::HTTP_11;
+    assert_eq!(status(&request, true), StatusCode::FORBIDDEN);
+}
+
+#[test]
 fn idle_paths_require_pairing_and_never_accept_model_names_or_paths() {
-    for extension in ["psb", "js"] {
+    for extension in ["psb", "psb.gz", "js"] {
         let path = format!("/api/adv/idle/v1/shigure.{extension}");
         let request = wire(headers(), Method::GET, &path, &[]);
         assert_eq!(
@@ -53,6 +96,7 @@ fn idle_paths_require_pairing_and_never_accept_model_names_or_paths() {
                 assert_eq!(id, "shigure");
                 assert!(!accepts_gzip);
             }
+            Action::IdleArchive(id) if extension == "psb.gz" => assert_eq!(id, "shigure"),
             Action::IdleDriver(id) if extension == "js" => assert_eq!(id, "shigure"),
             _ => panic!("wrong idle asset"),
         }
@@ -64,7 +108,7 @@ fn idle_paths_require_pairing_and_never_accept_model_names_or_paths() {
         "%2e.js",
         "a.js.js",
         "a.png",
-        "a.psb.gz",
+        "a.psb.gz.gz",
         "s/a.js",
     ] {
         let req = wire(

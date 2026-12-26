@@ -36,7 +36,7 @@ function instantiate(create: (config: {TOTAL_MEMORY: number}) => Driver) {
 }
 
 function loadDriver(url: string, signal: AbortSignal, doc: Document) {
-  return new Promise<Driver>((resolve, reject) => {
+  return new Promise<NonNullable<Loader['createDevice']>>((resolve, reject) => {
     signal.throwIfAborted()
     const script: Loader = doc.createElement('script')
     const timeout = setTimeout(fail, 60_000)
@@ -53,8 +53,7 @@ function loadDriver(url: string, signal: AbortSignal, doc: Document) {
     script.onload = () => {
       remove()
       if (signal.aborted || !script.createDevice) return reject(Error('待机驱动不可用'))
-      try { resolve(instantiate(script.createDevice)) }
-      catch (error) { reject(error) }
+      resolve(script.createDevice)
     }
     signal.addEventListener('abort', fail, {once: true})
     script.onerror = fail
@@ -126,8 +125,7 @@ export type IdleFrame = { eyeX: number, eyeY: number, scale: number, timelines: 
 export type Device = Awaited<ReturnType<typeof createDevice>>
 export type Player = ReturnType<Device['open']>
 
-export async function createDevice(url: string, source: {width: number, height: number}, signal: AbortSignal) {
-  signal.throwIfAborted()
+function driverFrame() {
   // Removing a script alone does not stop its request. Discard its document
   // on abort. The SDK also checks WebGL objects against its own constructors,
   // so create the rendering context in that same document.
@@ -139,6 +137,33 @@ export async function createDevice(url: string, source: {width: number, height: 
     host.remove()
     throw Error('待机驱动不可用')
   }
+  return {host, doc}
+}
+
+// The driver must run in its own same-origin document. Download the script
+// without allocating the SDK heap or WebGL context until an actor needs it.
+export async function prepareDriver(url: string, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const {host, doc} = driverFrame()
+  const discard = () => host.remove()
+  signal.addEventListener('abort', discard, {once:true})
+  const release = () => signal.removeEventListener('abort', discard)
+  try {
+    const factory = await loadDriver(url, signal, doc)
+    signal.throwIfAborted()
+    return {host, doc, factory, release}
+  } catch (error) {
+    release()
+    discard()
+    throw error
+  }
+}
+
+export async function createDevice(url: string, source: {width: number, height: number}, signal: AbortSignal,
+    prepared?: Awaited<ReturnType<typeof prepareDriver>>) {
+  signal.throwIfAborted()
+  prepared?.release()
+  const {host, doc} = prepared ?? driverFrame()
   const canvas = doc.createElement('canvas')
   const options: WebGLContextAttributes = {
     powerPreference: 'high-performance',
@@ -168,8 +193,9 @@ export async function createDevice(url: string, source: {width: number, height: 
   }
   signal.addEventListener('abort', close, {once: true})
   try {
-    sdk = await loadDriver(url, signal, doc)
+    const factory = prepared?.factory ?? await loadDriver(url, signal, doc)
     signal.throwIfAborted()
+    sdk = instantiate(factory)
     sdk.GL.init()
     const handle = sdk.GL.createContext(canvas, options)
     sdk.GL.makeContextCurrent(handle)

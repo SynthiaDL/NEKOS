@@ -3,7 +3,7 @@ use super::super::command::{Command, SessionSceneSource};
 use axum::{
     Json,
     body::Bytes,
-    http::{HeaderMap, Method, StatusCode, header},
+    http::{HeaderMap, Method, StatusCode, Uri, Version, header},
     response::{IntoResponse, Response},
 };
 use nekos_contracts::state::Unchecked;
@@ -21,7 +21,8 @@ pub(super) enum ExecutionMode {
 
 pub(super) struct WireRequest {
     pub method: Method,
-    pub path: String,
+    pub version: Version,
+    pub uri: Uri,
     pub headers: HeaderMap,
     pub body: Bytes,
 }
@@ -31,6 +32,7 @@ pub(super) enum Action {
         id: String,
         accepts_gzip: bool,
     },
+    IdleArchive(String),
     IdleDriver(String),
     Portrait(String),
     Pair(String),
@@ -56,6 +58,7 @@ enum UncheckedAction {
         id: String,
         accepts_gzip: bool,
     },
+    IdleArchive(String),
     IdleDriver(String),
     Portrait(String),
     Pair(String),
@@ -145,6 +148,7 @@ impl Request<Unchecked, UncheckedAction> {
             UncheckedAction::Events => Action::Events,
             UncheckedAction::Image(id) => Action::Image(id),
             UncheckedAction::Portrait(id) => Action::Portrait(id),
+            UncheckedAction::IdleArchive(id) => Action::IdleArchive(id),
             UncheckedAction::IdleModel { id, accepts_gzip } => {
                 Action::IdleModel { id, accepts_gzip }
             }
@@ -277,12 +281,33 @@ fn accepts_gzip(headers: &HeaderMap) -> bool {
     explicit_gzip.or(wildcard).unwrap_or(false)
 }
 
+// Hyper exposes HTTP/2 :authority on the URI. A regular Host header
+// cannot override it, even for requests for public assets.
+pub(super) fn targets_host(version: Version, uri: &Uri, headers: &HeaderMap, host: &str) -> bool {
+    let mut values = headers.get_all(header::HOST).iter();
+    let supplied = values.next();
+    if values.next().is_some() || supplied.is_some_and(|value| value != host) {
+        return false;
+    }
+    match version {
+        Version::HTTP_2 => {
+            uri.scheme_str() == Some("https")
+                && uri
+                    .authority()
+                    .is_some_and(|authority| authority.as_str() == host)
+        }
+        Version::HTTP_10 | Version::HTTP_11 => supplied.is_some(),
+        _ => false,
+    }
+}
+
 pub(super) fn decode(
     wire: &WireRequest,
     host: &str,
     is_paired: impl FnOnce(Option<&str>) -> bool,
 ) -> Result<Request<Checked>, Response> {
     let headers = &wire.headers;
+    let path = wire.uri.path();
     let invalid = || error(StatusCode::BAD_REQUEST, "无效请求");
     let single_header = |key: &str| {
         (headers.get_all(key).iter().count() == 1)
@@ -290,7 +315,7 @@ pub(super) fn decode(
             .flatten()
     };
     let expected = format!("https://{host}");
-    if single_header("host") != Some(host)
+    if !targets_host(wire.version, &wire.uri, headers, host)
         || headers.get_all("origin").iter().count() > 1
         || headers.contains_key("origin") && single_header("origin") != Some(expected.as_str())
         || headers.get_all("sec-fetch-site").iter().count() > 1
@@ -302,7 +327,7 @@ pub(super) fn decode(
     {
         return Err(error(StatusCode::FORBIDDEN, "仅接受同源请求"));
     }
-    if wire.method == Method::POST && wire.path == "/api/pair" {
+    if wire.method == Method::POST && path == "/api/pair" {
         let pair = serde_json::from_slice::<Pair>(&wire.body).map_err(|_| invalid())?;
         return Request::<Unchecked, UncheckedAction> {
             action: UncheckedAction::Pair(pair.token),
@@ -316,7 +341,7 @@ pub(super) fn decode(
             "请打开终端中的配对链接或扫描二维码",
         ));
     }
-    let action = match (wire.method.clone(), wire.path.as_str()) {
+    let action = match (wire.method.clone(), path) {
         (Method::POST, "/api/logout") => UncheckedAction::Logout,
         (Method::GET, "/api/state") => {
             let id = if headers.contains_key("x-request") {
@@ -345,6 +370,7 @@ pub(super) fn decode(
                     id: id.to_owned(),
                     accepts_gzip: accepts_gzip(headers),
                 },
+                ("/api/adv/idle/v1", "psb.gz") => UncheckedAction::IdleArchive(id.to_owned()),
                 ("/api/adv/idle/v1", "js") => UncheckedAction::IdleDriver(id.to_owned()),
                 _ => return Err(invalid()),
             }
@@ -381,7 +407,7 @@ pub(super) fn decode(
                 input,
                 review_turn,
             } = serde_json::from_slice(&wire.body).map_err(|_| invalid())?;
-            if input.trim().is_empty() || (review_turn.is_some() && wire.path == "/api/debug") {
+            if input.trim().is_empty() || (review_turn.is_some() && path == "/api/debug") {
                 return Err(invalid());
             }
             match Command::parse(input.trim()) {
@@ -406,7 +432,7 @@ pub(super) fn decode(
         action,
         state: std::marker::PhantomData,
     }
-    .check(wire.path == "/api/debug")
+    .check(path == "/api/debug")
 }
 
 impl Request<Checked> {

@@ -193,3 +193,47 @@ fn cache_rejects_corrupt_and_tiny_output_without_publication() {
         assert!(cache.read(id).unwrap().is_none());
     }
 }
+
+#[test]
+fn cache_snapshot_checks_only_allowed_files_and_live_leases() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::for_database(&dir.path().join("world.sqlite3")).unwrap();
+    let ok = uuid::Uuid::now_v7();
+    let missing = uuid::Uuid::now_v7();
+    let bad_entry = uuid::Uuid::now_v7();
+    let root = dir.path().join("world.sqlite3.adv");
+    let empty = cache.snapshot([ok, missing]).unwrap();
+    assert!(empty.ready.is_empty() && empty.busy.is_empty());
+    assert!(!root.exists());
+
+    let mut image = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut image, 1024, 576);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&vec![0; 1024 * 576 * 3]).unwrap();
+    }
+    let _lease = cache.claim(ok).unwrap().unwrap();
+    let _other = cache.claim(uuid::Uuid::now_v7()).unwrap().unwrap();
+    let active = cache.snapshot([ok, missing]).unwrap();
+    assert_eq!(active.busy, std::collections::BTreeSet::from([ok]));
+    assert!(active.ready.is_empty());
+    assert!(!root.join(format!("{missing}.lock")).exists());
+    cache.install(ok, &image).unwrap();
+    std::fs::create_dir(root.join(format!("{bad_entry}.png"))).unwrap();
+
+    let stale = cache.claim(missing).unwrap().unwrap();
+    stale.mark_submitted().unwrap();
+    drop(stale);
+    let published = cache.snapshot([ok, missing, bad_entry]).unwrap();
+    assert_eq!(published.ready, std::collections::BTreeSet::from([ok]));
+    assert!(published.busy.is_empty());
+    assert!(cache.claim(missing).unwrap().unwrap().submitted().unwrap());
+    assert!(cache.read(bad_entry).is_err());
+
+    let file_root = dir.path().join("broken.sqlite3");
+    std::fs::write(dir.path().join("broken.sqlite3.adv"), b"not a dir").unwrap();
+    let broken = Cache::for_database(&file_root).unwrap();
+    assert!(broken.snapshot([ok]).is_err());
+    assert!(broken.read(ok).is_err());
+}

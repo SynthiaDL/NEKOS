@@ -4,17 +4,18 @@ use axum::{
     Router,
     body::Bytes,
     extract::State,
-    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, Version, header},
     response::{IntoResponse, Response},
 };
+use hyper::service::{Service as _, service_fn};
 use hyper_util::{
-    rt::{TokioIo, TokioTimer},
+    rt::{TokioExecutor, TokioIo, TokioTimer},
     service::TowerToHyperService,
 };
 use std::{net::SocketAddrV4, path::Path, sync::Arc, time::Duration};
 use tokio::{
-    net::TcpListener,
-    sync::{mpsc, oneshot},
+    net::{TcpListener, TcpStream},
+    sync::{Notify, mpsc, oneshot},
     task::JoinSet,
 };
 use tokio_rustls::{
@@ -24,6 +25,7 @@ use tokio_rustls::{
         crypto::ring,
         pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
     },
+    server::TlsStream,
 };
 
 type WebAssets = Arc<nekos::components::adv::Catalog>;
@@ -46,7 +48,7 @@ fn apply_security_headers(mut response: Response) -> Response {
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
             .parse()
             .unwrap(),
     );
@@ -70,10 +72,11 @@ impl Service {
             cipher_suites: vec![ring::cipher_suite::TLS13_AES_256_GCM_SHA384],
             ..ring::default_provider()
         };
-        let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+        let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
             .with_protocol_versions(&[&rustls::version::TLS13])?
             .with_no_client_auth()
             .with_single_cert(certs, key)?;
+        config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         let listener = TcpListener::bind(address)
             .await
             .context("无法监听指定地址")?;
@@ -129,16 +132,68 @@ impl Service {
                     let router = TowerToHyperService::new(app.clone());
                     tasks.spawn(async move {
                         if let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(8), tls.accept(socket)).await {
-                            let _ = hyper::server::conn::http1::Builder::new()
-                                .timer(TokioTimer::new())
-                                .header_read_timeout(Duration::from_secs(10))
-                                .serve_connection(TokioIo::new(stream), router)
-                                .await;
+                            let _ = serve_connection(stream, router).await;
                         }
                     });
                 }
             }
         }
+    }
+}
+
+async fn serve_connection(
+    stream: TlsStream<TcpStream>,
+    router: TowerToHyperService<Router>,
+) -> hyper::Result<()> {
+    let header_timeout = Duration::from_secs(10);
+    if stream.get_ref().1.alpn_protocol() != Some(b"h2") {
+        // HTTP/1.1 also covers older clients that do not offer ALPN.
+        return serve_http1(stream, router, header_timeout).await;
+    }
+    serve_http2(stream, router, header_timeout).await
+}
+
+async fn serve_http1<I>(
+    stream: I,
+    router: TowerToHyperService<Router>,
+    header_timeout: Duration,
+) -> hyper::Result<()>
+where
+    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    hyper::server::conn::http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(header_timeout)
+        .serve_connection(TokioIo::new(stream), router)
+        .await
+}
+
+async fn serve_http2<I>(
+    stream: I,
+    router: TowerToHyperService<Router>,
+    header_timeout: Duration,
+) -> hyper::Result<()>
+where
+    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    // Bound the HTTP/2 preface and first headers without imposing a lifetime
+    // on SSE or on an active command. Each request body has its own deadline.
+    let first = Notify::new();
+    let service = service_fn(|request| {
+        first.notify_one();
+        router.call(request)
+    });
+    let connection = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+        .timer(TokioTimer::new())
+        .max_concurrent_streams(32)
+        .keep_alive_interval(Duration::from_secs(30))
+        .keep_alive_timeout(Duration::from_secs(10))
+        .serve_connection(TokioIo::new(stream), service);
+    tokio::pin!(connection);
+    tokio::select! {
+        result = &mut connection => result,
+        () = first.notified() => connection.await,
+        () = tokio::time::sleep(header_timeout) => Ok(()),
     }
 }
 
@@ -150,6 +205,7 @@ async fn dispatch(
         Option<u32>,
     )>,
     method: Method,
+    version: Version,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -158,7 +214,8 @@ async fn dispatch(
     if path.starts_with("/api/") {
         let wire = boundary::WireRequest {
             method,
-            path: path.to_owned(),
+            version,
+            uri,
             headers,
             body,
         };
@@ -168,10 +225,7 @@ async fn dispatch(
         }
         rx.await
             .unwrap_or_else(|_| StatusCode::SERVICE_UNAVAILABLE.into_response())
-    } else if method == Method::GET
-        && headers.get_all("host").iter().count() == 1
-        && headers.get("host").is_some_and(|v| v == host.as_str())
-    {
+    } else if method == Method::GET && boundary::targets_host(version, &uri, &headers, &host) {
         let (mime, data): (&str, &[u8]) = match path {
             "/" => (
                 "text/html; charset=utf-8",

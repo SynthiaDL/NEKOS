@@ -1,52 +1,95 @@
 import { actorTracks, frameAt, type Page } from './story.ts'
 import { portraits } from './portraits.ts'
 import type { IdleStage } from './idle.ts'
+import type { BackgroundState } from '../boundary.ts'
+import { decoding, image, imageNode, release, sourceOf, type ImagePool } from './images.ts'
 
 export type StageImages = {
+  pool?: ImagePool
   upcoming: Map<string, HTMLImageElement>
   lastPublic?: HTMLImageElement
+  ready?: Set<string>
+  pending?: Set<string>
 }
 
-const backgroundRadius = 4
-
-function image(src: string) {
-  const el = new Image()
-  el.alt = ''
-  el.draggable = false
-  el.hidden = true
-  if (/^(?:https?:\/\/[^/]+)?\/api\/adv\//.test(src)) el.dataset.private = 'yes'
-  // Only touch this particular node. Late arrivals cannot replace another page.
-  function settle(loaded: boolean) {
-    el.hidden = !loaded
-    if (!loaded) el.dataset.failed = 'yes'
-    const previous = el.previousElementSibling
-    if (el.classList.contains('adv-bg') && previous?.classList.contains('adv-out') &&
-        (!loaded || el.style.opacity === '1')) previous.remove()
-  }
-  el.src = src
-  // A load event can precede decoding. Keep the outgoing background in
-  // place until pixels are ready, including on a jump without a preload.
-  el.decode().then(() => settle(true), () => settle(false))
-  return el
-}
-
+const lookahead = 4
 function images(art: HTMLElement) {
   return Array.from(art.children, el => (el.firstElementChild ?? el) as HTMLImageElement)
+}
+
+export function releaseImages(preload: StageImages, art?: HTMLElement) {
+  if (art) for (const el of images(art)) release(el)
+  for (const el of preload.upcoming.values()) {
+    if (el.hidden && !el.dataset.failed) el.removeAttribute('src')
+    release(el)
+  }
+  if (preload.lastPublic) release(preload.lastPublic)
+  preload.upcoming.clear()
+  preload.ready = undefined
+  preload.pending = undefined
+  preload.lastPublic = undefined
+}
+
+// A pending background has a stage node but no network request. Only touch
+// the current node; a ready offscreen image goes through the normal pool.
+export function syncBackgrounds(art: HTMLElement, preload: StageImages, state: BackgroundState) {
+  const pool = preload.pool
+  if (!pool) return
+  const absolute = (src: string) => new URL(src, document.baseURI).href
+  const ready = new Set(state.readyBackgrounds.map(row => absolute(row.src)))
+  const pending = new Set(state.pendingBackgrounds.map(absolute))
+  const current = images(art)
+  const previousReady = preload.ready
+  const previousPending = preload.pending
+  preload.ready = ready
+  preload.pending = pending
+  pool.ready(ready, new Set(current.map(sourceOf)))
+  for (const el of current) {
+    if (!el.hidden || !el.classList.contains('adv-bg')) continue
+    const src = sourceOf(el)
+    if (pending.has(src)) {
+      delete el.dataset.failed
+      const inflight = decoding.get(el)
+      if (inflight) void inflight.then(() => {
+        if (decoding.get(el) === inflight && el.parentElement === art && preload.pending?.has(src)) {
+          delete el.dataset.failed
+        }
+      })
+    } else if (ready.has(src)) {
+      if (previousPending?.has(src) || (el.dataset.failed && !previousReady?.has(src))) {
+        pool.loadInto(el, src)
+      } else if (!previousReady?.has(src)) {
+        const inflight = decoding.get(el)
+        if (inflight) void inflight.then(() => {
+          if (decoding.get(el) === inflight && el.dataset.failed &&
+              el.parentElement === art && preload.ready?.has(src)) {
+            pool.loadInto(el, src)
+          }
+        })
+      }
+    } else if (previousPending?.has(src)) {
+      el.dataset.failed = 'yes'
+    }
+  }
 }
 
 export function renderStage(art: HTMLElement, previous: Page, page: Page, preload: StageImages, animation?: IdleStage) {
   // Keep a decoded node when two adjacent pages use the same asset, even
   // when the HTTP server sends Cache-Control: no-store.
   const old = images(art)
-  const current = new Map(old.filter(el => !el.dataset.failed).map(el => [el.src, el]))
+  const previousLastPublic = preload.lastPublic
+  const current = new Map(old.filter(el => !el.dataset.failed).map(el => [sourceOf(el), el]))
+  const kept = new Set<HTMLImageElement>()
   function take(src: string, cls: string) {
-    const pending = preload.lastPublic?.src === src ? preload.lastPublic : preload.upcoming.get(src)
-    const el = current.get(src) ?? (pending?.dataset.failed ? undefined : pending) ?? image(src)
+    const pending = preload.lastPublic && sourceOf(preload.lastPublic) === src ? preload.lastPublic : preload.upcoming.get(src)
+    const el = current.get(src) ?? (pending?.dataset.failed ? undefined : pending) ??
+      (preload.pending?.has(src) ? imageNode(src) : preload.pool?.get(src) ?? image(src))
     current.delete(src)
     preload.upcoming.delete(src)
     if (el === preload.lastPublic) preload.lastPublic = undefined
     el.className = cls
     el.style.opacity = '1'
+    kept.add(el)
     return el
   }
   const layer = document.createDocumentFragment()
@@ -57,9 +100,10 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
   const displayed = old.reverse().find(el => el.classList.contains('adv-bg') && !el.hidden)
   const outgoing = displayed && !displayed.dataset.private && displayed !== bg ? displayed : null
   const from = !bg?.dataset.private && outgoing && (bg || page.motion === 'fade')
-    ? take(outgoing.src, 'adv-bg adv-out') : null
+    ? take(sourceOf(outgoing), 'adv-bg adv-out') : null
   // Back and A → B → A can reuse this node after the transition removes it.
   if (outgoing) preload.lastPublic = outgoing
+  if (preload.lastPublic) kept.add(preload.lastPublic)
   if (from) layer.append(from)
   if (bg) layer.append(bg)
   // A new shot cuts away from the old group. Only a physical exit travels off screen.
@@ -87,9 +131,11 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
       }
     }
     layer.append(el)
-    return { el, track, pair: shot?.pair }
+    return { el, img, track, pair: shot?.pair }
   })
   art.replaceChildren(layer)
+  for (const el of old) if (!kept.has(el)) release(el)
+  if (previousLastPublic && !kept.has(previousLastPublic)) release(previousLastPublic)
   animation?.sync()
   return (progress: number) => {
     if (from) {
@@ -98,7 +144,7 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
     }
     if (changed && bg && page.motion === 'fade') bg.style.opacity = String(progress)
     const phase = progress === 0 || progress === 1 ? 0 : Math.sin(Math.PI * progress) ** 2
-    for (const { el, track, pair } of actors) {
+    for (const { el, img, track, pair } of actors) {
       const { x, opacity } = frameAt(track, progress)
       // Keep the pair inside the central 16:9 area on wide phones.
       el.style.left = pair ? 'calc(50% + ' + (x - 50) + ' * min(1cqw, 16cqh / 9))' : x + '%'
@@ -111,7 +157,10 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
           page.cue === 'look' && currentShot ? reaction * currentShot.glance : 0
       const lift = page.cue === 'lift' ? -reaction * portraits.motion.liftCqh : 0
       el.style.translate = move || lift ? move + 'cqw ' + lift + 'cqh' : ''
-      if (track.exit && progress === 1) el.remove()
+      if (track.exit && progress === 1) {
+        el.remove()
+        release(img)
+      }
     }
     if (progress === 1 && actors.some(({track}) => track.exit)) animation?.prune()
   }
@@ -119,7 +168,7 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
 
 // Scan only the nearby, already loaded pages, even on long histories.
 function nearbyBackground(pages: readonly Page[], index: number, step: -1 | 1) {
-  for (let distance = 1; distance <= backgroundRadius; distance++) {
+  for (let distance = 1; distance <= lookahead; distance++) {
     const neighbor = pages[index + step * distance]
     if (!neighbor) break
     const { background } = neighbor
@@ -127,16 +176,35 @@ function nearbyBackground(pages: readonly Page[], index: number, step: -1 | 1) {
   }
 }
 
+// Only the first upcoming shot with new actors needs players. Do not ask
+// for more history, move the read cursor or attach their canvases yet.
+export function prepareIdle(animation: IdleStage | undefined, pages: readonly Page[], index: number) {
+  if (!animation) return
+  const onScreen = new Set(pages[index].actors.map(a => a.id))
+  for (let i = index + 1; i <= index + lookahead && i < pages.length; i++) {
+    const next = pages[i].actors.filter(a => !onScreen.has(a.id))
+    if (next.length) {
+      animation.prepare(next.map(a => a.id))
+      return
+    }
+  }
+  animation.prepare([])
+}
+
 export function prepareStage(art: HTMLElement, pages: readonly Page[], index: number, preload: StageImages, animation?: IdleStage) {
   const page = pages[index]
   const paint = renderStage(art, pages[index - 1] ?? page, page, preload, animation)
+  prepareIdle(animation, pages, index)
+  // The paired reader has its own pack queue. Mobile demand starts here,
+  // when renderStage actually places a node on the stage.
+  if (preload.pool) return paint
   const wanted = new Set<string>()
   for (const step of [1, -1] as const) {
     const background = nearbyBackground(pages, index, step)
-    if (background && background !== preload.lastPublic?.src) wanted.add(background)
+    if (background && (!preload.lastPublic || background !== sourceOf(preload.lastPublic))) wanted.add(background)
   }
   for (const actor of pages[index + 1]?.actors ?? []) wanted.add(actor.src)
-  for (const el of images(art)) wanted.delete(el.src)
+  for (const el of images(art)) wanted.delete(sourceOf(el))
 
   const { upcoming } = preload
   for (const src of upcoming.keys()) if (!wanted.has(src)) upcoming.delete(src)
