@@ -1781,6 +1781,7 @@ impl CreativeState {
             {
                 return Err(invalid("hook cannot be ready before its earliest time"));
             }
+            let previous_status = h.status;
             h.status = r.status;
             let mut added_evidence = false;
             for citation in &r.evidence {
@@ -1796,7 +1797,8 @@ impl CreativeState {
             }
             if added_evidence
                 && previous_selected_payoff.as_deref() != Some(h.id.as_str())
-                && h.status.is_open()
+                && previous_status == HookStatus::Ready
+                && h.status == HookStatus::Ready
             {
                 h.reset_payoff_backoff();
             }

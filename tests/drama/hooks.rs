@@ -520,6 +520,73 @@ fn stepped_payoff_backoff_rotates_resets_on_new_evidence_and_never_auto_expires(
 }
 
 #[test]
+fn scene_exit_and_reentry_do_not_clear_payoff_backoff() {
+    let schedule = &[3, 6, 12];
+    let mut state = CreativeState::default();
+    state.hooks.push(Hook {
+        id: "h1".into(),
+        detail: "改天店闲做栗子饭".into(),
+        earliest_time: None,
+        status: HookStatus::Ready,
+        evidence: vec![citation(1)],
+        ready_since: Some(2),
+        payoff_miss_count: 0,
+        payoff_backoff_until_turn: None,
+        created_turn: 1,
+        created_at: AT.into(),
+    });
+    state.record_payoff_bounce("h1", 3, schedule);
+    state.record_payoff_bounce("h1", 6, schedule);
+    state.record_payoff_bounce("h1", 12, schedule);
+    assert_eq!(state.hooks[0].payoff_miss_count, 3);
+    assert_eq!(state.hooks[0].payoff_backoff_until_turn, Some(24));
+
+    let committed = vec![(1, "plan"), (14, "left hall"), (16, "returned to hall")];
+    // Demoting Ready -> Established (even if the model attaches a scene-exit citation) preserves backoff.
+    state
+        .reconcile(
+            &FactReview {
+                hooks: vec![HookReview {
+                    id: "h1".into(),
+                    status: HookStatus::Established,
+                    evidence: vec![citation(14)],
+                }],
+                ..Default::default()
+            },
+            &committed,
+            AT,
+            15,
+        )
+        .unwrap();
+    assert_eq!(state.hooks[0].status, HookStatus::Established);
+    assert_eq!(state.hooks[0].ready_since, None);
+    assert_eq!(state.hooks[0].payoff_miss_count, 3);
+    assert_eq!(state.hooks[0].payoff_backoff_until_turn, Some(24));
+
+    // Re-entering Ready from Established (even with a scene-entry citation) also preserves backoff.
+    state
+        .reconcile(
+            &FactReview {
+                hooks: vec![HookReview {
+                    id: "h1".into(),
+                    status: HookStatus::Ready,
+                    evidence: vec![citation(16)],
+                }],
+                ..Default::default()
+            },
+            &committed,
+            AT,
+            17,
+        )
+        .unwrap();
+    assert_eq!(state.hooks[0].status, HookStatus::Ready);
+    assert_eq!(state.hooks[0].payoff_miss_count, 3);
+    assert_eq!(state.hooks[0].payoff_backoff_until_turn, Some(24));
+    assert!(state.ready_hook(17).is_none());
+    assert_eq!(state.ready_hook(24).unwrap().id, "h1");
+}
+
+#[test]
 fn comedy_and_payoff_schedule_independently_of_ordinary_pressure() {
     use nekos::components::planning::drama::events::{
         EnvironmentTriggerKind, RunningGag, RunningGagOrigin, RunningGagStatus, TurnToneCategory,
