@@ -273,7 +273,7 @@ test('触屏按后续镜头提前解压，不绘制画外角色，跨档复用�
       assert.deepEqual(bytes,validPsb())
       opened++
       loaded.resolve()
-      return {finish() {}, draw() {draws++}}
+      return {finish() {}, canTalk: false, silence() {}, draw() {draws++}}
     }
   }), true)
   session.preload(['vanilla','azuki'])
@@ -318,7 +318,7 @@ test('触屏挂载合批后优先下载全部同屏及即将入镜角色，驱�
       open(bytes) {
         assert.deepEqual(bytes, validPsb())
         opened++
-        return {finish() {}, draw() {}}
+        return {finish() {}, canTalk: false, silence() {}, draw() {}}
       }
     }
   }, true)
@@ -385,7 +385,7 @@ test('初始减少动态时只挂静态层，下载中暂停或失败后能重�
   })
   const session = createIdleSession(1600, () => reduced, async () => ({
     resize() {}, destroy() {},
-    open() { return { finish() {}, draw() { draws++ } } }
+    open() { return { finish() {}, canTalk: false, silence() {}, draw() { draws++ } } }
   }))
   const preload = () => session.preload(['vanilla'])
   preload()
@@ -435,7 +435,7 @@ test('单次驱动初始化失败后原角色和后续角色都可正常加载�
       open(_data, frame) {
         openedFrames.push(frame)
         return {
-          finish() {},
+          finish() {}, canTalk: false, silence() {},
           draw() { drawCalls++ }
         }
       }
@@ -497,7 +497,7 @@ test('createDevice 尚在途时调用 destroy，resolved 后立即释放 ready.d
     destroy() { destroyCount++ },
     open() {
       openCount++
-      return { finish() {}, draw() {} }
+      return { finish() {}, canTalk: false, silence() {}, draw() {} }
     }
   })
   await flushAsync()
@@ -516,7 +516,7 @@ test('paused、document.hidden 和零宽舞台停止 rAF 空转，恢复后通�
     destroy() {},
     open() {
       return {
-        finish() {},
+        finish() {}, canTalk: false, silence() {},
         draw(ms) { elapsedCalls.push(ms) }
       }
     }
@@ -605,7 +605,7 @@ test('reduced() 隐藏画布、恢复静态立绘且不空转 rAF，关闭后可
     resize() {},
     destroy() {},
     open() {
-      return { finish() {}, draw() { draws++ } }
+      return { finish() {}, canTalk: false, silence() {}, draw() { draws++ } }
     }
   })
 
@@ -667,7 +667,7 @@ test('actor 仅包装授权地址、跨页复用图层、区分退场显隐并�
     open(_data, _frame, target) {
       const tag = nextActor
       return {
-        finish() {},
+        finish() {}, canTalk: false, silence() {},
         draw() {
           draws.set(tag, (draws.get(tag) ?? 0) + 1)
           void target
@@ -743,7 +743,7 @@ test('两人目标独立，晚到模型只恢复当前分支，退场重入和�
     resize() {}, destroy() {},
     open() {
       const player = ++opened
-      return { finish() {}, draw(_ms, target, restore) { draws.push([player, target, restore]) } }
+      return { finish() {}, canTalk: false, silence() {}, draw(_ms, target, restore) { draws.push([player, target, restore]) } }
     }
   }))
   session.preload(['vanilla', 'chocola'])
@@ -792,6 +792,76 @@ test('两人目标独立，晚到模型只恢复当前分支，退场重入和�
   session.destroy()
 })
 
+test('口型只采样本页发言者，晚到、退场冻结、跨档复用与减少动态时不残留', async t => {
+  const env = setupEnv(t)
+  const late = Promise.withResolvers<Response>()
+  t.mock.method(globalThis, 'fetch', async (url: string) => url.endsWith('vanilla.psb') ? late.promise : psbResponse())
+  const draws: [number, number][] = []
+  const closed: number[] = []
+  let reduced = false, opened = 0
+  const session = createIdleSession(1600, () => reduced, async () => ({
+    resize() {}, destroy() {},
+    open() {
+      const id = ++opened
+      return {
+        finish() {}, canTalk: id === 2,
+        draw(_ms, _target, _restore, aperture) { draws.push([id, aperture]) },
+        silence() { closed.push(id) }
+      }
+    }
+  }))
+  session.preload(['chocola', 'vanilla'])
+  await flushAsync()
+  const stage = session.attach(env.artEl)
+  const a = env.makeImage('chocola') as unknown as HTMLImageElement
+  const b = env.makeImage('vanilla') as unknown as HTMLImageElement
+  env.art.append(stage.actor('chocola', a, false) as unknown as FakeElement,
+    stage.actor('vanilla', b, false) as unknown as FakeElement)
+  stage.sync()
+  assert.equal(stage.mouth('chocola', 1), false) // no speech variable
+  stage.silence()
+  assert.equal(stage.mouth('vanilla', 2), false) // still downloading
+  stage.silence()
+  late.resolve(psbResponse())
+  await flushAsync()
+  assert.equal(stage.mouth('vanilla', 3), false) // ready, but not yet visible
+  const now = performance.now()
+  env.tick(now + 100)
+  assert.deepEqual(draws.slice(-2), [[1, 0], [2, 3]])
+  assert.equal(stage.mouth('vanilla', 4), true)
+  env.tick(now + 200)
+  assert.deepEqual(draws.slice(-2), [[1, 0], [2, 4]])
+  // A zero sample hasn't reached the throttled renderer yet.
+  stage.mouth('vanilla', 0)
+  stage.actor('vanilla', b, true)
+  assert.equal(stage.mouth('vanilla', 5), false)
+  assert.deepEqual(closed, [1, 2])
+  env.tick(now + 300)
+  assert.deepEqual(draws.at(-1), [1, 0])
+  stage.actor('vanilla', b, false)
+  stage.sync()
+  assert.deepEqual(draws.at(-1), [2, 0])
+  assert.equal(stage.mouth('vanilla', 4), true)
+  env.tick(now + 400)
+  reduced = true
+  stage.wake()
+  assert.deepEqual(closed, [1, 2, 2])
+  assert.equal(stage.mouth('vanilla', 5), false)
+  reduced = false
+  stage.sync()
+  assert.deepEqual(draws.at(-1), [2, 0])
+  stage.mouth('vanilla', 3)
+  env.tick(now + 500)
+  const replacement = session.attach(env.artEl)
+  env.art.append(replacement.actor('vanilla', b, false) as unknown as FakeElement)
+  assert.equal(stage.mouth('vanilla', 5), false)
+  replacement.sync()
+  assert.deepEqual(draws.at(-1), [2, 0])
+  assert.deepEqual(closed, [1, 2, 2, 2])
+  assert.equal(opened, 2)
+  session.destroy()
+})
+
 test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 draw 不调用 gl.getError', async t => {
   let lost = false
   let loseContextCalls = 0
@@ -801,6 +871,10 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
   const playing = new Set<string>()
   const updates: number[] = []
   const names = ['base_idle', 'joy', 'surprised', 'down']
+  const variables = ['face_mouth', 'face_talk']
+  const differences: [number, string, string, number, number, number][] = []
+  const samples: number[] = []
+  let broken = false
   const memoryAttempts: number[] = []
   const canvasListeners = new Map<string, ((event: Event) => void)[]>()
 
@@ -889,6 +963,12 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
         EmotePlayer_SetScale() {},
         EmotePlayer_SetColor() {},
         EmotePlayer_SetVariable() {},
+        EmotePlayer_CountVariables() { return variables.length },
+        EmotePlayer_GetVariableLabelAt(_id: number, index: number) { return variables[index] },
+        EmotePlayer_SetVariableDiff(...args: [number, string, string, number, number, number]) {
+          if (broken && args[3]) throw Error('unsupported')
+          differences.push(args)
+        },
         EmotePlayer_CountMainTimelines() { return names.length },
         EmotePlayer_GetMainTimelineLabelAt(_id: number, i: number) { return names[i] },
         EmotePlayer_IsTimelinePlaying(_id: number, name: string) { return playing.has(name) ? 1 : 0 },
@@ -906,6 +986,7 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
           playing.delete(name)
         },
         EmotePlayer_Update(_id: number, frames: number) {
+          samples.push(differences.at(-1)?.[3] ?? -1)
           updates.push(frames)
           if (frames >= 31) for (const name of names) playing.delete(name)
         },
@@ -998,29 +1079,53 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
   timelines.length = 0
   playing.clear()
   const player = device.open(validPsb(), customFrame, target)
+  assert.equal(player.canTalk, true)
   assert.deepEqual(timelines, [['base_idle', 1], ['blink_loop', 3]])
 
   // Hot-path draw must not call gl.getError()
   const errorsBeforeDraw = getErrorCalls
-  player.draw(16, 'smile', false)
-  player.draw(33, 'smile', false)
+  player.draw(16, 'smile', false, 0)
+  player.draw(33, 'smile', false, 0)
   assert.equal(getErrorCalls, errorsBeforeDraw)
   assert.equal(drawImageCalls.length, 2)
   assert.deepEqual(updates, [.96, 1.98])
   // Settle a transition in flight, then hold its last pose without restarting.
-  player.draw(0, 'smile', true)
+  player.draw(0, 'smile', true, 2)
   assert(!playing.has('joy'))
-  player.draw(33, 'smile', false)
-  player.draw(0, 'surprise', true)
-  player.draw(0, null, true)
-  player.draw(16, 'neutral', false)
+  player.draw(33, 'smile', false, 2)
+  player.draw(0, 'surprise', true, 4)
+  player.draw(0, null, true, 0)
+  player.draw(16, 'neutral', false, 0)
   assert.deepEqual(updates.slice(2), [31, 1.98, 31, 31, .96])
+  assert.deepEqual(samples, [0, 0, 2, 2, 4, 0, 0])
+  player.draw(16, 'neutral', false, 3)
+  player.silence()
+  player.silence()
+  assert.deepEqual(updates.slice(7), [.96, 0])
+  assert.deepEqual(differences, [0, 2, 4, 0, 3, 0].map(value => [11, 'ADV', 'face_talk', value, 0, 0]))
+  target.hidden = true
+  player.draw(0, 'neutral', true, 0)
+  target.hidden = false
+  assert.equal(differences.length, 7)
   assert.deepEqual(stopped, ['base_idle', 'joy', 'surprised'])
   assert.deepEqual(timelines, [['base_idle', 1], ['blink_loop', 3], ['joy', 1], ['surprised', 1], ['base_idle', 1]])
   assert.deepEqual([...playing], ['blink_loop'])
   for (const bad of ['unknown', 'toString', 'constructor', '__proto__']) {
-    assert.throws(() => player.draw(0, bad, false), /表情目标不可用/)
+    assert.throws(() => player.draw(0, bad, false, 0), /表情目标不可用/)
   }
+
+  // Missing channels and a broken optional API only disable speech.
+  variables.pop()
+  const silent = device.open(validPsb(), customFrame, target)
+  assert.equal(silent.canTalk, false)
+  silent.draw(16, 'sad', false, 2)
+  silent.finish()
+  player.draw(16, 'smile', false, 2)
+  broken = true
+  player.draw(33, 'smile', false, 3)
+  assert.equal(player.canTalk, false)
+  assert.deepEqual(differences.slice(7).map(args => args[3]), [2, 0])
+  assert.deepEqual(updates.slice(-2), [.96, 1.98])
 
   // webglcontextlost immediately prevents further draws
   let prevented = false
@@ -1028,7 +1133,7 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
     listener({ preventDefault() { prevented = true } } as unknown as Event)
   }
   assert.equal(prevented, true)
-  assert.throws(() => player.draw(16, 'smile', false), /待机绘制失败/)
+  assert.throws(() => player.draw(16, 'smile', false, 0), /待机绘制失败/)
 
   player.finish()
   device.destroy()

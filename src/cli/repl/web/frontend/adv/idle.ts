@@ -229,8 +229,34 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
     art.style.setProperty('--idle-bottom', String(bottom))
     const visible = new Map<string, Appearance>()
     let raf = 0, last = 0
+    let speaker: Appearance | undefined
+    let aperture = 0
+
+    function silence() {
+      if (!speaker) return
+      const {model, image} = speaker
+      speaker = undefined
+      try {
+        model.player?.silence()
+      } catch {
+        finish(model)
+        image.style.visibility = ''
+      }
+    }
+
+    // Keep the latest sample on this mount, never on a pending download.
+    // Only an already displayed, capable player can hold auto advance.
+    function mouth(id: string, value: number): boolean {
+      const actor = visible.get(id)
+      if (!actor || actor.exiting || reduced()) return false
+      if (actor !== speaker) silence()
+      speaker = actor
+      aperture = value
+      return !actor.model.canvas.hidden && !!actor.model.player?.canTalk
+    }
 
     function hideReduced() {
+      silence()
       for (const actor of visible.values()) {
         actor.model.canvas.hidden = true
         actor.image.style.visibility = ''
@@ -241,6 +267,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
 
     function detach() {
       if (stage !== mounted) return
+      silence()
       cancelAnimationFrame(raf)
       raf = 0
       for (const {model, image} of visible.values()) {
@@ -304,7 +331,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       for (const actor of active) {
         const {model, image} = actor
         try {
-          model.player!.draw(elapsed, actor.target, actor.restore)
+          model.player!.draw(elapsed, actor.target, actor.restore, actor === speaker ? aperture : 0)
           actor.restore = false
           if (model.canvas.hidden) {
             model.canvas.hidden = false
@@ -350,6 +377,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
         }
       }
       const old = visible.get(id)
+      if (old && old === speaker && (exiting || old.image !== image)) silence()
       image.className = ''
       if (old && old.image === image) {
         if (old.exiting && !exiting) old.restore = true
@@ -379,8 +407,10 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
     }
 
     function prune() {
-      for (const [id, {layer, model, image}] of visible) {
+      for (const [id, actor] of visible) {
+        const {layer, model, image} = actor
         if (layer.parentElement === art) continue
+        if (actor === speaker) silence()
         model.canvas.remove()
         image.style.visibility = ''
         wanted.delete(id)
@@ -405,7 +435,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       draw(performance.now())
     }
 
-    const mounted = {actor, expression, prepare, sync, prune, wake, destroy: detach}
+    const mounted = {actor, expression, mouth, silence, prepare, sync, prune, wake, destroy: detach}
     stage = mounted
     return mounted
   }

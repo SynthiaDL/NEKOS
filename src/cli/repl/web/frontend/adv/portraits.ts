@@ -36,6 +36,17 @@ function topSpace(h: Headroom) {
 // cameras. Resolve the entire shot once so everyone keeps a common baseline.
 export function portraitPack(pack: PortraitCatalog) {
   const actors = new Map(pack.actors.map(a => [a.id, a]))
+  // Match the director's exact names and aliases across the whole cast.
+  // IDs identify actors in a shot, but are not additional speaker names.
+  function speakerId(label: string) {
+    let match: string | undefined
+    for (const actor of pack.actors) {
+      if (actor.name !== label && !actor.aliases.includes(label)) continue
+      if (match !== undefined) return
+      match = actor.id
+    }
+    return match
+  }
   function shot(camera: string | undefined, cast: readonly { id: string }[]) {
     if (!camera || camera === 'empty') return
     const pair = camera === 'normal' && cast.length === 2
@@ -60,7 +71,7 @@ export function portraitPack(pack: PortraitCatalog) {
       maxHeightCqw, anchorY, crop
     }
   }
-  return { actors, shot, canvas: pack.canvas, pair: pack.pair, motion: pack.motion,
+  return { actors, speakerId, shot, canvas: pack.canvas, pair: pack.pair, motion: pack.motion,
     capacity: pack.layouts.length, expressions: pack.expressions }
 }
 

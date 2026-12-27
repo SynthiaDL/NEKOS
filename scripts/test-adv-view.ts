@@ -6,6 +6,7 @@ import test, { type TestContext } from 'node:test'
 import { pendingLine, replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
 import { type Position, createPlayback, pageCue } from '../src/cli/repl/web/frontend/adv/playback.ts'
 import { pageAction, pageText } from '../src/cli/repl/web/frontend/adv/line.ts'
+import { mouthAt, plan } from '../src/cli/repl/web/frontend/adv/speech.ts'
 import { syncBackgrounds, prepareIdle, prepareStage, releaseImages, renderStage, type StageImages } from '../src/cli/repl/web/frontend/adv/stage.ts'
 import { type Page, actorTracks, frameAt, readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 import { createImagePool } from '../src/cli/repl/web/frontend/adv/images.ts'
@@ -856,6 +857,7 @@ test('同镜两人按字素进度换脸，补全、回退、重播、书签和�
   const sent: Parameters<IdleStage['expression']>[] = []
   const animation: IdleStage = {
     actor(_id,img) {return img}, expression(...args) {sent.push(args)},
+    mouth() {return true}, silence() {},
     prepare() {}, sync() {}, prune() {}, wake() {}, destroy() {}
   }
   const words = {clientHeight:80, scrollHeight:80, scrollTop:0, firstChild:{text:''},
@@ -904,6 +906,250 @@ test('同镜两人按字素进度换脸，补全、回退、重播、书签和�
   surface.speed = ()=>'instant'
   reader.replay()
   assert.deepEqual(sent.splice(0),settled)
+  reader.destroy()
+})
+
+const spokenLine = '这盘刚烤好的饼干是送给你的。'
+function speechReader(t: TestContext) {
+  const {element} = fakeStage(t)
+  const shot = {camera:'normal', cue:'hold', actors:[
+    {id:'chocola', x:30, focus:false, expression:null},
+    {id:'vanilla', x:70, focus:true, expression:{initial:'neutral',after:null}}
+  ]} as const
+  const first = '巧克力：*点头*' + spokenLine
+  const other = '香草：*笑*嗯。'
+  const rows = replayPages({turns:[
+    {turn:1, input:'', body:[first,first,other].join('\n'), direction:[shot,{...shot,cue:'look'},shot]},
+    {turn:2, input:'', body:first, direction:[shot]}
+  ]})
+  const {pages} = readStory({title:'口型',pages:rows},base)
+  let now = 0, frame: FrameRequestCallback | undefined
+  t.mock.method(performance,'now',()=>now)
+  globalThis.requestAnimationFrame = callback => {
+    assert.equal(frame, undefined)
+    frame = callback
+    return 1
+  }
+  globalThis.cancelAnimationFrame = () => { frame = undefined }
+  const state = {ready:true, paused:false, idlePaused:false, canEnd:true, reduced:false, ended:false, auto:false}
+  const samples: [string, number][] = []
+  const animation: IdleStage = {
+    actor(_id,img) {return img}, expression() {}, prepare() {}, sync() {}, prune() {}, wake() {}, destroy() {},
+    mouth(id,value) {samples.push([id,value]); return state.ready},
+    silence() {samples.push(['closed',0])}
+  }
+  const words = {clientHeight:80, scrollHeight:80, scrollTop:0, firstChild:{text:''},
+    replaceChildren(child:{text:string}) { this.firstChild = child }}
+  const surface: Parameters<typeof createPlayback>[2] = {
+    words:words as unknown as HTMLElement, art:element,
+    idleSession:{attach:()=>animation, destroy() {}, preload() {}},
+    speed:()=> 'instant', reduced:()=>state.reduced, paused:()=>state.paused,
+    idlePaused:()=>state.idlePaused, canEnd:()=>state.canEnd, visible:()=> true,
+    showText() {}, onPage() {}, onAuto(value) {state.auto = value}, onComplete() {}, onOverflow() {},
+    onEnd() {state.ended = true}
+  }
+  const reader = createPlayback('口型', pages, surface)
+  function step(ms: number) {
+    const callback = frame
+    frame = undefined
+    now += ms
+    callback?.(now)
+  }
+  return {reader, surface, state, words, samples, step, elapse(ms: number) {now += ms}, pending:()=>!!frame}
+}
+
+test('瞬显后继续开合，同人连页从零起算，抢话、结束和销毁立即收口', t => {
+  const {reader, samples, step, state, pending} = speechReader(t)
+  const {spans,speech} = plan(spokenLine)
+  const open = ['chocola',mouthAt(spans,180)]
+  const closed = ['closed',0]
+  reader.start(0)
+  assert(reader.bookmark().complete)
+  step(180)
+  reader.advance()
+  step(180)
+  assert.deepEqual(samples.splice(0), [open,closed,open])
+  reader.advance() // Finish camera motion without affecting speech.
+  step(60)
+  reader.advance()
+  step(180)
+  assert.deepEqual(samples.splice(0), [
+    ['chocola',mouthAt(spans,240)],closed,['vanilla',mouthAt(plan('嗯。').spans,180)]
+  ])
+  reader.advance()
+  step(180)
+  reader.advance()
+  assert(state.ended)
+  assert.deepEqual(samples.splice(0), [closed,open,closed])
+  step(500)
+  reader.replay()
+  step(180)
+  step(speech - 180)
+  assert(!pending())
+  reader.wake()
+  step(180)
+  assert.deepEqual(samples.splice(0), [open,closed])
+  reader.replay()
+  step(180)
+  reader.destroy()
+  assert.deepEqual(samples, [open,closed])
+  assert(!pending())
+})
+
+test('出字越过前置动作才起算，补全、变速和暂停不改口型进度，书签和回看不补播', t => {
+  const {reader, surface, samples, step, state, words, elapse} = speechReader(t)
+  const {spans} = plan(spokenLine)
+  surface.speed = ()=>'slow'
+  reader.start(1)
+  step(220 + 4 * 82)
+  assert.equal(words.firstChild.text,'（点头）')
+  step(82 * 3)
+  assert.equal(words.firstChild.text,'（点头）这盘刚')
+  assert.deepEqual(samples,[])
+  step(160)
+  const mark = reader.bookmark()
+  elapse(20)
+  surface.speed = ()=>'fast'
+  reader.wake()
+  step(20)
+  reader.advance()
+  state.paused = true
+  state.idlePaused = true
+  reader.wake()
+  step(60000)
+  state.paused = false
+  state.idlePaused = false
+  reader.wake()
+  step(60)
+  assert.deepEqual(samples.splice(0), [160,200,260].map(ms=>['chocola',mouthAt(spans,ms)]))
+  state.paused = true
+  reader.wake()
+  step(60000)
+  state.paused = false
+  reader.wake()
+  step(60)
+  assert.deepEqual(samples.splice(0), [['closed',0],['chocola',mouthAt(spans,320)]])
+  reader.start(1,mark)
+  step(4000)
+  reader.back()
+  step(180)
+  assert.deepEqual(samples.splice(0), [['closed',0]])
+  reader.replay()
+  words.scrollHeight = 120
+  step(22)
+  assert(reader.bookmark().complete)
+  reader.setAuto(true)
+  step(180)
+  assert(!state.auto)
+  step(70)
+  assert.deepEqual(samples,[180,250].map(ms=>['chocola',mouthAt(spans,ms)]))
+  reader.destroy()
+})
+
+test('首次进入未读回合时播放，回看定位至已读回合不重复开口', t => {
+  const {reader, step, samples} = speechReader(t)
+  reader.start(0)
+  reader.latest()
+  step(180)
+  assert.deepEqual(samples.at(-1), ['chocola',mouthAt(plan(spokenLine).spans,180)])
+  reader.back()
+  samples.length = 0
+  reader.latest()
+  step(180)
+  assert.deepEqual(samples,[])
+  reader.destroy()
+})
+
+test('自动阅读与口型并行，仅等可见发言者收口，在回合末停下', t => {
+  const {reader, state, step, samples} = speechReader(t)
+  const {speech,spans} = plan(spokenLine)
+  const wait = 1400 + 72 * (4 + spokenLine.length)
+  assert(speech > wait)
+  state.ready = false
+  reader.start(0)
+  reader.setAuto(true)
+  step(400)
+  state.ready = true
+  step(120)
+  assert.deepEqual(samples.at(-1), ['chocola',mouthAt(spans,520)])
+  step(speech - 521)
+  assert.equal(reader.current(),'1-0')
+  step(1)
+  assert.equal(reader.current(),'1-1')
+  state.ready = false
+  step(400)
+  step(wait)
+  assert.equal(reader.current(),'1-2')
+  assert(!state.auto)
+  state.ready = true
+  step(10000)
+  assert.equal(reader.current(),'1-2')
+  reader.start(0)
+  state.reduced = true
+  reader.wake()
+  reader.setAuto(true)
+  step(wait)
+  assert.equal(reader.current(),'1-1')
+  reader.destroy()
+})
+
+test('末页忙碌时不误断口型，主动收口后暂停恢复不再续演', t => {
+  const {reader, surface, state, samples, step, pending} = speechReader(t)
+  const {spans} = plan(spokenLine)
+  state.canEnd = false
+  reader.start(3)
+  step(180)
+  reader.advance()
+  assert.equal(state.ended, false)
+  step(60)
+  assert.deepEqual(samples.splice(0), [180,240].map(ms=>['chocola',mouthAt(spans,ms)]))
+  state.canEnd = true
+  reader.advance()
+  assert.equal(state.ended, true)
+  assert.deepEqual(samples.splice(0), [['closed',0]])
+  state.paused = true
+  reader.wake()
+  state.paused = false
+  reader.wake()
+  step(180)
+  assert.deepEqual(samples, [])
+  assert(!pending())
+
+  // Mirror opening reply before or during speech: permanently end this page's mouth.
+  reader.replay()
+  step(180)
+  reader.silence()
+  state.paused = true
+  reader.wake()
+  state.paused = false
+  reader.wake()
+  step(180)
+  assert.deepEqual(samples.splice(0), [['chocola',mouthAt(spans,180)],['closed',0]])
+  assert(!pending())
+
+  surface.speed = ()=>'slow'
+  reader.replay()
+  step(82)
+  reader.silence()
+  state.paused = true
+  reader.wake()
+  state.paused = false
+  reader.wake()
+  step(2000)
+  assert.deepEqual(samples, [])
+  reader.destroy()
+})
+
+test('短句收口后仍等待原有阅读时间', t => {
+  const {reader, step} = speechReader(t)
+  reader.start(3)
+  reader.append([{...page('short', [actor('chocola',50)]),turn:3,origin:'body',speaker:'巧克力',text:'嗯'},
+    {...page('next',[]),turn:3}])
+  reader.setAuto(true)
+  step(plan('嗯').speech)
+  assert.equal(reader.current(),'short')
+  step(1400 + 72 - plan('嗯').speech)
+  assert.equal(reader.current(),'next')
   reader.destroy()
 })
 
@@ -994,6 +1240,7 @@ test('阅读暂停与待机暂停相互独立，未传入 idlePaused 时回退�
   let idleWakes = 0
   const animation: IdleStage = {
     actor(_id, img) { return img },
+    mouth() {return false}, silence() {},
     expression() {}, prepare() {}, sync() {}, prune() {},
     wake() { idleWakes++ }, destroy() {}
   }
@@ -1120,6 +1367,7 @@ test('只预热四页内第一组新角色，跳页后更新，不给已在场�
   const seen:string[][]=[]
   const animation: IdleStage = {
     prepare(ids) { seen.push([...ids]) }, actor(_id,img) {return img},
+    mouth() {return false}, silence() {},
     sync() {}, prune() {}, wake() {}, destroy() {}, expression() {}
   }
   const pages = [['a'],['a'],['a'],['a'],['a'],['a','b','c'],['d']].map((ids,i) =>
@@ -1141,6 +1389,7 @@ test('renderStage 与 prepareStage 兼容待机图层包装，复用内层图片
   let pruneCalls = 0
 
   const mockIdle: IdleStage = {
+    mouth() {return false}, silence() {},
     actor(id, img, exiting) {
       actorCalls.push([id, img, exiting])
       const existing = wrappers.get(id)

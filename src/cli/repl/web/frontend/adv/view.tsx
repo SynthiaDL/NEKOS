@@ -171,7 +171,17 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
     replay: () => player.replay(),
     guide: () => { guide.show('start'); player.wake() },
     history: () => history(), hide: toggleText,
-    auto: () => { player.setAuto(!auto()); player.wake() }
+    auto: () => { player.setAuto(!auto()); player.wake() },
+    ideas: () => {
+      if (!host) return
+      player.silence()
+      host.onIdeas()
+    },
+    reply: () => {
+      if (host?.locked() || !options.onEnd) return
+      player.silence()
+      options.onEnd()
+    }
   }
   function keydown(event: KeyboardEvent) {
     if (suspended || portrait.matches || log.isOpen() || guide.isOpen() || event.altKey || event.ctrlKey ||
@@ -222,8 +232,8 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
         </button>
       </nav>
       {host && <>
-        <button id="adv-ideas" onClick={host.onIdeas} title="查看或生成建议">建议</button>
-        <button id="reply" disabled={host.locked()} onClick={options.onEnd}
+        <button id="adv-ideas" onClick={commands.ideas} title="查看或生成建议">建议</button>
+        <button id="reply" disabled={host.locked()} onClick={commands.reply}
           title={earlier() ? '回复会接在第 ' + latestTurn() + ' 回合后' : undefined}
           aria-label={earlier() ? '回复，接续第 ' + latestTurn() + ' 回合' : '回复'}>
           <Icon name="edit"/>回复
@@ -402,7 +412,7 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
       setMore(value)
       if (value) restoreFocus(focused)
     },
-    onAuto: setAuto, onEnd: options.onEnd, onEarlier: options.onEarlier
+    onAuto: setAuto, canEnd: () => !host?.locked(), onEnd: options.onEnd, onEarlier: options.onEarlier
   })
   let artVisible = false
   const observer = new ResizeObserver(entries => {
@@ -432,9 +442,13 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
   if (orientation?.lock) {
     try { orientation.lock('landscape').catch(() => {}) } catch { /* CSS rotation permissions vary. */ }
   }
-  const { advance, back, replay, goTo, latest, append, current, bookmark, syncBackgrounds } = player
-  return { advance, back, replay, goTo, latest, append, current, bookmark, syncBackgrounds, speed: getSpeed,
+  const { advance, back, replay, goTo, latest, append, current, bookmark, syncBackgrounds, silence } = player
+  return { advance, back, replay, goTo, latest, append, current, bookmark, syncBackgrounds, silence, speed: getSpeed,
     history: commands.history, logPosition,
-    suspend(value: Suspension) { suspended = value; player.wake() },
+    suspend(value: Suspension) {
+      if (value === 'reading') player.silence()
+      suspended = value
+      player.wake()
+    },
     destroy() { observer.disconnect(); dispose() } }
 }

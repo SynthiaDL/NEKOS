@@ -173,6 +173,7 @@ export function createReader(client: Client, focusDraft: () => void, openSaves: 
     if (client.locked()) return
     if (adv && portrait.matches) toggle()
     if (adv) {
+      adv.silence()
       setWriting(true)
       flush() // The draft must be visible before focusing it.
     }

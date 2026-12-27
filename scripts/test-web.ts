@@ -568,6 +568,34 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   await sprite.waitFor({state:'visible',timeout:15000})
   await expectMotion('idle motion')
   await screenshot('idle-vanilla')
+  await page.locator('[data-speed]').selectOption('instant')
+  await page.locator('#adv [data-action=replay]').click()
+  await until(c=>c.adv.dataset.complete==='true')
+  // Reading pauses when the text is hidden. Sample both sides of that
+  // click synchronously, so idle and expression frames cannot intervene.
+  await poll(()=>page.evaluate(()=>{
+   const hide=document.querySelector<HTMLButtonElement>('#adv [data-action=hide]')!
+   // Reading the production canvas directly may switch its rendering backend.
+   const copy=document.createElement('canvas')
+   const ctx=copy.getContext('2d',{willReadFrequently:true})!
+   const sample=(actor:string)=>{
+    const canvas=document.querySelector<HTMLCanvasElement>('#adv [data-actor='+actor+'] canvas')!
+    copy.width=canvas.width
+    copy.height=canvas.height
+    ctx.drawImage(canvas,0,0)
+    return ctx.getImageData(0,0,copy.width,copy.height).data
+   }
+   const speaker=sample('vanilla'), listener=sample('chocola')
+   hide.click()
+   const closed=sample('vanilla'), still=sample('chocola')
+   hide.click()
+   for(let i=0;i<listener.length;i++)if(listener[i]!==still[i])throw Error('Listener changed on speech pause')
+   for(let i=0;i<speaker.length;i++)if(Math.abs(speaker[i]-closed[i])>32)return true
+   return false
+  }),'visible speaker motion after instant reveal')
+  await expectMotion('resume after hiding dialogue')
+  await screenshot('mobile-speech')
+  await page.locator('[data-speed]').selectOption('fast')
   await page.locator('#reply').click()
   await expectMotion('idle while composing')
   await screenshot('mobile-idle-reply')
@@ -668,6 +696,14 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await touchViewport(568,320);
  await until(()=>innerWidth===568&&document.body.scrollWidth<=innerWidth);
  await screenshot('compact-shop');
+ await touchViewport(568,265);
+ await page.locator('#adv [data-action=replay]').click();
+ await until(c=>c.adv.dataset.complete==='true'&&!!c.adv.querySelector('.adv-cue.has-more'));
+ await screenshot('compact-overflow');
+ await page.keyboard.press('ArrowRight');
+ await until(c=>c.adv.querySelector('.adv-line')!.scrollTop>0);
+ assert.equal(await web.evaluate(c=>c.adv.dataset.page),'1-1');
+ await screenshot('compact-scrolled');
  await touchViewport(390,844);
  await until(()=>document.querySelector<HTMLElement>('.adv-rotate')!.offsetHeight>0);
  await screenshot('portrait');
@@ -952,7 +988,8 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
    destroy(){},
    attach(_art:HTMLElement,paused:()=>boolean=()=>false){
     checkIdlePaused=paused;
-    return {actor(_id:string,img:HTMLImageElement){return img},expression(){},prepare(){},sync(){},prune(){},wake(){wakes++},destroy(){}};
+    return {actor(_id:string,img:HTMLImageElement){return img},expression(){},mouth(){return false},silence(){},
+     prepare(){},sync(){},prune(){},wake(){wakes++},destroy(){}};
    }
   };
   const mounted=reader.mountReplay(root,{before:0,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[
@@ -1021,7 +1058,8 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  },testReq),true);
  await until(c=>c.state().then(state=>state.session?.count===3&&!state.active&&!c.draft.disabled));
  // The image worker is gated. No GET should start on append, return or reload.
- const waitingPage=()=>until(c=>c.adv.dataset.page==='3-0'&&c.adv.dataset.complete==='true'&&
+ // A reload can return before the lazy reader has mounted.
+ const waitingPage=()=>until(()=>!!document.querySelector('#adv[data-page="3-0"][data-complete=true]')&&
   !!document.querySelector('#adv .adv-bg[data-private][hidden]:not([src]):not([data-failed])'));
  await waitingPage();
  const hint=()=>page.locator('#adv .adv-art').evaluate(el=>getComputedStyle(el,'::after').content);

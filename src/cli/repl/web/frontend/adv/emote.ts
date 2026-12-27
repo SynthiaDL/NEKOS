@@ -23,6 +23,9 @@ interface Driver {
   EmotePlayer_SetScale(player: number, scale: number, duration: number, ease: number): void
   EmotePlayer_SetColor(player: number, r: number, g: number, b: number, a: number, duration: number, ease: number): void
   EmotePlayer_SetVariable(player: number, label: string, value: number, duration: number, ease: number): void
+  EmotePlayer_CountVariables?(player: number): number
+  EmotePlayer_GetVariableLabelAt?(player: number, index: number): string
+  EmotePlayer_SetVariableDiff?(player: number, group: string, label: string, value: number, duration: number, ease: number): void
   EmotePlayer_CountMainTimelines(player: number): number
   EmotePlayer_GetMainTimelineLabelAt(player: number, index: number): string
   EmotePlayer_GetTimelineTotalFrameCount(player: number, name: string): number
@@ -33,6 +36,19 @@ interface Driver {
   EmotePlayer_Update(player: number, frames: number): void
   EmotePlayer_DrawToTexture2(player: number, texture: number): void
   EmotePlayer_Finish(player: number): void
+}
+
+// Some installed models only have expression mouth shapes. Discover the
+// optional speech channel once per player, independently of the main tracks.
+function supportsTalk(driver: Driver, id: number) {
+  if (!driver.EmotePlayer_SetVariableDiff || !driver.EmotePlayer_GetVariableLabelAt) return false
+  try {
+    const count = driver.EmotePlayer_CountVariables?.(id) ?? 0
+    for (let i = 0; i < count; i++) {
+      if (driver.EmotePlayer_GetVariableLabelAt(id, i) === 'face_talk') return true
+    }
+  } catch { /* Expression and idle playback remain available. */ }
+  return false
 }
 
 type Loader = HTMLScriptElement & {createDevice?: (config: {TOTAL_MEMORY: number}) => Driver}
@@ -229,8 +245,9 @@ export async function createDevice(url: string, source: {width: number, height: 
       if (!texture || lost || gl.isContextLost() || gl.getError() !== gl.NO_ERROR) throw Error('待机纹理分配失败')
     }
     function open(data: Uint8Array, frame: IdleFrame, target: HTMLCanvasElement) {
-      const ctx = target.getContext('2d')
-      if (!ctx) throw Error('无法创建立绘图层')
+      const context2d = target.getContext('2d')
+      if (!context2d) throw Error('无法创建立绘图层')
+      const ctx = context2d
       const id = driver.EmotePlayer_Initialize([data])
       if (!id) throw Error('待机型号不可用')
       const finish = () => driver.EmotePlayer_Finish(id)
@@ -256,7 +273,9 @@ export async function createDevice(url: string, source: {width: number, height: 
         driver.EmotePlayer_PlayTimeline(id, frame.timelines.waiting, 3)
         if (!driver.EmotePlayer_IsTimelinePlaying(id, frame.timelines.waiting)) throw Error('待机差分不可用')
         let pixels = 0
-        return {finish, draw(ms: number, expression: string | null, restore: boolean) {
+        let canTalk = supportsTalk(driver, id)
+        let lastAperture: number | undefined
+        function draw(ms: number, expression: string | null, restore: boolean, aperture: number) {
           if (lost || gl.isContextLost()) throw Error('待机绘制失败')
           const next = expression === null
             ? frame.timelines.main
@@ -280,12 +299,36 @@ export async function createDevice(url: string, source: {width: number, height: 
           // Settle restores before drawing, without stopping the waiting loop.
           const frames = restore && driver.EmotePlayer_IsTimelinePlaying(id, current)
             ? driver.EmotePlayer_GetTimelineTotalFrameCount(id, current) : ms * 60 / 1000
+          // Cached canvases are hidden until their first frame on a new mount.
+          if (target.hidden) lastAperture = undefined
+          render(frames, aperture)
+        }
+        function render(frames: number, aperture: number) {
+          if (canTalk && lastAperture !== aperture) {
+            try {
+              driver.EmotePlayer_SetVariableDiff!(id, 'ADV', 'face_talk', aperture, 0, 0)
+              lastAperture = aperture
+            } catch {
+              canTalk = false
+              // If a live channel fails mid-line, withdraw its last value.
+              // A player that cannot release an open mouth must fall back to PNG.
+              if (lastAperture) driver.EmotePlayer_SetVariableDiff!(id, 'ADV', 'face_talk', 0, 0, 0)
+            }
+          }
           driver.EmotePlayer_Update(id, frames)
           driver.EmotePlayer_DrawToTexture2(id, texture)
           blit(driver.EmoteDevice_GetEmoteTexture2Tex(texture))
           if (lost || gl.isContextLost()) throw Error('待机绘制失败')
           ctx.drawImage(canvas, 0, 0)
-        }}
+        }
+        // Freeze the last pose with only our speech difference withdrawn.
+        // A pending expression target may never have been drawn.
+        function silence() {
+          if (!canTalk || !lastAperture) return
+          if (lost || gl.isContextLost()) throw Error('待机绘制失败')
+          render(0, 0)
+        }
+        return {finish, draw, silence, get canTalk() { return canTalk }}
       } catch (error) {
         finish()
         throw error
