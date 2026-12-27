@@ -418,7 +418,7 @@ async fn committed_prediction_can_preload_on_its_branch_without_arrival_or_repea
     let camera = selector(vec![
         json!({"changes":[],"additions":[location("local-pier")],"predictions":["local-pier"]}),
         json!({"changes":[{"page":2,"background":"local-pier"}],"additions":[],"predictions":[]}),
-        json!({"changes":[],"additions":[],"predictions":[]}),
+        json!({"changes":[],"additions":[],"predictions":["living-dawn"]}),
     ]);
     let (fake, binding) =
         images::binding(dir.path(), &fixture_png(), camera, &spec, images::policy());
@@ -640,6 +640,12 @@ async fn committed_prediction_can_preload_on_its_branch_without_arrival_or_repea
     assert!(denied.read(asset).is_none());
     assert!(denied.ready().next().is_none());
     let arrived = disabled.session_snapshot(&id).await.unwrap();
+    let replay = arrived.adv.get(&third.turn_id).unwrap();
+    assert_eq!(replay.details()["locations"]["predictions"], json!([]));
+    assert_eq!(
+        replay.backgrounds().unwrap(),
+        [Some(format!("/api/adv/{asset}").as_str())]
+    );
     let allowed = disabled
         .image_access()
         .for_branch(&arrived.adv)
@@ -662,6 +668,14 @@ async fn committed_prediction_can_preload_on_its_branch_without_arrival_or_repea
         assert!(!input.contains(private));
     }
     let attempts = storage.attempts(&id).await.unwrap();
+    let third_attempt = attempts.iter().find(|a| a.request_id == "three").unwrap();
+    let stages = storage.stages(&third_attempt.id).await.unwrap();
+    let selection = stages.iter().find(|s| s.stage == "adv_selection").unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&selection.output).unwrap()["predictions"],
+        json!(["living-dawn"])
+    );
+    assert!(!stages.iter().any(|s| s.stage == "adv_validation"));
     let attempt = attempts
         .iter()
         .find(|a| a.kind == nekos_contracts::persistence::AttemptKind::Prewarm)

@@ -513,12 +513,27 @@ impl Direction {
                 Some(&actor.name)
             })
             .collect::<Vec<_>>();
+        let overrides = cast
+            .actors
+            .iter()
+            .filter(|m| cast.actor(&self.viewpoint).is_none_or(|p| p.id != m.id))
+            .filter_map(|actor| {
+                cast.expressions
+                    .overrides
+                    .get(&actor.id)
+                    .map(|entries| (actor.name.as_str(), entries))
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
         json!({
             "viewpoint": self.viewpoint,
             "actors": roster,
             "previous": previous,
             "previous_expressions": previous_expressions,
-            "expressions": cast.expressions,
+            "expressions": {
+                "neutral": cast.expressions.neutral,
+                "labels": cast.expressions.labels,
+                "overrides": overrides,
+            },
             "speakers": self.pages.iter().enumerate().map(|(i, line)| expression::speaker(line, i < self.input_pages)).collect::<Vec<_>>(),
             "camera": self.previous.camera,
             "input_pages": self.input_pages,

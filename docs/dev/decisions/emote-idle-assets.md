@@ -6,7 +6,7 @@
 
 本地 E-mote 动态待机需要主机向同源浏览器提供经本地适配的第三方可执行脚本 `FreeMoteDriver.js`。在同源内容安全策略下，任何注入或篡改该脚本的行为都会获得已配对网页的同源执行权限，属于面向外部可执行文件的防篡改校验，而非内部缓存键或内容指纹。
 
-非加密哈希（如流式 XXH3）无法抵御刻意构造的碰撞或篡改，不能用于脚本放行。本决策批准将已在依赖树中由 `tokio-rustls` 链接的 `ring` 提升为运行时直接依赖，在[加载边界](../../../src/components/adv/boundary/cast/idle.rs)使用 `ring::digest::SHA384` 校验本地驱动的固定摘要，并与[离线适配器](../../../scripts/emote-driver.ts)的 SHA-384 校验配套。运行时仍不引入 `sha2`，本地非加密指纹与缓存键继续遵守 XXH3 规则。
+非加密哈希（如流式 XXH3）无法抵御刻意构造的碰撞或篡改，不能用于脚本放行。本决策批准将已在依赖树中由 `tokio-rustls` 链接的 `ring` 提升为运行时直接依赖，在[加载边界](../../../src/components/adv/boundary/cast/idle.rs)使用 `ring::digest::SHA384` 校验本地驱动的固定摘要，并与[离线适配器](../../../scripts/emote-driver.ts)的 SHA-384 校验配套。[离线导入器](../../../scripts/import-emote.ts)在传入可选的 `--overrides` 本地美术覆盖目录时，同样复用 SHA-384 核对本地覆盖文件与覆盖清单声明的外部文件摘要。运行时仍不引入 `sha2`，本地非加密指纹与缓存键继续遵守 XXH3 规则。
 
 ## 否决的替代方案
 
@@ -29,4 +29,4 @@
 - **显式主机配置与本地隔离**：通过 [runtime.toml](../../../runtime.toml) 的 `[adv.direction.idle]` 显式声明启用策略（`disabled` / `if_installed` / `required`）及按作品映射的本地库路径（默认 `.nekos/emote/<pack>`），启动期不存在隐式扫描或默认值；发行打包脚本与测试禁止 `.nekos/`、模型与驱动进入内容包。
 - **严格启动校验**：配置启用且本地库存在时，清单元数据、时间轴、下界、驱动摘要与所有选定模型须全部通过校验；损坏或篡改时直接报错并指出路径与原因，不静默降级。
 - **配对授权与传输**：驱动、定位头与模型均要求已配对同源会话，按上述固定资源范围逐次授权并附 `Cache-Control: no-store`，禁止按文件名或服装遍历本地库。
-- **引擎业务中立**：作品专属的待机映射、下界与等待差分留在[作者配置](../../../content/nekopara/authoring/emote.json)与本地清单中，已核对型号与原生表情主轨绑定留在[作品立绘清单](../../../content/nekopara/assets/characters/v1/manifest.json)中（公开布局剔除），由主机按配对模型透传给前端，引擎与脚本不硬编码 NEKOPARA 路径或时间轴。
+- **引擎业务中立**：作品专属的待机映射、下界、等待差分与确定性耳形对齐规则留在[作者配置](../../../content/nekopara/authoring/emote.json)与本地清单中，已核对型号与原生表情主轨绑定留在[作品立绘清单](../../../content/nekopara/assets/characters/v1/manifest.json)中（公开布局剔除），个人本地贴图修订通过可选的 `--overrides` 目录与清单接入而不写入跟踪代码或配置；由主机按配对模型透传给前端，引擎与前端脚本不硬编码 NEKOPARA 路径或时间轴。

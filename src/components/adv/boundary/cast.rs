@@ -95,6 +95,7 @@ struct Lens {
 pub(super) struct Expressions {
     pub(super) neutral: String,
     pub(super) labels: BTreeMap<String, String>,
+    pub(super) overrides: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize, Serialize, PartialEq)]
@@ -230,6 +231,9 @@ impl Cast<Unchecked> {
             }
         }
         let labels = &cast.expressions.labels;
+        let valid_expression_label = |label: &str| {
+            !invalid_label(label) && label.chars().count() <= MAX_EXPRESSION_LABEL_CHARS
+        };
         if labels.len() > MAX_EXPRESSIONS
             || !labels.contains_key(&cast.expressions.neutral)
             || labels.iter().any(|(id, label)| {
@@ -238,8 +242,16 @@ impl Cast<Unchecked> {
                     || !id
                         .bytes()
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-                    || invalid_label(label)
-                    || label.chars().count() > MAX_EXPRESSION_LABEL_CHARS
+                    || !valid_expression_label(label)
+            })
+            || cast.expressions.overrides.iter().any(|(actor_id, entries)| {
+                !ids.contains(actor_id)
+                    || entries.is_empty()
+                    || entries.iter().any(|(expr_id, label)| {
+                        labels
+                            .get(expr_id)
+                            .is_none_or(|shared| shared == label || !valid_expression_label(label))
+                    })
             })
         {
             return Err(bad("expressions"));

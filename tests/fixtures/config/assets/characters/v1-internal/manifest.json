@@ -1,7 +1,8 @@
 {
   "expressions": {
     "neutral": "neutral",
-    "labels": { "neutral": "平常", "smile": "微笑", "surprise": "惊讶", "sad": "难过" }
+    "labels": { "neutral": "平常", "smile": "微笑", "surprise": "惊讶", "sad": "难过" },
+    "overrides": {}
   },
   "expressionTracks": {
     "models": {

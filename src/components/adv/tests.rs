@@ -95,9 +95,10 @@ fn page_boundaries_match_web_reader() {
     }
 }
 
-fn test_painting() -> Painting<Checked> {
-    let raw: toml::Value =
+fn test_painting(predict: bool) -> Painting<Checked> {
+    let mut raw: toml::Value =
         toml::from_str(include_str!("../../../tests/fixtures/config/runtime.toml")).unwrap();
+    *raw["adv"]["images"]["policy"].get_mut("predict").unwrap() = predict.into();
     let policy: Policy = raw["adv"]["images"]["policy"].clone().try_into().unwrap();
     Painting::new(
         "model".into(),
@@ -111,7 +112,7 @@ fn test_painting() -> Painting<Checked> {
 
 #[test]
 fn discovery_enforces_privacy_prediction_and_identity_before_commit() {
-    let painting = test_painting();
+    let painting = test_painting(false);
     let timeline = Timeline::new(crate::catalog_fixture::catalog());
     let accept = |answer| {
         Selection {
@@ -187,8 +188,67 @@ fn discovery_enforces_privacy_prediction_and_identity_before_commit() {
 }
 
 #[test]
+fn builtin_forecasts_need_no_job_and_cannot_erase_the_selected_route() {
+    let schema = boundary::expanded_schema().unwrap();
+    let mut timeline = Timeline::new(crate::catalog_fixture::catalog());
+    let accept = |timeline: &Timeline, start: &str, predict: bool, answer| {
+        let painting = test_painting(predict);
+        Selection {
+            timeline,
+            painting: Some(&painting),
+            viewpoint: "甲",
+            start,
+            input_pages: 1,
+            page_count: 2,
+        }
+        .accept(answer, &schema)
+    };
+    let place = |id: &str| {
+        json!({
+            "id":id,"title":"花园","mode":"new_place","reference":null,
+            "space":"石桥","condition":"晴天"
+        })
+    };
+    let mixed = json!({
+        "changes":[{"page":2,"background":"local-garden"}],
+        "additions":[place("local-garden"),place("local-park")],
+        "predictions":["shop-day","local-park"]
+    });
+    let first = accept(&timeline, "living-morning", true, mixed).unwrap();
+    assert_eq!(
+        first.details()["locations"]["predictions"],
+        json!(["local-park"])
+    );
+    assert_eq!(first.jobs().count(), 2);
+    assert_eq!(first.jobs().filter(|j| j.predicted()).count(), 1);
+    let url = first.backgrounds().unwrap()[1].unwrap().to_owned();
+    timeline.insert("a".into(), first);
+
+    let stay = |ids| json!({"changes":[],"additions":[],"predictions":ids});
+    let builtin = stay(json!(["living-dawn"]));
+    let next = accept(&timeline, "local-garden", true, builtin.clone()).unwrap();
+    assert_eq!(next.backgrounds().unwrap(), [Some(url.as_str()); 2]);
+    assert_eq!(next.details()["locations"]["predictions"], json!([]));
+    assert_eq!(next.jobs().count(), 1);
+    assert!(!next.jobs().next().unwrap().predicted());
+
+    for (predict, answer, reason) in [
+        (false, builtin, "预算"),
+        (true, stay(json!(vec!["shop-day"; 4])), "预算"),
+        (true, stay(json!(["shop-day", "unknown"])), "未登记"),
+        (true, stay(json!(["local-missing"])), "未登记"),
+        (true, stay(json!(["unlisted"])), "未登记"),
+        (true, stay(json!(["local-park", "local-park"])), "重复"),
+        (true, stay(json!(["local-garden"])), "已实际到达"),
+    ] {
+        let err = accept(&timeline, "local-garden", predict, answer).unwrap_err();
+        assert!(err.to_string().contains(reason), "{err}");
+    }
+}
+
+#[test]
 fn reference_chain_respects_current_player_and_keeps_local_camera_identity() {
-    let painting = test_painting();
+    let painting = test_painting(false);
     let schema = boundary::expanded_schema().unwrap();
     let required = schema["$defs"]["Visual"]["required"].as_array().unwrap();
     for name in ["mode", "reference", "space"] {

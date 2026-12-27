@@ -16,7 +16,11 @@ type Headroom = {
   balance?: { heightPct: number, widthPct: number }
 }
 export type PortraitCatalog = {
-  expressions: {neutral: string, labels: Record<string, string>}
+  expressions: {
+    neutral: string
+    labels: Record<string, string>
+    overrides: Record<string, Record<string, string>>
+  }
   canvas: { width: number, height: number }
   motion: { enterCqw: number, exitCqw: number, liftCqh: number }
   pair: { chinY: number, clearancePx: number }

@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { crc32, deflateRawSync } from 'node:zlib'
+import { dirname, join, relative, resolve } from 'node:path'
+import { crc32, deflateRawSync, gunzipSync, gzipSync } from 'node:zlib'
 import {
-  readModelZip, safeId, validateBottom, validateIdleFrame, validateIdleFrameHeader, validateTimelines, writeLibraryFile,
-  type CastMetrics
+  checkTextureOnlyOverride, readModelZip, safeId, validateBottom, validateEmoteSettings,
+  validateIdleFrame, validateIdleFrameHeader, validateOverrideManifest, validateTimelines,
+  writeLibraryFile, type CastMetrics
 } from './import-emote.ts'
-import { prepareDriver } from './emote-driver.ts'
+import { planEars, readEarDonors } from './emote-ears.ts'
+import { planExpressions } from './emote-retime.ts'
+import { integrity, prepareDriver } from './emote-driver.ts'
 import { readPortraitManifest } from './adv-portraits.ts'
+import { earGrid, syntheticEarPsb, syntheticPsb } from './fixtures/emote-psb.ts'
 import fixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
 
 test('表情主轨仅对已核对的型号可用，公开清单只带语义词表', () => {
@@ -33,6 +38,12 @@ test('表情主轨仅对已核对的型号可用，公开清单只带语义词�
     p => p.expressions.labels.smile = '\ufeff微笑',
     p => p.expressions.labels.smile = '微笑\ufeff',
     p => p.expressions.labels.smile = '𠮷'.repeat(129),
+    p => Reflect.deleteProperty(p.expressions, 'overrides'),
+    p => Object.assign(p.expressions.overrides, { ghost: { smile: '别样微笑' } }),
+    p => Object.assign(p.expressions.overrides, { chocola: {} }),
+    p => Object.assign(p.expressions.overrides, { chocola: { missing: '未知表情' } }),
+    p => Object.assign(p.expressions.overrides, { chocola: { smile: '微笑' } }),
+    p => Object.assign(p.expressions.overrides, { chocola: { smile: '𠮷'.repeat(129) } }),
     p => p.expressionTracks.models.chocola = 'vanilla-test',
     p => p.expressionTracks.models.chocola = 'chocola-../sample',
     p => p.expressionTracks.tracks.smile = '通常_待機',
@@ -94,6 +105,337 @@ function archive(id: string, model: Buffer) {
   end.writeUInt32LE(local.length + name.length + packed.length, 16)
   return Buffer.concat([local, name, packed, central, name, end])
 }
+
+// Scope the SDK, PsBuild and rename failure fixtures to this import.
+async function fixtureImporter(): Promise<typeof import('./import-emote.ts')> {
+  const url = new URL('./import-emote.ts?installation-test', import.meta.url).href
+  const tools = new URL('./fixtures/emote-tools.ts', import.meta.url).href
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (context.parentURL === url && ['./emote-driver.ts', 'node:child_process', 'node:fs'].includes(specifier)) {
+        return {url: tools, shortCircuit: true}
+      }
+      return next(specifier, context)
+    },
+  })
+  try {
+    return await import(url)
+  } finally {
+    hooks.deregister()
+  }
+}
+
+function snapshot(dir: string) {
+  const files = readdirSync(dir, {recursive: true, withFileTypes: true}).filter(entry => entry.isFile())
+  return new Map(files.map(entry => {
+    const file = join(entry.parentPath, entry.name)
+    return [relative(dir, file), readFileSync(file)]
+  }))
+}
+
+test('整库重装从两路原件生成副本，支持可选自定义覆盖，失败时不动安装库和备份', async t => {
+  const {install} = await fixtureImporter()
+  t.mock.method(console, 'log', () => {})
+  const root = mkdtempSync(join(tmpdir(), 'nekos-emote-install-'))
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  const content = join(root, 'content/nekopara'), worklog = join(root, 'worklog')
+  const web = join(root, 'web'), extra = join(root, 'extra'), dest = join(root, 'installed')
+  const options = {root, web, extra, dest, compiler: join(root, 'PsBuild.exe')}
+  const put = (path: string, data: string | Buffer) => {
+    mkdirSync(dirname(path), {recursive: true})
+    writeFileSync(path, data)
+  }
+  const {models, tracks} = fixture.expressionTracks
+  const waiting = '等待差分'
+  const trackNames = Object.values(tracks)
+  const source = syntheticPsb(trackNames, waiting)
+  const expected = syntheticPsb(trackNames, waiting, 25)
+  const donorL = earGrid(1.1), donorR = earGrid(2.2)
+  const donorSource = syntheticEarPsb(trackNames, waiting, {
+    L: [0, 10, 11, 21, 31].map(time => ({time, bp: time === 0 ? earGrid(0.1) : donorL})),
+    R: [0, 10, 11, 21, 31].map(time => ({time, bp: time === 0 ? earGrid(0.2) : donorR})),
+  })
+  const donorExpected = syntheticEarPsb(trackNames, waiting, {
+    L: [0, 10, 11, 21, 31].map(time => ({time, bp: time === 0 ? earGrid(0.1) : donorL})),
+    R: [0, 10, 11, 21, 31].map(time => ({time, bp: time === 0 ? earGrid(0.2) : donorR})),
+  }, 25)
+  const sharedTargetSource = syntheticEarPsb(trackNames, waiting, {
+    L: [
+      {time: 0, bp: earGrid(0.5)},
+      {time: 10, bp: earGrid(3.1, true)}, {time: 11, bp: earGrid(3.2, true)},
+      {time: 21, bp: earGrid(3.3, true)}, {time: 31, bp: earGrid(3.4, true)},
+    ],
+    R: [
+      {time: 0, bp: earGrid(0.6)},
+      {time: 10, bp: earGrid(4.1, true)}, {time: 11, bp: earGrid(4.2, true)},
+      {time: 21, bp: earGrid(4.3, true)}, {time: 31, bp: earGrid(4.4, true)},
+    ],
+  })
+  const cin10L = earGrid(5.1), cin10R = earGrid(6.1)
+  const cinnamonSource = syntheticEarPsb(trackNames, waiting, {
+    L: [{time: 0, bp: earGrid(5.0)}, {time: 10, bp: cin10L}, {time: 11, bp: cin10L}, {time: 21, bp: earGrid(5.9, true)}, {time: 31, bp: cin10L}],
+    R: [{time: 0, bp: earGrid(6.0)}, {time: 10, bp: cin10R}, {time: 11, bp: cin10R}, {time: 21, bp: earGrid(6.9, true)}, {time: 31, bp: cin10R}],
+  })
+  const map0L = earGrid(7.0), map0R = earGrid(8.0)
+  const mapleSource = syntheticEarPsb(trackNames, waiting, {
+    L: [{time: 0, bp: map0L}, {time: 10, bp: earGrid(7.1)}, {time: 11, bp: earGrid(7.2)}, {time: 21, bp: earGrid(7.3)}, {time: 31, bp: earGrid(7.4)}],
+    R: [{time: 0, bp: map0R}, {time: 10, bp: earGrid(8.1)}, {time: 11, bp: earGrid(8.2)}, {time: 21, bp: earGrid(8.3)}, {time: 31, bp: earGrid(8.4)}],
+  })
+  const ears = {
+    [models.chocola]: {donors: [models.azuki, models.coconut], times: [10, 11, 21, 31]},
+    [models.vanilla]: {donors: [models.azuki, models.coconut], times: [10, 11, 21, 31]},
+    [models.cinnamon]: {sourceTime: 10, consistentTimes: [11, 31], times: [21]},
+    [models.maple]: {sourceTime: 0, consistentTimes: [], times: [10, 11, 21, 31]},
+  }
+  const idle = Object.fromEntries(Object.entries(models).map(([actor, model]) =>
+    [actor, {model, eyeX: 500, eyeY: 400, scale: 1.2}]))
+  const shigure = {test: '制服a', 'test-b': '制服b'}
+  const settingsPath = join(content, 'authoring/emote.json')
+  put(join(content, 'assets/characters/v1/manifest.json'), JSON.stringify(fixture))
+  put(settingsPath, JSON.stringify({idle, ears, bottom: 1700, waiting, shigure}))
+  const catalog = Object.fromEntries(Object.entries(models).filter(([id]) => id !== 'shigure')
+    .map(([character, model]) => [model, {character, costume: 'test', variants: [] as string[]}]))
+  catalog['chocola-test-b'] = {character: 'chocola', costume: 'test', variants: ['b']}
+  const catalogPath = join(web, 'config/model-catalog.json')
+  put(catalogPath, JSON.stringify(catalog))
+  put(join(web, 'config/model-presentation.json'), JSON.stringify({[models.chocola]: {cutoffY: 42}}))
+  put(join(web, 'driver/FreeMoteDriver.js'), 'driver fixture')
+  put(join(web, 'LICENSE'), 'license')
+  put(join(web, 'readme.md'), 'notice')
+  const zip = (id: string) => join(web, 'data', id + '.pure.psb.zip')
+  const modelSource = (model: string) => {
+    if (model === models.azuki || model === models.coconut) return donorSource
+    if (model === models.chocola || model === models.vanilla) return sharedTargetSource
+    if (model === models.cinnamon) return cinnamonSource
+    if (model === models.maple) return mapleSource
+    return source
+  }
+  for (const model of Object.keys(catalog)) put(zip(model), archive(model, modelSource(model)))
+  const extraFile = (part: string) => join(extra, 'e-mote時雨' + part + '.psb')
+  const raw = Buffer.concat([Buffer.from('raw:'), source])
+  for (const part of Object.values(shigure)) put(extraFile(part), raw)
+  const originals = [snapshot(web), snapshot(extra)]
+
+  install(options)
+  const library = snapshot(dest)
+  const manifest = JSON.parse(readFileSync(join(dest, 'manifest.json'), 'utf8'))
+  assert.deepEqual(manifest.idle, idle)
+  assert.deepEqual(manifest.timelines, {main: tracks.neutral, waiting})
+  assert.equal(manifest.models[models.chocola].cutoffY, 42)
+  assert.equal(manifest.models[models.chocola].source, 'NekoWebShow')
+  assert.equal(manifest.models[models.shigure].source, 'Extra')
+  const readModel = (actor: string, id: string) =>
+    gunzipSync(readFileSync(join(dest, 'characters', actor, id + '.psb.gz')))
+  const expectedDonor = readEarDonors([{id: models.azuki, bytes: donorSource}, {id: models.coconut, bytes: donorSource}], [10, 11, 21, 31])
+  const alignAndRetime = (id: string, input: Buffer, rule: Parameters<typeof planEars>[2], donor?: ReturnType<typeof readEarDonors>) => {
+    const aligned = planEars(id, input, rule, donor).build()
+    return planExpressions(id, aligned, trackNames, waiting).build()
+  }
+  const expectedInstalled: Record<string, Buffer> = {
+    [models.azuki]: donorExpected,
+    [models.coconut]: donorExpected,
+    [models.chocola]: alignAndRetime(models.chocola, sharedTargetSource, {kind: 'donors', donors: [models.azuki, models.coconut], times: [10, 11, 21, 31]}, expectedDonor),
+    [models.vanilla]: alignAndRetime(models.vanilla, sharedTargetSource, {kind: 'donors', donors: [models.azuki, models.coconut], times: [10, 11, 21, 31]}, expectedDonor),
+    [models.cinnamon]: alignAndRetime(models.cinnamon, cinnamonSource, {kind: 'self', sourceTime: 10, consistentTimes: [11, 31], times: [21]}),
+    [models.maple]: alignAndRetime(models.maple, mapleSource, {kind: 'self', sourceTime: 0, consistentTimes: [], times: [10, 11, 21, 31]}),
+    [models.fraise]: expected,
+    [models.shigure]: expected,
+  }
+  for (const [actor, id] of Object.entries(models)) {
+    const installed = readModel(actor, id)
+    assert.equal(manifest.models[id].size, installed.length)
+    assert.deepEqual(installed, expectedInstalled[id])
+  }
+  assert.deepEqual(readModel('chocola', 'chocola-test-b'), source)
+  assert.deepEqual(readModel('shigure', 'shigure-test-b'), source)
+  install(options)
+  assert.deepEqual([snapshot(web), snapshot(extra)], originals)
+  const backups = readdirSync(worklog)
+  assert.equal(backups.length, 1)
+  assert.match(backups[0], /^emote-previous-/)
+  function unchanged() {
+    assert.deepEqual(snapshot(dest), library)
+    assert.deepEqual(readdirSync(worklog), backups)
+    assert.deepEqual(snapshot(join(worklog, backups[0], 'nekopara')), library)
+  }
+  unchanged()
+  function reject(path: string, bad: string | Buffer, reason: RegExp) {
+    const original = readFileSync(path)
+    put(path, bad)
+    assert.throws(() => install(options), reason)
+    put(path, original)
+    unchanged()
+  }
+  reject(settingsPath, JSON.stringify({idle, ears, bottom: 1700, waiting, shigure, extra: 1}), /待机配置无效/)
+  const missing = structuredClone(catalog)
+  assert(Reflect.deleteProperty(missing, models.chocola))
+  reject(catalogPath, JSON.stringify(missing), /缺少已核对的待机型号 chocola-test/)
+  reject(zip(models.fraise), archive(models.fraise, expected), /fraise-test.*25/)
+  reject(zip(models.azuki), archive(models.azuki, sharedTargetSource), /耳形供体.*不一致/)
+  reject(zip(models.chocola), archive(models.chocola, donorSource), /chocola-test.*已与目标一致/)
+  reject(extraFile(shigure.test), raw.subarray(0, -1), /shigure-test.*PSB.*resource/)
+  reject(extraFile(shigure.test), 'broken', /fixture port failed/)
+  reject(extraFile(shigure.test), 'raw:oversize', /文件无效 .*test\.ems\.psb/)
+
+  // Reject missing, tampered, no-op or structurally mismatched overrides before replacing the library.
+  const overrides = join(root, 'overrides')
+  assert.throws(() => install({...options, overrides: '   '}), /覆盖目录无效/)
+  assert.throws(() => install({...options, overrides}), /ENOENT/)
+  const fraiseTexture = Buffer.from(source)
+  fraiseTexture[fraiseTexture.length - 1] ^= 0x55
+  const fraiseGz = gzipSync(fraiseTexture)
+  const shigureTexture = Buffer.from(source)
+  shigureTexture[shigureTexture.length - 1] ^= 0x22
+  const variantTexture = Buffer.from(source)
+  variantTexture[variantTexture.length - 1] ^= 0x11
+  put(join(overrides, 'fraise-custom.psb.gz'), fraiseGz)
+  put(join(overrides, 'shigure-custom.psb'), shigureTexture)
+  put(join(overrides, 'chocola-b-custom.psb'), variantTexture)
+  const overrideManifest = {
+    version: 1,
+    pack: 'nekopara',
+    models: {
+      [models.fraise]: {
+        file: 'fraise-custom.psb.gz',
+        sha384: integrity(fraiseGz),
+        mode: 'texture_only',
+        variant: 'classic',
+        source: 'NekoWebShow / Fraise local texture revision',
+      },
+      [models.shigure]: {
+        file: 'shigure-custom.psb',
+        sha384: integrity(shigureTexture),
+        mode: 'texture_only',
+        variant: null,
+        source: 'Extra / Shigure local texture revision',
+      },
+      'chocola-test-b': {
+        file: 'chocola-b-custom.psb',
+        sha384: integrity(variantTexture),
+        mode: 'texture_only',
+        variant: 'b',
+        source: 'NekoWebShow / Chocola variant local texture',
+      },
+    },
+  }
+  const overrideManifestPath = join(overrides, 'manifest.json')
+  put(overrideManifestPath, JSON.stringify({...overrideManifest, models: {
+    [models.fraise]: {...overrideManifest.models[models.fraise], sha384: '0'.repeat(96)},
+  }}))
+  assert.throws(() => install({...options, overrides}), /完整性校验失败/)
+  unchanged()
+  const badRetimedGz = gzipSync(expected)
+  put(join(overrides, 'retimed.psb.gz'), badRetimedGz)
+  put(overrideManifestPath, JSON.stringify({...overrideManifest, models: {
+    [models.fraise]: {...overrideManifest.models[models.fraise], file: 'retimed.psb.gz', sha384: integrity(badRetimedGz)},
+  }}))
+  assert.throws(() => install({...options, overrides}), /与上游型号结构不符/)
+  unchanged()
+  const noopGz = gzipSync(source)
+  put(join(overrides, 'noop.psb.gz'), noopGz)
+  put(overrideManifestPath, JSON.stringify({...overrideManifest, models: {
+    [models.fraise]: {...overrideManifest.models[models.fraise], file: 'noop.psb.gz', sha384: integrity(noopGz)},
+  }}))
+  assert.throws(() => install({...options, overrides}), /与上游型号完全相同/)
+  unchanged()
+
+  // Fail after the old library has already been moved out of the way.
+  put(join(root, 'fail-publication'), 'once')
+  assert.throws(() => install(options), /fixture publication failed/)
+  unchanged()
+  rmSync(join(root, 'fail-publication'))
+
+  // Valid overrides apply to WebShow, Shigure and non-idle variants, and record sources.
+  put(overrideManifestPath, JSON.stringify(overrideManifest))
+  install({...options, overrides})
+  const updatedManifest = JSON.parse(readFileSync(join(dest, 'manifest.json'), 'utf8'))
+  assert.deepEqual(updatedManifest.models[models.fraise].variants, ['classic'])
+  assert.equal(updatedManifest.models[models.fraise].source, 'NekoWebShow / Fraise local texture revision')
+  assert.equal(updatedManifest.models[models.shigure].source, 'Extra / Shigure local texture revision')
+  assert.deepEqual(updatedManifest.models['chocola-test-b'].variants, ['b'])
+  assert.deepEqual(readModel('fraise', models.fraise), planExpressions(models.fraise, fraiseTexture, trackNames, waiting).build())
+  assert.deepEqual(readModel('shigure', models.shigure), planExpressions(models.shigure, shigureTexture, trackNames, waiting).build())
+  assert.deepEqual(readModel('chocola', 'chocola-test-b'), variantTexture)
+  const sourcesText = readFileSync(join(dest, 'notices/sources.txt'), 'utf8')
+  assert(sourcesText.includes(`Local override (${models.fraise}): NekoWebShow / Fraise local texture revision`))
+  assert(sourcesText.includes(`Local override (${models.shigure}): Extra / Shigure local texture revision`))
+  assert.deepEqual([snapshot(web), snapshot(extra)], originals)
+})
+
+test('校验自定义美术覆盖清单边界与 texture_only 结构守卫', () => {
+  const known = new Set(['fraise-maid-a', 'shigure-maid-a'])
+  const sha = 'a'.repeat(96)
+  const valid = {
+    version: 1,
+    pack: 'nekopara',
+    models: {
+      'fraise-maid-a': {
+        file: 'fraise-classic.psb.gz',
+        sha384: sha,
+        mode: 'texture_only',
+        variant: 'classic',
+        source: 'local revision',
+      },
+      'shigure-maid-a': {
+        file: 'shigure.psb',
+        sha384: sha,
+        mode: 'texture_only',
+        variant: null,
+        source: 'local shigure',
+      },
+    },
+  }
+  assert.deepEqual(validateOverrideManifest(valid, 'nekopara', known), valid.models)
+  const entry = valid.models['fraise-maid-a']
+  for (const bad of [
+    null,
+    [],
+    {...valid, version: 2},
+    {...valid, pack: 'other'},
+    {...valid, extra: true},
+    {...valid, models: {}},
+    {...valid, models: {'unknown-a': entry}},
+    {...valid, models: {'fraise-maid-a': {...entry, extra: 1}}},
+    {...valid, models: {'fraise-maid-a': {...entry, file: '../escape.psb.gz'}}},
+    {...valid, models: {'fraise-maid-a': {...entry, file: 'sub/a.psb.gz'}}},
+    {...valid, models: {'fraise-maid-a': {...entry, file: 'a..b.psb.gz'}}},
+    {...valid, models: {'fraise-maid-a': {...entry, file: 'fraise.zip'}}},
+    {...valid, models: {'fraise-maid-a': {...entry, sha384: 'A'.repeat(96)}}},
+    {...valid, models: {'fraise-maid-a': {...entry, sha384: 'a'.repeat(95)}}},
+    {...valid, models: {'fraise-maid-a': {...entry, mode: 'full_psb'}}},
+    {...valid, models: {'fraise-maid-a': {...entry, variant: ''}}},
+    {...valid, models: {'fraise-maid-a': {...entry, variant: 'Bad'}}},
+    {...valid, models: {'fraise-maid-a': {...entry, source: '  spaced  '}}},
+    {...valid, models: {'fraise-maid-a': {...entry, source: 'line1\nline2'}}},
+    {...valid, models: {'fraise-maid-a': {...entry, source: ''}}},
+  ]) {
+    assert.throws(() => validateOverrideManifest(bad, 'nekopara', known), /覆盖|型号名无效/)
+  }
+
+  const base = syntheticPsb(['平常', '笑み'], '待机')
+  const texOnly = Buffer.from(base)
+  texOnly[texOnly.length - 1] ^= 1
+  checkTextureOnlyOverride('fraise-maid-a', texOnly, base)
+  assert.throws(() => checkTextureOnlyOverride('fraise-maid-a', base, base), /完全相同/)
+  assert.throws(() => checkTextureOnlyOverride('fraise-maid-a', syntheticPsb(['平常', '笑み'], '待机', 25), base), /结构不符/)
+  assert.throws(() => checkTextureOnlyOverride('fraise-maid-a', Buffer.concat([texOnly, Buffer.of(0)]), base), /结构不符/)
+  assert.throws(() => checkTextureOnlyOverride('fraise-maid-a', Buffer.from('not-a-psb'), base), /PSB 校验失败/)
+})
+
+test('交付验收：仓库跟踪的 emote.json 与立绘清单一致且通过全部边界校验', () => {
+  const repoRoot = resolve(import.meta.dirname, '..')
+  const rawSettings = JSON.parse(readFileSync(join(repoRoot, 'content/nekopara/authoring/emote.json'), 'utf8'))
+  const rawCast = JSON.parse(readFileSync(join(repoRoot, 'content/nekopara/assets/characters/v1/manifest.json'), 'utf8'))
+  const {binding} = readPortraitManifest(rawCast)
+  assert(binding)
+  const webModels = new Set(Object.entries(binding.models)
+    .filter(([actor]) => actor !== 'shigure')
+    .map(([, model]) => model))
+  const validated = validateEmoteSettings(rawSettings, rawCast, webModels)
+  assert.equal(Object.keys(validated.idle).length, 8)
+  assert.ok(Object.keys(validated.ears).length > 0)
+  assert.throws(() => validateEmoteSettings({...rawSettings, unknownKey: 1}, rawCast, webModels), /待机配置无效/)
+})
 
 test('导入仅接受单个同名 PSB，验证文件头、ZIP 长度、校验和与目录', () => {
   const model = Buffer.alloc(64)
@@ -192,21 +534,17 @@ test('校验待机画布下界满足锚点、画布高度与渐隐边约束', ()
 
 test('校验待机定位映射与型号归属边界', () => {
   const canvas = { width: 2400, height: 3600 }
-  const models = {
-    'chocola-maid': { character: 'chocola' },
-    'vanilla-maid': { character: 'vanilla' },
-    'chocola-mismatch': { character: 'vanilla' },
-  }
+  const reviewed = 'chocola-maid'
   assert.deepEqual(
-    validateIdleFrame('chocola', { model: 'chocola-maid', eyeX: 1200, eyeY: 716, scale: 1.33 }, models, canvas),
+    validateIdleFrame('chocola', { model: 'chocola-maid', eyeX: 1200, eyeY: 716, scale: 1.33 }, reviewed, canvas),
     { model: 'chocola-maid', eyeX: 1200, eyeY: 716, scale: 1.33 },
   )
   assert.deepEqual(
-    validateIdleFrame('chocola', { model: 'chocola-maid', eyeX: 2400, eyeY: 3600, scale: 0.01 }, models, canvas),
+    validateIdleFrame('chocola', { model: 'chocola-maid', eyeX: 2400, eyeY: 3600, scale: 0.01 }, reviewed, canvas),
     { model: 'chocola-maid', eyeX: 2400, eyeY: 3600, scale: 0.01 },
   )
   assert.deepEqual(
-    validateIdleFrame('chocola', { model: 'chocola-maid', eyeX: 0.001, eyeY: 0.001, scale: 20 }, models, canvas),
+    validateIdleFrame('chocola', { model: 'chocola-maid', eyeX: 0.001, eyeY: 0.001, scale: 20 }, reviewed, canvas),
     { model: 'chocola-maid', eyeX: 0.001, eyeY: 0.001, scale: 20 },
   )
   for (const bad of [
@@ -215,8 +553,7 @@ test('校验待机定位映射与型号归属边界', () => {
     { model: 'chocola-maid', eyeX: 1200, eyeY: 716, scale: 1.33, extra: 1 },
     { model: 'vanilla-maid', eyeX: 1200, eyeY: 716, scale: 1.33 },
     { model: 'chocola', eyeX: 1200, eyeY: 716, scale: 1.33 },
-    { model: 'chocola-missing', eyeX: 1200, eyeY: 716, scale: 1.33 },
-    { model: 'chocola-mismatch', eyeX: 1200, eyeY: 716, scale: 1.33 },
+    { model: 'chocola-maid-b', eyeX: 1200, eyeY: 716, scale: 1.33 },
     { model: 'chocola-Maid', eyeX: 1200, eyeY: 716, scale: 1.33 },
     { model: 'chocola-maid', eyeX: 0, eyeY: 716, scale: 1.33 },
     { model: 'chocola-maid', eyeX: -1, eyeY: 716, scale: 1.33 },
@@ -229,7 +566,7 @@ test('校验待机定位映射与型号归属边界', () => {
     { model: 'chocola-maid', eyeX: 1200, eyeY: 716, scale: 20.01 },
     { model: 'chocola-maid', eyeX: 1200, eyeY: 716, scale: Number.NaN },
   ]) {
-    assert.throws(() => validateIdleFrame('chocola', bad, models, canvas))
+    assert.throws(() => validateIdleFrame('chocola', bad, reviewed, canvas), /待机映射无效|型号名无效/)
   }
 })
 

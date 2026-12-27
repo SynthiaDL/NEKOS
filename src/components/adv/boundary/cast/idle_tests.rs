@@ -114,6 +114,7 @@ fn full_snapshot_success_and_ascii_header_json() {
     assert!(layout.get("expressionTracks").is_none());
     assert_eq!(layout["expressions"]["neutral"], "neutral");
     assert_eq!(layout["expressions"]["labels"]["smile"], "微笑");
+    assert_eq!(layout["expressions"]["overrides"], json!({}));
     assert_eq!(
         decoded["expressions"],
         json!({
@@ -209,6 +210,7 @@ fn expression_directory_rejects_unknown_bindings_and_incomplete_mappings() {
     // Exact expression count (64) and description length (128 astral chars) pass; 65 fails.
     let mut exact = original.clone();
     exact["expressions"]["labels"]["smile"] = json!("𠮷".repeat(128));
+    exact["expressions"]["overrides"]["chocola"] = json!({"smile": "😀".repeat(128)});
     for i in 4..64 {
         let key = format!("expr_{i}");
         exact["expressions"]["labels"][&key] = json!(format!("说明{i}"));
@@ -222,6 +224,37 @@ fn expression_directory_rejects_unknown_bindings_and_incomplete_mappings() {
     fs::write(&path, exact.to_string()).unwrap();
     let err = Cast::<Unchecked>::read(&path).err().unwrap();
     assert!(err.to_string().contains("expressions"), "{err}");
+
+    for (label, overrides) in [
+        ("unknown_actor", json!({"ghost": {"smile": "别样微笑"}})),
+        ("empty_actor_map", json!({"chocola": {}})),
+        ("unknown_expr", json!({"chocola": {"missing": "未知表情"}})),
+        ("redundant_copy", json!({"chocola": {"smile": "微笑"}})),
+        ("blank", json!({"chocola": {"smile": "  "}})),
+        ("leading_bom", json!({"chocola": {"smile": "\u{feff}轻笑"}})),
+        ("trailing_bom", json!({"chocola": {"smile": "轻笑\u{feff}"}})),
+        ("line_sep", json!({"chocola": {"smile": "轻\u{2028}笑"}})),
+        ("para_sep", json!({"chocola": {"smile": "轻\u{2029}笑"}})),
+        ("too_long", json!({"chocola": {"smile": "𠮷".repeat(129)}})),
+    ] {
+        let mut bad = original.clone();
+        bad["expressions"]["overrides"] = overrides;
+        fs::write(&path, bad.to_string()).unwrap();
+        let err = Cast::<Unchecked>::read(&path).err().unwrap();
+        assert!(err.to_string().contains("expressions"), "{label}: {err}");
+    }
+
+    let mut missing_overrides = original.clone();
+    assert!(
+        missing_overrides["expressions"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overrides")
+            .is_some()
+    );
+    fs::write(&path, missing_overrides.to_string()).unwrap();
+    let err = Cast::<Unchecked>::read(&path).err().unwrap();
+    assert!(err.to_string().contains("overrides"), "{err}");
 
     let mut bad = original;
     assert!(

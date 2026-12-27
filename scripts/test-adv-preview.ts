@@ -12,7 +12,7 @@ import { readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 function portraitFixture() {
   const lens = { anchorY:40, crop:450, maxHeightCqw:120, headroom:'standard', glanceCqw:1.1 }
   return {
-    expressions: {neutral:'still',labels:{still:'平常',cheer:'高兴'}},
+    expressions: {neutral:'still',labels:{still:'平常',cheer:'高兴'},overrides:{}},
     canvas: { width:640, height:900 },
     motion: { enterCqw:3, exitCqw:4, liftCqh:1.2 },
     pair: { chinY:300, clearancePx:80 },
@@ -55,6 +55,17 @@ test('清单拒绝越界取景、重复身份、错配的站位和未经声明�
     [p=>p.expressions.labels.cheer='𠮷'.repeat(129),/labels/],
     [p=>{ for (let i = 0; i < 63; i++) (p.expressions.labels as Record<string, string>)['e' + i] = '说明' + i },/labels/],
     [p=>Object.assign(p.expressions.labels,{'bad id':'错误标识'}),/labels/],
+    [p=>Reflect.deleteProperty(p.expressions,'overrides'),/overrides/],
+    [p=>Object.assign(p.expressions.overrides,{ghost:{cheer:'别样高兴'}}),/overrides/],
+    [p=>Object.assign(p.expressions.overrides,{east:{}}),/overrides/],
+    [p=>Object.assign(p.expressions.overrides,{east:{missing:'未知表情'}}),/overrides/],
+    [p=>Object.assign(p.expressions.overrides,{east:{cheer:'高兴'}}),/overrides/],
+    [p=>Object.assign(p.expressions.overrides,{east:{cheer:' '}}),/overrides/],
+    [p=>Object.assign(p.expressions.overrides,{east:{cheer:'\ufeff开心'}}),/overrides/],
+    [p=>Object.assign(p.expressions.overrides,{east:{cheer:'开心\ufeff'}}),/overrides/],
+    [p=>Object.assign(p.expressions.overrides,{east:{cheer:'开\u2028心'}}),/overrides/],
+    [p=>Object.assign(p.expressions.overrides,{east:{cheer:'开\u2029心'}}),/overrides/],
+    [p=>Object.assign(p.expressions.overrides,{east:{cheer:'𠮷'.repeat(129)}}),/overrides/],
     [p=>p.canvas.width=500000,/canvas/],
     [p=>p.actors[0].id='west',/actors.west/],
     [p=>p.actors[0].name='\ufeff东',/actors/],
@@ -84,6 +95,7 @@ test('清单拒绝越界取景、重复身份、错配的站位和未经声明�
   }
   const maxCatalog = portraitFixture()
   maxCatalog.expressions.labels.cheer = '𠮷'.repeat(128)
+  Object.assign(maxCatalog.expressions.overrides, { east: { cheer: '😀'.repeat(128) } })
   for (let i = 0; i < 62; i++) (maxCatalog.expressions.labels as Record<string, string>)['e' + i] = '说明' + i
   assert.equal(Object.keys(checkPortraitCatalog(maxCatalog).expressions.labels).length, 64)
 })

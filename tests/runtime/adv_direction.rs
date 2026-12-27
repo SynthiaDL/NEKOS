@@ -301,7 +301,7 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     assert_eq!(input["previous_expressions"], json!({}));
     assert_eq!(
         input["expressions"],
-        json!({"neutral":"neutral","labels":{"neutral":"平常","smile":"微笑","surprise":"惊讶","sad":"难过"}})
+        json!({"neutral":"neutral","labels":{"neutral":"平常","smile":"微笑","surprise":"惊讶","sad":"难过"},"overrides":{}})
     );
     assert_eq!(input.as_object().unwrap().len(), 9);
     assert_eq!(

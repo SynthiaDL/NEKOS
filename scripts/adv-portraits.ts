@@ -19,8 +19,9 @@ const headroom = object({
   balance: object({ heightPct: positive, widthPct: positive })
 }, ['minPx', 'heightPct', 'addPx'])
 const lens = object({ ...crop, maxHeightCqw: positive, headroom: label, glanceCqw: positive })
+const actorId = { type: 'string', pattern: '^[a-z]+$' }
 const actor = object({
-  id: { type: 'string', pattern: '^[a-z]+$' }, name: label,
+  id: actorId, name: label,
   aliases: { type: 'array', items: label }, groupLayer: integer,
   pairFrame: object(crop), nearFrame: object(crop), pairLeftPositions: positions, pairMaxHeightCqw: positive
 }, ['id', 'name', 'aliases', 'groupLayer'])
@@ -29,7 +30,17 @@ const expressionId = {type: 'string', pattern: '^[a-z][a-z0-9_]{0,63}$'}
 const valid = ajv.compile<PortraitCatalog>(object({
   expressions: object({
     neutral: expressionId,
-    labels: {type: 'object', propertyNames: expressionId, additionalProperties: label}
+    labels: {type: 'object', propertyNames: expressionId, additionalProperties: label},
+    overrides: {
+      type: 'object',
+      propertyNames: actorId,
+      additionalProperties: {
+        type: 'object',
+        minProperties: 1,
+        propertyNames: expressionId,
+        additionalProperties: label
+      }
+    }
   }),
   canvas: object({ width: dimension, height: dimension }),
   motion: object({ enterCqw: positive, exitCqw: positive, liftCqh: positive }),
@@ -49,13 +60,14 @@ export function checkPortraitCatalog(input: unknown) {
   function require(ok: boolean, field: string) {
     if (!ok) throw new TypeError('立绘清单 ' + field)
   }
-  const {neutral, labels: descriptions} = input.expressions
+  const validLabel = (text: string) => text.trim() === text &&
+    Array.from(text).length <= MAX_EXPRESSION_LABEL_CHARS &&
+    !/[\p{Cc}\p{Cs}]/u.test(text)
+  const {neutral, labels: descriptions, overrides} = input.expressions
   const entries = Object.values(descriptions)
   require(entries.length <= MAX_EXPRESSIONS, 'expressions.labels')
   require(Object.hasOwn(descriptions, neutral), 'expressions.neutral')
-  require(entries.every(text => text.trim() === text &&
-    Array.from(text).length <= MAX_EXPRESSION_LABEL_CHARS &&
-    !/[\p{Cc}\p{Cs}]/u.test(text)), 'expressions.labels')
+  require(entries.every(validLabel), 'expressions.labels')
   // Match the decoded image budget at the PNG boundary.
   require(canvas.width * canvas.height * 4 <= 64 * 1024 * 1024, 'canvas')
   require(layouts.length <= actors.length, 'layouts')
@@ -94,6 +106,16 @@ export function checkPortraitCatalog(input: unknown) {
       const { anchorY, crop } = a.pairFrame
       require(anchorY < base.anchorY && anchorY + crop > pair.chinY &&
         anchorY + crop <= canvas.height, a.id + '.pairFrame')
+    }
+  }
+  for (const [id, actorOverrides] of Object.entries(overrides)) {
+    const items = Object.entries(actorOverrides)
+    require(ids.has(id) && items.length > 0, 'expressions.overrides.' + id)
+    for (const [exprId, text] of items) {
+      require(
+        Object.hasOwn(descriptions, exprId) && validLabel(text) && text !== descriptions[exprId],
+        'expressions.overrides.' + id + '.' + exprId
+      )
     }
   }
   return input

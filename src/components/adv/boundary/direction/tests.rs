@@ -455,6 +455,52 @@ fn crossing_rooms_clears_the_old_cast_but_keeps_new_arrivals() {
     assert_eq!(frames[2]["camera"], "near");
 }
 #[test]
+fn accompanying_actor_needs_a_fresh_shot_on_both_legs_of_a_round_trip() {
+    let scene = || {
+        task(&[
+            "[椰子走到你身边。]",
+            "[你们一起出门。]",
+            "椰子：*笑*这边。",
+            "[你们一起回到店里。]",
+            "椰子：*点头*好了。",
+            "[香草走来。]",
+        ])
+    };
+    let rooms = [(2, SceneCut::Room), (4, SceneCut::Room)];
+    let cut = |p: usize| json!({"p":p,"op":"cut","who":["椰子"]});
+    let mut answer = json!({
+        "edits":[cut(1), {"p":6,"op":"cut","who":["香草"]}],
+        "expressions":[
+            {"p":3,"who":"椰子","target":"smile","phrase":null},
+            {"p":5,"who":"椰子","target":"surprise","phrase":null},
+            {"p":6,"who":"香草","target":"smile","phrase":null}
+        ]
+    });
+    let (frames, diagnostic) = decide(scene(), answer.clone(), &rooms).unwrap();
+    let diagnostic = diagnostic.unwrap();
+    for detail in ["第 3 页", "椰子", "第 2 页"] {
+        assert!(diagnostic.contains(detail), "{diagnostic}");
+    }
+    assert_eq!(frames[2]["camera"], "empty");
+    assert_eq!(frames[5]["actors"][0]["expression"]["initial"], "neutral");
+
+    answer["edits"]
+        .as_array_mut()
+        .unwrap()
+        .splice(1..1, [cut(2), cut(4)]);
+    let (frames, diagnostic) = decide(scene(), answer, &rooms).unwrap();
+    assert_eq!(diagnostic, None);
+    for (i, expected) in [
+        "neutral", "neutral", "smile", "neutral", "surprise", "smile",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(frames[i]["actors"][0]["expression"]["initial"], expected);
+    }
+}
+
+#[test]
 fn persisted_frames_are_rechecked_without_an_installed_pack() {
     let record = json!({"status":"directed","viewpoint":"嘉祥","input_pages":0,
     "frames":[{"actors":[{"id":"vanilla","x":50,"focus":true,"expression":null}],"cue":"cut","camera":"normal"}]});
@@ -764,4 +810,48 @@ fn persisted_expressions_require_explicit_fields_and_valid_page_text() {
     let mut mixed = record;
     mixed["frames"][0]["actors"][1]["expression"] = Value::Null;
     assert!(!check(mixed));
+}
+
+#[test]
+fn payload_projects_expression_overrides_by_actor_name_and_excludes_viewpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let assets = std::path::Path::new("tests/fixtures/config/assets");
+    let mut cast_json: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/fixtures/config/assets/characters/v1-internal/manifest.json"
+    ))
+    .unwrap();
+    cast_json["expressions"]["overrides"] = json!({
+        "shigure": {"smile": "时雨的温和轻笑"},
+        "maple": {"sad": "枫的克制失落"}
+    });
+    let cast_path = dir.path().join("cast.json");
+    std::fs::write(&cast_path, cast_json.to_string()).unwrap();
+    let custom = Catalog::load(
+        &assets.join("backgrounds/manifest.json"),
+        &cast_path,
+        "fixture",
+        "Offline fixture",
+    )
+    .unwrap();
+    let mut scene = Direction {
+        assets: custom,
+        previous: Frame::empty(),
+        blocking: Blocking::default(),
+        pages: vec!["[枫和时雨在客厅。]".into()],
+        input_pages: 0,
+        viewpoint: "嘉祥".into(),
+    };
+    assert_eq!(
+        scene.payload()["expressions"]["overrides"],
+        json!({
+            "时雨": {"smile": "时雨的温和轻笑"},
+            "枫": {"sad": "枫的克制失落"}
+        })
+    );
+    // Exclude viewpoint even when addressed by an alias.
+    scene.viewpoint = "水无月时雨".into();
+    assert_eq!(
+        scene.payload()["expressions"]["overrides"],
+        json!({"枫": {"sad": "枫的克制失落"}})
+    );
 }

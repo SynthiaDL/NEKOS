@@ -143,6 +143,7 @@ impl Direction {
         &'a self,
         decisions: &'a [Decision],
         frames: &[Frame],
+        changes: &[(usize, SceneCut)],
     ) -> Result<Decisions<'a>, String> {
         let cast = &self.assets.cast;
         let mut indexed = Decisions::new();
@@ -156,7 +157,16 @@ impl Direction {
             let error = |reason: &str| format!("第 {} 页表情{reason}", d.p);
             let actor = cast.actor(&d.who).ok_or_else(|| error("演员不在名册"))?;
             if !frames[i].contains(&actor.id) {
-                return Err(error("演员不在镜内"));
+                let mut reason = format!("第 {} 页表情演员不在镜内（{}）", d.p, actor.name);
+                if let Some((page, _)) = changes
+                    .iter()
+                    .rev()
+                    .find(|&&(page, kind)| page <= i + 1 && kind == SceneCut::Room)
+                {
+                    use std::fmt::Write;
+                    let _ = write!(reason, "，最近一次换地点在第 {page} 页");
+                }
+                return Err(reason);
             }
             if indexed.insert((i, &actor.id), d).is_some() {
                 return Err(error("演员重复"));
@@ -182,7 +192,7 @@ impl Direction {
         changes: &[(usize, SceneCut)],
         frames: &mut [Frame],
     ) -> Option<String> {
-        let (decisions, diagnostic) = match self.decisions(decisions, frames) {
+        let (decisions, diagnostic) = match self.decisions(decisions, frames, changes) {
             Ok(indexed) => (indexed, None),
             Err(reason) => (Decisions::new(), Some(reason)),
         };

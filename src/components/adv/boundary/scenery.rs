@@ -264,6 +264,11 @@ impl Expanded {
         {
             return Err(Error::InvalidModelOutput("超出地点或预测预算".into()));
         }
+        // Charge the raw list against the limit first. An exact catalog hit
+        // already has an image, so it needs neither a job nor a branch grant.
+        // Normalize only model replies, never records read back from storage.
+        let mut predictions = self.predictions;
+        predictions.retain(|id| timeline.assets.image(id).is_none());
         let additions = self
             .additions
             .into_iter()
@@ -288,7 +293,7 @@ impl Expanded {
             self.changes,
             Extension {
                 additions,
-                predictions: self.predictions,
+                predictions,
                 jobs: BTreeMap::new(),
                 start_camera: None,
             },
@@ -499,11 +504,16 @@ impl Extension {
             return Err("新增地点未引用");
         }
         for (id, predicted) in targets {
-            let location = registry
-                .places
-                .get(id)
-                .or_else(|| fresh.get(id))
-                .ok_or("未登记的地点")?;
+            let location =
+                registry
+                    .places
+                    .get(id)
+                    .or_else(|| fresh.get(id))
+                    .ok_or(if predicted {
+                        "预测引用了未登记的地点"
+                    } else {
+                        "画面引用了未登记的地点"
+                    })?;
             self.jobs.insert(
                 id.into(),
                 Job {
