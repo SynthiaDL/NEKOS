@@ -1,5 +1,6 @@
-import { pageText } from './line.ts'
-import { mouthAt, pageSpeech } from './speech.ts'
+import { graphemeEnds, pageText } from './line.ts'
+import { portraits } from './portraits.ts'
+import { mouthAt, pageSpeech, phraseTime } from './speech.ts'
 import { prepareIdle, prepareStage, releaseImages, syncBackgrounds as syncStageBackgrounds, type StageImages } from './stage.ts'
 import type { BackgroundState } from '../boundary.ts'
 import type { IdleSession, IdleStage } from './idle.ts'
@@ -7,7 +8,8 @@ import { readStory, type Page } from './story.ts'
 
 const durations = { cut: 0, step: 400, slow: 760, fade: 350 }
 const speeds = { slow: 82, normal: 47, fast: 22, instant: 0 }
-const segmenter = new Intl.Segmenter('zh', { granularity: 'grapheme' })
+// Also leave this much time for the last visible transition before auto advance.
+const expressionGap = 600
 
 export type Speed = keyof typeof speeds
 export type Playback = ReturnType<typeof createPlayback>
@@ -47,51 +49,111 @@ type Surface = {
   onEarlier?: () => void
 }
 
-type DisplayMode = 'play' | 'restart' | 'settle' | 'restore'
+type DisplayMode = 'play' | 'restart' | 'reply' | 'settle' | 'restore'
 
 // The typewriter, mouth and expressions use the same table of UTF-16 ends, so a
 // reaction can never split a grapheme. The validated phrase is unique in the
 // spoken suffix, but may also occur in the preceding action.
-function prepareLine(page: Page, animation: IdleStage | undefined, mode: DisplayMode) {
+function prepareLine(page: Page, previous: Page | undefined, animation: IdleStage | undefined, mode: DisplayMode) {
   const text = pageText(page)
-  const restore = mode !== 'play'
-  let voice = animation && (mode === 'play' || mode === 'restart') ? pageSpeech(page, text) : undefined
-  let spoken: number | undefined
+  const ends = graphemeEnds(text)
+  const resume = mode === 'restore' || mode === 'settle'
+  const voice = animation && !resume ? pageSpeech(page, text, ends) : undefined
+  let speaker = voice?.id
+  let at = 0, first = true, started: number | undefined
   function silence() {
-    if (spoken !== undefined) animation?.silence()
-    spoken = undefined
-    voice = undefined
+    if (speaker && started !== undefined) animation?.silence()
+    speaker = undefined
   }
-  const ends = [0]
-  for (const item of segmenter.segment(text)) ends.push(item.index + item.segment.length)
-  const actors = page.actors.map(({id, expression}) => {
-    const after = expression?.after
-    const end = after ? text.lastIndexOf(after.phrase) + after.phrase.length : undefined
-    return {id, initial: expression?.initial ?? null, after, end}
+
+  const actors = (animation ? page.actors : []).map(({id, expression}) => {
+    const prior = previous?.actors.find(actor => actor.id === id)?.expression
+    const inherited = prior?.after.at(-1)?.target ?? prior?.initial ?? portraits.expressions.neutral
+    const current = expression?.initial ?? null
+    // A changed page-start target participates in spacing even on replay.
+    // Simply carrying over a pose must not delay the first reaction.
+    const last = !resume && current && current !== inherited ? 0 : undefined
+    const events = (expression?.after ?? []).map(({phrase, target}) => {
+      const start = text.lastIndexOf(phrase)
+      const end = ends.find(boundary => boundary >= start + phrase.length)!
+      return {end, target, time: voice && phraseTime(voice.spans, start, end)}
+    })
+    return {id, current, last, events, next: 0}
   })
+  type Actor = typeof actors[number]
+  const pending = (actor: Actor) => actor.next < actor.events.length
+  const transitioning = (actor: Actor) => actor.last !== undefined && at - actor.last < expressionGap
+
+  // Consider all events due at this frame together, including text revealed
+  // by the same dropped frame. Never consume a delayed event until eligible.
+  function react(actor: Actor, visible: number, spoken: number | undefined) {
+    const {id, events, next} = actor
+    let through = next
+    while (through < events.length) {
+      const {end, time} = events[through]
+      if (end > visible || (time !== undefined && (spoken === undefined || spoken < time))) break
+      through++
+    }
+    if (first && resume) {
+      // Bookmarks carry the text cursor but no speech phase.
+      actor.next = through
+      if (through) actor.current = events[through - 1].target
+    }
+    if (first) animation?.expression(id, actor.current, mode !== 'play')
+    if (through === actor.next || transitioning(actor)) return
+    const {target} = events[through - 1]
+    const changed = target !== actor.current
+    actor.next = through
+    if (changed) {
+      actor.current = target
+      actor.last = at
+      animation?.expression(id, target, false)
+    }
+  }
+
   return {
     length: ends.length - 1,
     slice: (from: number, to = ends.length - 1) => text.slice(ends[from], ends[to]),
-    reveal(before: number, through: number) {
-      if (!animation) return
-      if (voice && spoken === undefined && ends[through] > voice.offset) spoken = 0
-      for (const {id, initial, after, end} of actors) {
-        if (after && end !== undefined && ends[through] >= end) {
-          if (before < 0 || ends[before] < end) animation.expression(id, after.target, before < 0 && restore)
-        } else if (before < 0) animation.expression(id, initial, restore)
+    advanceClock(dt: number) {
+      if (animation && dt > 0) at += dt
+    },
+    advance(dt: number, through: number) {
+      if (!animation) return false
+      at += dt
+      const visible = ends[through]
+      // The first spoken glyph starts at zero even after manual completion.
+      if (voice && started === undefined && visible > voice.offset) started = at
+      const spoken = started === undefined ? undefined : at - started
+      for (const actor of actors) if (first || pending(actor)) react(actor, visible, spoken)
+      first = false
+      // Process end-of-line targets before closing the mouth. Later text
+      // reveals still see the elapsed speech time.
+      if (voice && speaker && spoken !== undefined) {
+        if (spoken >= voice.speech) silence()
+        else if (dt > 0 && spoken > 0) return animation.mouth(speaker, mouthAt(voice.spans, spoken))
       }
+      return false
     },
     silence,
-    get speaking() { return spoken !== undefined },
-    // Keep time even during a download. Only visible motion delays auto.
-    advanceSpeech(dt: number) {
-      if (!animation || !voice || spoken === undefined) return false
-      spoken += dt
-      if (spoken >= voice.speech) {
-        silence()
-        return false
+    get started() { return started !== undefined },
+    get speaking() { return !!speaker && started !== undefined },
+    get pending() { return actors.some(pending) },
+    get waiting() {
+      return actors.some(actor => (pending(actor) || transitioning(actor)) && animation?.canPresent(actor.id))
+    },
+    leave() {
+      silence()
+      let restore = false
+      for (const actor of actors) {
+        if (!pending(actor) && !transitioning(actor)) continue
+        actor.current = actor.events.at(-1)?.target ?? actor.current
+        actor.next = actor.events.length
+        actor.last = undefined
+        animation?.expression(actor.id, actor.current, true)
+        restore = true
       }
-      return animation.mouth(voice.id, mouthAt(voice.spans, spoken))
+      // An exiting actor freezes its canvas, so settle before rebinding.
+      if (restore) animation?.sync()
     }
   }
 }
@@ -103,7 +165,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
   const { words, art, onEnd, onEarlier } = ui
   let index: number, glyphs: ReturnType<typeof prepareLine>, elapsed: number, cursor: number, duration: number
   let paint: (progress: number) => void, complete: boolean | undefined, visibleCount: number
-  let frame = 0, last = 0, auto = false, idle = 0, stopped = false
+  let frame = 0, last = 0, auto = false, idle = 0, stopped = false, wasPaused = false
   let furthest = 0, restoreScroll: number | undefined
   let deferredReply: number | undefined
   const preload: StageImages = { upcoming: new Map(), pool: ui.imagePool }
@@ -122,27 +184,48 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     frame = 0
   }
 
+  function scheduleFrame() {
+    const line = glyphs
+    frame = requestAnimationFrame(now => {
+      if (line === glyphs) update(now)
+    })
+  }
+
+  // Once rAF stops on an idle completed page, keep the expression clock in sync
+  // with unpaused wall time without running a background rAF loop.
+  function flushIdleClock() {
+    if (!glyphs || frame || wasPaused) return
+    const now = performance.now()
+    const dt = Math.max(0, now - last)
+    if (dt > 0) glyphs.advanceClock(dt)
+    last = now
+  }
+
   function wake() {
     if (stopped) return
     if (ui.reduced()) glyphs?.silence()
     animation?.wake()
     if (ui.paused()) {
+      flushIdleClock()
+      wasPaused = true
       cancelFrame()
       // When reading pauses while idle keeps playing (e.g. hiding dialogue),
       // withdraw mouth aperture temporarily without dropping speech progress.
       if (glyphs?.speaking && ui.idlePaused && !ui.idlePaused()) animation?.silence()
       return
     }
+    if (!frame) {
+      if (wasPaused || !glyphs) last = performance.now()
+      else flushIdleClock()
+    }
+    wasPaused = false
     if (deferredReply !== undefined) {
-      goTo(deferredReply)
+      goTo(deferredReply, 'reply')
       return
     }
     // Speed and auto controls can wake an already running page between
     // frames. Only a fresh start or resume needs a new time origin.
-    if (!frame) {
-      last = performance.now()
-      frame = requestAnimationFrame(update)
-    }
+    if (!frame) scheduleFrame()
   }
 
   function hasUnreadLines() {
@@ -161,7 +244,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     ui.onOverflow(more)
   }
 
-  function draw() {
+  function draw(dt = 0, restoring = false) {
     const n = Math.min(glyphs.length, Math.floor(cursor))
     if (visibleCount !== n) {
       const before = visibleCount
@@ -171,13 +254,13 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
       visibleCount = n
       // When the next line no longer fits, reveal the rest for manual scrolling.
       // Never move the reader away from the line they are reading.
-      if (n < glyphs.length && words.clientHeight && hasUnreadLines()) {
+      if (!restoring && n < glyphs.length && words.clientHeight && hasUnreadLines()) {
         text.appendData(glyphs.slice(n))
         cursor = visibleCount = glyphs.length
       }
-      glyphs.reveal(before, visibleCount)
       measure()
     }
+    glyphs.advance(dt, visibleCount)
     paint(duration ? Math.min(elapsed / duration, 1) : 1)
     const done = visibleCount === glyphs.length && elapsed >= duration
     if (complete !== done) {
@@ -188,7 +271,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
   }
 
   function finish() {
-    if (!glyphs.speaking) last = performance.now()
+    if (!glyphs.started) last = performance.now()
     elapsed = duration
     cursor = glyphs.length
     idle = 0
@@ -197,33 +280,45 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
 
   function update(now: number) {
     frame = 0
-    if (ui.paused() || stopped) return
+    if (stopped) return
+    if (ui.paused()) {
+      wasPaused = true
+      return
+    }
+    wasPaused = false
     const dt = Math.max(0, now - last)
     last = now
-    // A newly revealed first glyph starts at zero, even on a dropped frame.
-    const waitForMouth = glyphs.advanceSpeech(dt)
     if (!complete) {
       const delay = Math.min(duration, 220)
       const writing = Math.min(dt, Math.max(0, elapsed + dt - delay))
       const ms = speeds[ui.speed()]
       elapsed += dt
       cursor = ms ? cursor + writing / ms : glyphs.length
-      draw()
-    } else if (auto && !boundary()) {
-      idle += dt
-      if (hasUnreadLines()) setAuto(false)
-      else if (idle >= 1400 + 72 * glyphs.length && !waitForMouth) {
-        display(index + 1)
-        return
+      draw(dt)
+    } else {
+      const waitForMouth = glyphs.advance(dt, visibleCount)
+      if (auto && !boundary()) {
+        idle += dt
+        if (hasUnreadLines()) setAuto(false)
+        else if (idle >= 1400 + 72 * glyphs.length && !waitForMouth && !glyphs.waiting) {
+          display(index + 1)
+          return
+        }
       }
     }
-    if (!complete || glyphs.speaking || (auto && !boundary())) frame = requestAnimationFrame(update)
+    if (!complete || glyphs.speaking || glyphs.pending || (auto && !boundary())) scheduleFrame()
   }
 
   function display(next: number, mode: DisplayMode = 'play', mark?: Bookmark) {
     if (!Number.isInteger(next) || !pages[next] || stopped) return
-    cancelFrame()
-    glyphs?.silence()
+    if (next === index) {
+      cancelFrame()
+      glyphs.silence()
+    } else {
+      if (!ui.paused()) flushIdleClock()
+      cancelFrame()
+      glyphs?.leave()
+    }
     // A deliberate jump from the log supersedes any deferred navigation.
     deferredReply = undefined
     index = next
@@ -232,17 +327,19 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     ui.showText()
     ui.onPage(position())
     ui.onOverflow(false)
-    glyphs = prepareLine(page, animation, mode)
+    glyphs = prepareLine(page, pages[index - 1], animation, mode)
     duration = ui.reduced() || !index ? 0 : durations[page.motion]
-    cursor = page.silent || ui.speed() === 'instant' ? glyphs.length : mark?.cursor ?? 0
+    cursor = mark?.cursor ?? (page.silent || ui.speed() === 'instant' ? glyphs.length : 0)
     elapsed = mark?.elapsed ?? 0
     idle = 0
     paint = prepareStage(art, pages, index, preload, animation)
     visibleCount = -1
     complete = undefined
     restoreScroll = mark?.scroll ?? 0
-    if (mode === 'settle' || mark?.complete) finish()
-    else draw()
+    if (mode === 'settle' || mode === 'reply' || mark?.complete) finish()
+    else draw(0, mode === 'restore')
+    last = performance.now()
+    wasPaused = ui.paused()
     wake()
   }
 
@@ -259,16 +356,20 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     if (index + 1 < pages.length) display(index + 1)
     else if (onEnd) {
       if (!ui.canEnd || ui.canEnd()) {
-        glyphs.silence()
+        if (!ui.paused()) flushIdleClock()
+        cancelFrame()
+        glyphs.leave()
         onEnd()
       }
     } else display(0, 'restart')
   }
 
-  function goTo(next: number) {
+  // A reply handoff shows all the text like a history jump, but plays the
+  // listeners' reactions like instant text on any other new page.
+  function goTo(next: number, mode: 'settle' | 'reply' = 'settle') {
     if (stopped || !Number.isInteger(next) || !pages[next]) return
     setAuto(false)
-    display(next, 'settle')
+    display(next, mode)
   }
   function back() {
     if (index > 0) goTo(index - 1)
@@ -298,21 +399,19 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     const batch = readStory({ title, pages: rows }, document.baseURI)
     const target = pages.length
     if (batch.pages.some(p => ids.has(p.id))) throw new TypeError('新增页重复')
-    const reply = source === 'reply' && batch.pages[0].origin === 'input'
-    const follow = source !== 'retain' && (reply || pages[index].turn === pages[target - 1].turn) && !ui.paused()
+    const sent = source === 'reply' && batch.pages[0].origin === 'input'
+    const follow = source !== 'retain' && (sent || pages[index].turn === pages[target - 1].turn) && !ui.paused()
     for (const p of batch.pages) {
       pages.push(p)
       ids.add(p.id)
     }
     if (follow) {
       setAuto(false)
-      // The sender has already read the line. Keep it complete through the
-      // handoff, including at slow typing speeds.
-      display(target, reply ? 'settle' : 'play')
+      display(target, sent ? 'reply' : 'play')
     } else {
       // Leave a paused menu or hidden stage alone, then land on the input
       // when reading resumes, even if the tab was in the background at commit.
-      if (reply) deferredReply = target
+      if (sent) deferredReply = target
       prepareIdle(animation, pages, index)
       ui.onPage(position())
     }
@@ -323,7 +422,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     setAuto(false)
     let first = pages.length - 1
     while (first && pages[first - 1].turn === pages[first].turn) first--
-    display(first, first > furthest ? 'restart' : 'restore')
+    display(first, first > furthest ? 'restart' : 'settle')
   }
 
   function bookmark(): Bookmark {

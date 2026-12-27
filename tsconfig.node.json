@@ -15,5 +15,5 @@
     "noUnusedParameters": true,
     "types": ["node"]
   },
-  "include": ["scripts/**/*.ts", "tools/adv/**/*.ts", "tools/character/**/*.ts", "tools/character/board/*.tsx"]
+  "include": ["scripts/**/*.ts", "tools/character/**/*.ts", "tools/character/board/*.tsx"]
 }

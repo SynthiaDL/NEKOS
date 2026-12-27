@@ -683,6 +683,7 @@ fn maintained_markdown_relative_links_resolve() {
         root.join("README.md"),
         root.join("AGENTS.md"),
         root.join("tools/README.md"),
+        root.join("tools/probes/README.md"),
         root.join("tools/character/README.md"),
         root.join("tools/character/DECISIONS.md"),
         root.join("tools/character/specs/prepare-commission.md"),

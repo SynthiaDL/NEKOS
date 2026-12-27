@@ -5,13 +5,12 @@ use crate::components::{
     writing::CheckedTurnDraft,
 };
 pub use boundary::{
-    Binding, Cache, Catalog, Checked, CheckedTrack, IdleFrame, IdlePortrait, IdleTimelines,
-    Installation, Job, Painting, Policy, Portraits, Repair, Settings, Timeline,
+    Binding, Cache, Camera, Catalog, Checked, CheckedTrack, Cue, Decision, Directed, Direction,
+    DirectionExpression, DirectionFrame, DirectionSlot, Director, IdleFrame, IdlePortrait,
+    IdleTimelines, Installation, Job, Painting, Policy, Portraits, Protocol, Rejection, Repair,
+    Scope, Settings, Timeline, line_dialogue,
 };
-pub(crate) use boundary::{
-    CacheSnapshot, Decision, Directed, Direction, ImageLease, ImageReference, Protocol, Rejection,
-    Scope,
-};
+pub(crate) use boundary::{CacheSnapshot, ImageLease, ImageReference};
 use nekos_inference::types::{CallInput, CallOptions, StructuredRequest};
 
 // Mirrors the Web reader's paragraphs, including JS whitespace, CRLF and
@@ -41,7 +40,7 @@ fn paragraphs(text: &str) -> Vec<String> {
     pages
 }
 
-fn turn_pages(input: &str, narrative: &str) -> (usize, Vec<String>) {
+pub fn turn_pages(input: &str, narrative: &str) -> (usize, Vec<String>) {
     let mut pages = paragraphs(input);
     let input_pages = pages.len();
     pages.extend(paragraphs(narrative));

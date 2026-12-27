@@ -430,6 +430,8 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
                 "edits":[{"p":2,"op":"cut","who":["巧克力","香草"]},{"p":3,"op":"look","who":["香草"]}],
                 "expressions":[
                     {"p":4,"who":"巧克力","target":"smile","phrase":null},
+                    {"p":4,"who":"香草","target":"sad","phrase":"饼干🍪"},
+                    {"p":4,"who":"巧克力","target":"neutral","phrase":"给香草的"},
                     {"p":4,"who":"香草","target":"surprise","phrase":"给香草的"}
                 ]
             }),
@@ -473,15 +475,15 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     assert_eq!(frames[0]["actors"], json!([]));
     assert_eq!(
         frames[2]["actors"][1],
-        json!({"id":"vanilla","x":69,"focus":true,"expression":{"initial":"neutral","after":null}})
+        json!({"id":"vanilla","x":69,"focus":true,"expression":{"initial":"neutral","after":[]}})
     );
     assert_eq!(frames[2]["actors"][0]["focus"], false);
     assert_eq!(
         frames[3]["actors"],
         json!([
-            {"id":"chocola","x":31,"focus":true,"expression":{"initial":"smile","after":null}},
+            {"id":"chocola","x":31,"focus":true,"expression":{"initial":"smile","after":[{"target":"neutral","phrase":"给香草的"}]}},
             {"id":"vanilla","x":69,"focus":true,"expression":{
-                "initial":"neutral","after":{"target":"surprise","phrase":"给香草的"}
+                "initial":"neutral","after":[{"target":"sad","phrase":"饼干🍪"},{"target":"surprise","phrase":"给香草的"}]
             }}
         ])
     );
@@ -531,7 +533,7 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     assert_eq!(frames[0]["camera"], "near");
     assert_eq!(
         frames[0]["actors"][0]["expression"],
-        json!({"initial":"surprise","after":null})
+        json!({"initial":"surprise","after":[]})
     );
     let stages = db
         .stages(&db.attempts(&fork.id).await.unwrap()[0].id)
@@ -542,7 +544,7 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     assert_eq!(data["previous"], json!(["巧克力", "香草"]));
     assert_eq!(
         data["previous_expressions"],
-        json!({"巧克力":"smile","香草":"surprise"})
+        json!({"巧克力":"neutral","香草":"surprise"})
     );
     assert_eq!(data["pages"], json!([[1, "香草：*问*嗯？"]]));
     assert!(!data.to_string().contains("给香草的"));
@@ -628,7 +630,7 @@ async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_fac
     assert_eq!(frames[0]["camera"], "near");
     assert_eq!(
         frames[0]["actors"][0]["expression"],
-        json!({"initial":"surprise","after":null})
+        json!({"initial":"surprise","after":[]})
     );
     let moved = snapshot.adv.get(&moved.turn_id).unwrap();
     assert_eq!(moved.backgrounds().unwrap(), [Some("/adv/shop-day.png")]);
@@ -638,13 +640,13 @@ async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_fac
     assert_eq!(
         frames[0]["actors"][0]["expression"],
         json!({
-            "initial":"surprise","after":{"phrase":"欢迎回来","target":"sad"}
+            "initial":"surprise","after":[{"phrase":"欢迎回来","target":"sad"}]
         })
     );
     let frames = json!(snapshot.adv.get(&switched.turn_id).unwrap().frames());
     assert_eq!(
         frames[0]["actors"][0]["expression"],
-        json!({"initial":"neutral","after":null})
+        json!({"initial":"neutral","after":[]})
     );
 
     let attempts = db.attempts(&id).await.unwrap();

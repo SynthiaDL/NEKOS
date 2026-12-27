@@ -1,17 +1,18 @@
 //! Sparse director decisions are applied once. History stores complete frames, never file paths.
 mod expression;
-use super::{Catalog, CheckedTrack, Error, Timeline, cast::Cast};
+use super::{Catalog, CheckedTrack, Director, Error, Timeline, cast::Cast};
 use crate::components::adv::turn_pages;
 use crate::components::{
     context::{LogicalContext, TurnContext, authority_for_turn_ids},
     writing::CheckedTurnDraft,
 };
+pub use expression::{DirectionExpression, dialogue as line_dialogue};
 use nekos_inference::types::{CallInput, CallOptions, SchemaValue, StructuredRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(super) const KIND: &str = "nekos.adv.direction";
-pub(super) const VERSION: u32 = 2;
+pub(super) const VERSION: u32 = 3;
 pub(crate) const STAGE: &str = "adv_direction";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, strum::VariantArray, PartialEq, Eq)]
@@ -78,7 +79,7 @@ fn schema(cast: &Cast) -> Value {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-enum Camera {
+pub enum Camera {
     Empty,
     Normal,
     Group,
@@ -97,13 +98,64 @@ fn resize_cue(cast: &Cast, before: usize, after: usize) -> Cue {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-enum Cue {
+pub enum Cue {
     Cut,
     Hold,
     Enter,
     Exit,
     Look,
     Lift,
+}
+
+impl Cue {
+    pub fn is_cut(self) -> bool {
+        match self {
+            Self::Cut | Self::Hold => true,
+            Self::Enter | Self::Exit | Self::Look | Self::Lift => false,
+        }
+    }
+
+    pub fn story_motion(self) -> &'static str {
+        if self.is_cut() { "cut" } else { "step" }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectionSlot<'a>(&'a Slot);
+
+impl<'a> DirectionSlot<'a> {
+    pub fn id(&self) -> &'a str {
+        &self.0.id
+    }
+
+    pub fn x(&self) -> u8 {
+        self.0.x
+    }
+
+    pub fn focus(&self) -> bool {
+        self.0.focus
+    }
+
+    pub fn expression(&self) -> Option<DirectionExpression<'a>> {
+        self.0.expression.as_ref().map(DirectionExpression::new)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectionFrame<'a>(&'a Frame);
+
+impl<'a> DirectionFrame<'a> {
+    pub fn camera(&self) -> Camera {
+        self.0.camera
+    }
+
+    pub fn cue(&self) -> Cue {
+        self.0.cue
+    }
+
+    pub fn actors(&self) -> impl ExactSizeIterator<Item = DirectionSlot<'a>> + use<'a> {
+        self.0.actors.iter().map(DirectionSlot)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -304,8 +356,8 @@ impl Record {
                     .iter()
                     .flat_map(|f| &f.actors)
                     .filter_map(|a| a.expression.as_ref())
-                    .filter(|e| e.after.is_some())
-                    .count();
+                    .map(|e| e.after.len())
+                    .sum::<usize>();
                 format!(
                     "立绘入镜 {visible}/{} 页，近景 {close} 页，短语触发表情 {reactions} 次",
                     frames.len()
@@ -322,13 +374,22 @@ impl CheckedTrack {
             Record::Unavailable {} => None,
         }
     }
+
+    pub fn direction_frames(
+        &self,
+    ) -> Option<impl ExactSizeIterator<Item = DirectionFrame<'_>> + '_> {
+        match self.direction.as_ref()? {
+            Record::Directed { frames, .. } => Some(frames.iter().map(DirectionFrame)),
+            Record::Unavailable {} => None,
+        }
+    }
 }
 
 #[derive(Debug)]
-pub(crate) struct Directed(Record);
+pub struct Directed(Record);
 
 impl Directed {
-    pub(crate) fn apply(self, track: &mut CheckedTrack) {
+    pub fn apply(self, track: &mut CheckedTrack) {
         track.direction = Some(self.0);
     }
 }
@@ -414,7 +475,7 @@ impl Timeline {
     }
 }
 
-pub(crate) struct Direction {
+pub struct Direction {
     assets: std::sync::Arc<Catalog>,
     previous: Frame,
     blocking: Blocking,
@@ -424,12 +485,13 @@ pub(crate) struct Direction {
 }
 
 impl Direction {
-    pub(crate) fn prepare(
+    pub fn prepare<C>(
         timeline: &Timeline,
         turn: &TurnContext<'_>,
         draft: &CheckedTurnDraft,
-        instructions: &str,
+        director: &Director<C>,
     ) -> (Self, StructuredRequest) {
+        let instructions = director.instructions();
         let (input_pages, pages) = turn_pages(turn.input, &draft.narrative);
         let viewpoint = turn.context.session.player_character.clone();
         let parent = turn.context.transcript.last().map(|r| &r.turn.id);
@@ -537,10 +599,13 @@ impl Direction {
                 // Only lock the original edits for expression repair if they pass
                 // both structural and semantic validation. Never publish this probe.
                 if let Some(object) = value.as_object_mut() {
-                    object.insert("expressions".into(), json!([]));
+                    let expressions = object.insert("expressions".into(), json!([]));
                     if let Ok(probe) = decode(value) {
                         self.compile_shots(&probe.edits)?;
-                        return Err(DirectionError::Expression(format!("表情格式无效，{error}")));
+                        return Err(DirectionError::Expression(expression::format_error(
+                            expressions.as_ref(),
+                            error,
+                        )));
                     }
                 }
                 return Err(DirectionError::Shot(error.into()));

@@ -1,5 +1,0 @@
-backend = "antigravity"
-model = "gemini-helium-low"
-reasoning_effort = "low"
-instructions = "select.txt"
-schema = "schema.json"

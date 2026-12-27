@@ -63,7 +63,7 @@ test('窗口首轮自带表情，短语只匹配本页实际文字，拒绝署�
   const frame = (expression: unknown) => ({
     camera:'normal', cue:'hold', actors:[{id:'chocola',x:50,focus:true,expression}]
   })
-  const cue = (phrase:string, target = 'surprise') => ({initial:'neutral', after:{phrase,target}})
+  const cue = (phrase:string, target = 'surprise') => ({initial:'neutral', after:[{phrase,target}]})
   const phrases = ['早安', '开门', '给香草的', '到了。', '好呀', '再会']
   const frames = phrases.map(phrase => frame(cue(phrase)))
   const history = (direction: unknown) => historyPage({
@@ -82,9 +82,37 @@ test('窗口首轮自带表情，短语只匹配本页实际文字，拒绝署�
   reject(2, cue('到了。'))
   reject(3, cue('到了。]'))
   reject(4, cue('好好'))
-  for (const value of [null, undefined, {}, {initial:'neutral'}, {initial:'constructor',after:null},
+  for (const value of [null, undefined, {}, {initial:'neutral'}, {initial:'constructor',after:[]},
     cue(''), cue('再会 '), cue('再会','__proto__'), cue('再会','neutral'), {...cue('再会'),track:'hidden'},
-    {initial:'neutral', after:{phrase:'再会',target:'smile',offset:1}}]) reject(5, value)
+    {initial:'neutral', after:[{phrase:'再会',target:'smile',offset:1}]}]) reject(5, value)
+})
+
+test('历史窗口与故事页逐人复核两段表情，允许共用短语和回到页首目标', () => {
+  const first = {phrase:'早安', target:'surprise'}
+  const second = {phrase:'早安呀', target:'neutral'}
+  const history = (after:unknown) => historyPage({
+    before:12, opening:null, openingTime:null, openingBackground:null, assets:{backgrounds:[],portraits:true},
+    turns:[{turn:13,time:'10:00',input:'',body:'巧克力：*说早安*早安呀！',backgrounds:null,direction:[
+      {camera:'normal',cue:'hold',actors:[
+        {id:'chocola',x:30,focus:true,expression:{initial:'neutral',after}},
+        {id:'vanilla',x:70,focus:true,expression:{initial:'smile',after:[first]}}
+      ]}
+    ]}]
+  },13)
+  for (const after of [[], [first], [first,second]]) {
+    const pages = replayPages(history(after))
+    const [page] = readStory({title:'新回合',pages},'https://localhost/').pages
+    assert.deepEqual(page.actors.map(a=>a.expression),[
+      {initial:'neutral',after}, {initial:'smile',after:[first]}
+    ])
+  }
+  for (const invalid of [
+    null, first, [null], [first,null], [first,second,{phrase:'！',target:'smile'}],
+    [first,{...second,target:'surprise'}], [first,{...second,target:'unknown'}],
+    [first,{...second,phrase:'早安'}], [first,{...second,phrase:'安'}],
+    [first,{...second,phrase:'早'}], [first,{...second,phrase:'说早安'}],
+    [first,{...second,offset:3}]
+  ]) assert.throws(()=>history(invalid),TypeError)
 })
 
 const empty = {version: 'first', last: {notice: null}, active: null, session: null,
@@ -211,6 +239,10 @@ test('立绘表情与 Web 读者对署名和短语锚点使用同一跨语言边
     const parsed = sample.origin === 'input' ? inputLine(sample.line) : bodyLine(sample.line)
     assert.equal(parsed.speaker, sample.speaker, sample.line)
     assert.equal(reactionText(parsed), sample.anchor, sample.line)
+    const cue = (phrase: string) => ({initial: 'neutral', after: [{phrase, target: 'smile'}]})
+    const shot = (phrase: string) => ({
+      camera: 'normal', cue: 'hold', actors: [{id: 'vanilla', x: 50, focus: true, expression: cue(phrase)}]
+    })
     const runHistory = (phrase: string) => historyPage({
       before: 0, opening: null, openingTime: null, openingBackground: null,
       assets: {backgrounds: [], portraits: true},
@@ -220,24 +252,21 @@ test('立绘表情与 Web 读者对署名和短语锚点使用同一跨语言边
         body: sample.origin === 'body' ? sample.line : '续。',
         backgrounds: null,
         direction: sample.origin === 'input'
-          ? [
-              {camera: 'normal', cue: 'hold', actors: [{id: 'vanilla', x: 50, focus: true, expression: {initial: 'neutral', after: {phrase, target: 'smile'}}}]},
-              {camera: 'empty', cue: 'cut', actors: []}
-            ]
-          : [{camera: 'normal', cue: 'hold', actors: [{id: 'vanilla', x: 50, focus: true, expression: {initial: 'neutral', after: {phrase, target: 'smile'}}}]}]
+          ? [shot(phrase), {camera: 'empty', cue: 'cut', actors: []}]
+          : [shot(phrase)]
       }]
     }, 1)
     for (const phrase of sample.accept) {
       assert.deepEqual(
-        readExpression({initial: 'neutral', after: {phrase, target: 'smile'}}, parsed),
-        {initial: 'neutral', after: {phrase, target: 'smile'}},
+        readExpression(cue(phrase), parsed),
+        cue(phrase),
         `${sample.line} -> ${phrase}`
       )
       assert(runHistory(phrase).turns.length === 1, `${sample.line} -> ${phrase}`)
     }
     for (const phrase of sample.reject) {
       assert.throws(
-        () => readExpression({initial: 'neutral', after: {phrase, target: 'smile'}}, parsed),
+        () => readExpression(cue(phrase), parsed),
         TypeError,
         `${sample.line} !-> ${phrase}`
       )

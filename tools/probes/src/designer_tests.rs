@@ -2,7 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 
 fn fixture() -> Value {
-    serde_json::from_str(include_str!("../../tests/fixtures/drama-comedy-input.json")).unwrap()
+    serde_json::from_str(include_str!("../../../tests/fixtures/drama-comedy-input.json")).unwrap()
 }
 
 #[test]
@@ -26,7 +26,7 @@ fn escalation_fixture_cannot_inject_a_decision_or_a_retired_task() {
 fn escalation_requires_committed_history_and_an_available_core_npc() {
     let config = nekos::components::planning::config::file::load_drama_config(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../tests/fixtures/config/planning.toml"),
+            .join("../../tests/fixtures/config/planning.toml"),
     )
     .unwrap()
     .unwrap();

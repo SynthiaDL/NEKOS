@@ -1,10 +1,11 @@
-import { reactionText } from './line.ts'
+import { graphemeEnds, reactionText } from './line.ts'
 import { portraits } from './portraits.ts'
 import type { Page } from './story.ts'
 
 // Times are in milliseconds from the first displayed dialogue grapheme.
 // Contacts are short closures relative to their own span's start.
-type Span = { start: number, end: number, strength: number, count: number, contacts: number[] }
+// Each counted letter or number points to its original UTF-16 grapheme end.
+type Span = { start: number, end: number, strength: number, count: number, contacts: number[], ends: number[] }
 
 // Empirical Mandarin pacing constants (milliseconds).
 const INITIAL_LEAD_MS = 70
@@ -64,12 +65,13 @@ const BEND_HARMONICS = [
   { amp: .053, hz: 6.63 },
 ] as const
 
-export function pageSpeech(page: Page, displayed: string) {
-  if (page.origin !== 'body' || !page.speaker || page.silent) return
-  // The saved shot already excludes that turn's viewpoint. page.player is
-  // historical input text, and today's viewpoint may be someone else.
-  const id = portraits.speakerId(page.speaker)
-  if (!id || !page.actors.some(actor => actor.id === id)) return
+export function pageSpeech(page: Page, displayed: string, ends: readonly number[]) {
+  if (!page.origin || !page.speaker || page.silent) return
+  // Only a visible, unambiguous body speaker moves their mouth. An explicitly
+  // signed player or offscreen line can still time the listeners' reactions.
+  const speaker = page.origin === 'body' ? portraits.speakerId(page.speaker) : undefined
+  const id = page.actors.find(actor => actor.id === speaker)?.id
+  if (!id && !page.actors.some(actor => actor.expression?.after.length)) return
 
   const suffix = reactionText(page).trimStart()
   // The dialogue grammar allows a single leading action. Don't voice
@@ -77,19 +79,42 @@ export function pageSpeech(page: Page, displayed: string) {
   if (!suffix || !displayed.endsWith(suffix) || page.text.startsWith('[') ||
       suffix.startsWith('###') || /[*\[\]]/.test(suffix)) return
   const offset = displayed.length - suffix.length
-  const { spans, speech } = plan(suffix)
+  const { spans, speech } = plan(displayed, ends, offset)
   if (speech) return { id, offset, spans, speech }
+}
+
+// Find the last pronounced character inside [start, end). Punctuation alone
+// has no speech deadline. A trailing pause belongs to the following span.
+export function phraseTime(spans: readonly Span[], start: number, end: number) {
+  for (let i = spans.length - 1; i >= 0; i--) {
+    const span = spans[i]
+    for (let k = span.count; k > 0; k--) {
+      const at = span.ends[k - 1]
+      if (at <= start) return
+      if (at <= end) return span.start + (span.end - span.start) * k / span.count
+    }
+  }
 }
 
 // Estimate Mandarin pacing from character counts. A punctuation run takes
 // the longest pause and strongest accent independently.
-export function plan(text: string) {
+export function plan(text: string, ends: readonly number[] = graphemeEnds(text), offset = 0) {
   const spans: Span[] = []
-  const chars = Array.from(text.normalize('NFC'))
-  let count = 0, gap = 0, force = 0, drawl = false
+  const chars: string[] = [], positions: number[] = []
+  for (let i = 1; i < ends.length; i++) {
+    if (ends[i] <= offset) continue
+    const glyph = text.slice(Math.max(ends[i - 1], offset), ends[i])
+    for (const c of glyph.normalize('NFC')) {
+      chars.push(c)
+      positions.push(ends[i])
+    }
+  }
+  let pronounced: number[] = []
+  let gap = 0, force = 0, drawl = false
   let cursor = INITIAL_LEAD_MS
 
   function emit(last: boolean) {
+    const count = pronounced.length
     if (!count) return
     const start = cursor
     const extra = ACCENT_EXTRA_MS[force]
@@ -104,21 +129,21 @@ export function plan(text: string) {
       contacts.push(at)
       at += CONTACT_STEP_BASE_MS + (contacts.length * 181 + count * 47) % CONTACT_STEP_SPREAD_MS
     }
-    spans.push({ start, end: start + duration, strength, count, contacts })
+    spans.push({ start, end: start + duration, strength, count, contacts, ends: pronounced })
     cursor += duration + gap
-    count = 0
+    pronounced = []
   }
 
   for (let i = 0; i < chars.length; i++) {
     const c = chars[i]
     if (/[\p{L}\p{N}]/u.test(c)) {
       if (gap) {
-        if (count) emit(false)
+        if (pronounced.length) emit(false)
         else if (gap >= ELLIPSIS_GAP_THRESHOLD_MS) cursor += LEADING_ELLIPSIS_PAUSE_MS // Leading ellipsis.
         gap = force = 0
         drawl = false
       }
-      count++
+      pronounced.push(positions[i])
       continue
     }
     if (/[.,，]/.test(c) && /\d/.test(chars[i - 1] ?? '') && /\d/.test(chars[i + 1] ?? '')) continue

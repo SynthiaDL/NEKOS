@@ -36,6 +36,7 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 | 理解识别、选角、人物特质、独立关系与人物、剧情分路调度 | [规划、选角与创作](dev/behavior/planning.md) |
 | 理解正文生成、审校返修、重复修正、表达控制与建议选项 | [写作、审校与辅助生成](dev/behavior/writing-and-review.md) |
 | 维护内置 Nekopara 人物指南、原作证据库与专项回归评测 | [人物指南与来源](dev/content/characters.md)、[实验与评估](dev/content/evaluation.md) |
+| 运行离线探测（含 ADV 判景/分镜）、存档只读审计与原作证据校验 | [探测、回放与离线审计](../tools/probes/README.md) · [工具总览](../tools/README.md) |
 | 预览角色立绘、讨论标注、分层试画、生成与选择底稿（离线美术工具） | [立绘工作台与独立预览](../tools/character/README.md) · [工作台决策](../tools/character/DECISIONS.md) |
 | 查看运行时、后端隔离、资源所有权与动态资源校验决策 | [后端隔离](dev/decisions/backend-isolation.md)、[存档租约与资源所有权](dev/decisions/session-and-cli-ownership.md)、[本地动态待机与驱动校验](dev/decisions/emote-idle-assets.md) |
 | 查看规划调度、人物动机、喜剧与待机愿望的机制决策 | [现场与调度](dev/decisions/planning-settlement-and-scheduling.md)、[主动动机与回收切入](dev/decisions/characterization-and-payoff-writer.md)、[喜剧首拍与连续笑点](dev/decisions/comedy-writer-and-running-gag.md)、[待机人物愿望](dev/decisions/character-wish.md) |
@@ -53,7 +54,7 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 | `docs/dev/content/` | 内置内容包（NEKOPARA）人物指南编写规范、通用评估方法与回归场景索引 |
 | `docs/dev/decisions/` | 核心引擎架构与机制的现行决策记录（按主题归口，不收外围工具文档或已退役空壳） |
 | `docs/reference/` | 结构化来源证据库等参考数据（由 `cargo run -p nekos-tools --bin evidence` 校验） |
-| `tools/<tool>/`、`storage-migrate/`、`content/<pack>/` | 独立外围工具的操作手册与自身决策（如 [tools/character/README.md](../tools/character/README.md)、[DECISIONS.md](../tools/character/DECISIONS.md)）及作品专属美术/场景说明，就近随所属目录维护，不塞入 `docs/dev/` |
+| `tools/<tool>/`、`storage-migrate/`、`content/<pack>/` | 独立外围工具的操作手册与自身决策（如 [tools/probes/README.md](../tools/probes/README.md)、[tools/character/README.md](../tools/character/README.md)、[DECISIONS.md](../tools/character/DECISIONS.md)）及作品专属美术/场景说明，就近随所属目录维护，不塞入 `docs/dev/` |
 
 **单一权威源（SSOT）原则**：文档只维护代码里无法直接读出的信息——用户操作流程、配置取舍、系统全貌、架构边界、业务不变量、设计决策与运维警告。凡代码、配置或命令帮助能直接回答的细节，均不抄入 Markdown：
 
@@ -63,7 +64,7 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 - 逐版本历史升级逻辑以 [storage-migrate](../storage-migrate/README.md) 源码与 Git 历史为准；
 - 跨组件世界投影的“应见 / 禁见”边界以 [tests/projection_matrix.rs](../tests/projection_matrix.rs) 为准。
 
-其他辅助入口：实验与审计工具见 [tools/README.md](../tools/README.md)，立绘工作台见 [tools/character/README.md](../tools/character/README.md)，数据库迁移见 [storage-migrate/README.md](../storage-migrate/README.md)，作品包见 [NEKOPARA](../content/nekopara/README.md)，内置场景见 [场景说明](../content/nekopara/scenes/README.md)。
+其他辅助入口：工具总览见 [tools/README.md](../tools/README.md)，探测与审计工具见 [tools/probes/README.md](../tools/probes/README.md)，立绘工作台见 [tools/character/README.md](../tools/character/README.md)，数据库迁移见 [storage-migrate/README.md](../storage-migrate/README.md)，作品包见 [NEKOPARA](../content/nekopara/README.md)，内置场景见 [场景说明](../content/nekopara/scenes/README.md)。
 
 ---
 

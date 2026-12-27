@@ -64,12 +64,11 @@ impl<'a> AdvPipeline<'a> {
             binding.client.as_ref(),
             Protocol::selection(selection, request, binding.repair()),
         )];
-        if let Some(d) = &binding.director {
-            let (task, request) =
-                Direction::prepare(self.timeline, &self.turn, draft, &d.instructions);
+        if let Some(director) = binding.direction() {
+            let (task, request) = Direction::prepare(self.timeline, &self.turn, draft, director);
             queued.push((
-                d.client.as_ref(),
-                Protocol::direction(task, request, &d.repair),
+                director.client().as_ref(),
+                Protocol::direction(task, request, director.repair()),
             ));
         }
         Ok(Some(AdvRun {

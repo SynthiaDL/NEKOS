@@ -124,7 +124,7 @@ flowchart TD
 | [inference/src/](../../inference/src) | 统一推理契约、CLI 后端（`antigravity`/`codex-app-server`/`claude-code`）、两类 `CacheStrategy`、Compaction 状态机、`PrefixGroup`、物理会话所有权与隔离环境 | [模型后端](architecture/backends.md) |
 | [storage/src/](../../storage/src) | SQLite 持久化引擎、分支链读取、乐观并发提交、前台会话锁与非事实表 | [持久化与分支边界](architecture/persistence.md) |
 | [storage-migrate/](../../storage-migrate/README.md) | 离线显式数据库与业务文档升级工具 | [迁移工具说明](../../storage-migrate/README.md) |
-| [tools/](../../tools/README.md) | 离线探测、A/B 回放、`db_audit` 与 `evidence` 校验工具 | [工具说明](../../tools/README.md) |
+| [tools/probes/](../../tools/probes/README.md) / [tools/](../../tools/README.md) | `nekos-tools` 离线探测（含 `adv_probe`）、A/B 回放、`db_audit`、`evidence` 及独立美术工具入口 | [探测与审计](../../tools/probes/README.md) · [工具总览](../../tools/README.md) |
 
 ---
 

@@ -747,7 +747,8 @@ fn direction_upgrade_retains_idle_and_preserves_unavailable_and_tombstone_branch
          INSERT INTO turns(id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time,usage_json)
          VALUES ('root','s',NULL,'r',1,'i','time','[]'),
                 ('left','s','root','l',2,'i','time','[]'),
-                ('right','fork','root','b',2,'i','time','[]');
+                ('right','fork','root','b',2,'i','time','[]'),
+                ('reacting','fork','right','c',3,'i','time','[]');
          INSERT INTO commit_documents VALUES
                 ('left','nekos.adv.direction',1,'{\"status\":\"unavailable\"}'),
                 ('right','nekos.adv.direction',1,NULL);",
@@ -757,16 +758,30 @@ fn direction_upgrade_retains_idle_and_preserves_unavailable_and_tombstone_branch
         [record.to_string()],
     )
     .unwrap();
+    let mut reacting = json!({
+        "status":"directed","viewpoint":"player","input_pages":0,
+        "frames":[{"camera":"normal","cue":"cut","actors":[
+            {"id":"a","x":25,"focus":true,"expression":{"initial":"neutral","after":null}},
+            {"id":"b","x":75,"focus":true,"expression":{"initial":"sad","after":{
+                "phrase":"给你的","target":"smile"
+            }}}
+        ]}]
+    });
+    db.execute(
+        "INSERT INTO commit_documents VALUES('reacting','nekos.adv.direction',2,?1)",
+        [reacting.to_string()],
+    )
+    .unwrap();
     drop(db);
     let audit = nekos_storage_migrate::audit(&path).unwrap();
     assert!(audit.issues.is_empty(), "{:?}", audit.issues);
-    assert_eq!(audit.legacy_records, 3);
+    assert_eq!(audit.legacy_records, 4);
     apply(&path).unwrap();
     let db = Connection::open(&path).unwrap();
     let read = |turn: &str| {
         db.query_row(
             "SELECT payload_json FROM commit_documents
-             WHERE turn_id=?1 AND kind='nekos.adv.direction' AND version=2",
+             WHERE turn_id=?1 AND kind='nekos.adv.direction' AND version=3",
             [turn],
             |row| row.get::<_, Option<String>>(0),
         )
@@ -781,6 +796,10 @@ fn direction_upgrade_retains_idle_and_preserves_unavailable_and_tombstone_branch
     assert_eq!(read("root"), Some(record));
     assert_eq!(read("left"), Some(json!({"status":"unavailable"})));
     assert_eq!(read("right"), None);
+    reacting["frames"][0]["actors"][0]["expression"]["after"] = json!([]);
+    reacting["frames"][0]["actors"][1]["expression"]["after"] =
+        json!([{"phrase":"给你的","target":"smile"}]);
+    assert_eq!(read("reacting"), Some(reacting));
     drop(db);
     apply(&path).unwrap();
     assert_eq!(backup_paths(dir.path()).len(), 1);
@@ -3749,7 +3768,7 @@ fn v14_to_v15_clears_implicit_cross_session_and_rejects_unknown_cache_strategy()
 }
 
 #[test]
-fn cli_rename_expression_rewrites_v2_directions_preserves_caches_and_is_idempotent() {
+fn cli_rename_expression_rewrites_all_targets_preserves_caches_and_is_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rename-expr.sqlite3");
     let db = seed_current(&path);
@@ -3759,8 +3778,8 @@ fn cli_rename_expression_rewrites_v2_directions_preserves_caches_and_is_idempote
                    ('t2','s','r2',2,'input2','time2','[]');
            UPDATE session_last_turns SET last_turn_id='t2' WHERE session_id='s';
            INSERT INTO commit_documents(turn_id,kind,version,payload_json) VALUES
-             ('t1','nekos.adv.direction',2,'{"status":"directed","viewpoint":"player","input_pages":0,"frames":[{"camera":"normal","cue":"cut","actors":[{"id":"a","x":50,"focus":true,"expression":{"initial":"old_one","after":{"phrase":"你好","target":"old_two"}}}]}]}'),
-             ('t2','nekos.adv.direction',2,'{"status":"directed","viewpoint":"player","input_pages":0,"frames":[{"camera":"normal","cue":"hold","actors":[{"id":"a","x":50,"focus":true,"expression":null}]}]}');
+             ('t1','nekos.adv.direction',3,'{"status":"directed","viewpoint":"player","input_pages":0,"frames":[{"camera":"normal","cue":"cut","actors":[{"id":"a","x":50,"focus":true,"expression":{"initial":"old_one","after":[{"phrase":"你好","target":"old_two"},{"phrase":"再见","target":"old_one"}]}}]}]}'),
+             ('t2','nekos.adv.direction',3,'{"status":"directed","viewpoint":"player","input_pages":0,"frames":[{"camera":"normal","cue":"hold","actors":[{"id":"a","x":50,"focus":true,"expression":null}]}]}');
            INSERT INTO backend_prefix_caches VALUES('keep-cache','{"kind":"implicit_anchor","anchor_entry_id":"e1","active_turns":1,"compaction_generation":0,"last_input_tokens":100,"last_used_at":1764640000}');"#,
     )
     .unwrap();
@@ -3815,7 +3834,9 @@ fn cli_rename_expression_rewrites_v2_directions_preserves_caches_and_is_idempote
     .unwrap();
     assert_eq!(
         migrated["frames"][0]["actors"][0]["expression"],
-        serde_json::json!({"initial":"new_one","after":{"phrase":"你好","target":"new_two"}})
+        serde_json::json!({"initial":"new_one","after":[
+            {"phrase":"你好","target":"new_two"},{"phrase":"再见","target":"new_one"}
+        ]})
     );
     // Warm caches unrelated to ADV direction stay intact.
     let cache_count: i64 = db

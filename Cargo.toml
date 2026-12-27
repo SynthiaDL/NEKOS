@@ -65,7 +65,7 @@ nekos-test-fakes = { path = "test-fakes" }
 jsonschema = { version = "0.58", default-features = false }
 tokio-rusqlite = { version = "0.7", features = ["bundled"] }
 nekos-storage-migrate = { path = "storage-migrate" }
-nekos-tools = { path = "tools" }
+nekos-tools = { path = "tools/probes" }
 tokio = { version = "1", features = ["test-util"] }
 
 [profile.release]
@@ -88,6 +88,6 @@ struct_field_names = "allow"
 too_many_lines = "allow"
 
 [workspace]
-members = ["contracts", "storage", "inference", "windows-isolation", "tools", "storage-schema", "storage-migrate", "test-fakes"]
+members = ["contracts", "storage", "inference", "windows-isolation", "tools/probes", "storage-schema", "storage-migrate", "test-fakes"]
 default-members = ["."]
 resolver = "3"

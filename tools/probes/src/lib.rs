@@ -1,4 +1,5 @@
 //! Explicit artifact adapters for the experiment executables.
+pub mod adv;
 pub mod claim_ledger;
 pub mod db_audit;
 pub mod designer;

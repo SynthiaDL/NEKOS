@@ -1,6 +1,6 @@
 # 实验、评估与专项回归场景
 
-实验工具见 [tools/README.md](../../../tools/README.md)，日常游玩场景见 [content/nekopara/scenes/README.md](../../../content/nekopara/scenes/README.md)。实验工具优先复用生产请求构造与校验逻辑；若有意识偏离生产管线，须在工具说明中标明。
+实验工具见 [tools/probes/README.md](../../../tools/probes/README.md)，日常游玩场景见 [content/nekopara/scenes/README.md](../../../content/nekopara/scenes/README.md)。实验工具优先复用生产请求构造与校验逻辑；若有意识偏离生产管线，须在工具说明中标明。
 
 ## 可复现输入与产物归属
 

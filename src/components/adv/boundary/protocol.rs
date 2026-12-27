@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Scope {
+pub enum Scope {
     Selection,
     Direction,
     Expressions,
@@ -24,18 +24,18 @@ enum Task<'a> {
     },
 }
 
-pub(crate) enum Decision {
+pub enum Decision {
     Background(CheckedTrack, Option<String>),
     Foreground(Directed),
 }
 
 #[derive(Debug)]
-pub(crate) struct Rejection {
-    pub(crate) scope: Scope,
-    pub(crate) error: crate::Error,
+pub struct Rejection {
+    pub scope: Scope,
+    pub error: crate::Error,
 }
 
-pub(crate) struct Protocol<'a> {
+pub struct Protocol<'a> {
     task: Task<'a>,
     request: StructuredRequest,
     policy: &'a Repair<Checked>,
@@ -44,7 +44,7 @@ pub(crate) struct Protocol<'a> {
 }
 
 impl<'a> Protocol<'a> {
-    pub(crate) fn selection(
+    pub fn selection(
         selection: Selection<'a>,
         request: StructuredRequest,
         policy: &'a Repair<Checked>,
@@ -58,7 +58,7 @@ impl<'a> Protocol<'a> {
         }
     }
 
-    pub(crate) fn direction(
+    pub fn direction(
         director: Direction,
         request: StructuredRequest,
         policy: &'a Repair<Checked>,
@@ -75,11 +75,11 @@ impl<'a> Protocol<'a> {
         }
     }
 
-    pub(crate) fn is_selection(&self) -> bool {
+    pub fn is_selection(&self) -> bool {
         matches!(self.task, Task::Selection(_))
     }
 
-    pub(crate) fn scope(&self) -> Scope {
+    pub fn scope(&self) -> Scope {
         match &self.task {
             Task::Selection(_) => Scope::Selection,
             Task::Direction {
@@ -92,17 +92,29 @@ impl<'a> Protocol<'a> {
         }
     }
 
-    pub(crate) fn round(&self) -> usize {
+    pub fn round(&self) -> usize {
         self.round
     }
-    pub(crate) fn budget(&self) -> usize {
+    pub fn budget(&self) -> usize {
         self.policy.attempts()
     }
-    pub(crate) fn request(&self) -> &StructuredRequest {
+    pub fn request(&self) -> &StructuredRequest {
         &self.request
     }
 
-    pub(crate) fn accept(&mut self, raw: &Value) -> std::result::Result<Decision, Rejection> {
+    pub fn canonical_output(&self, mut accepted_raw: Value) -> Value {
+        if let Task::Direction {
+            locked_edits: Some(edits),
+            ..
+        } = &self.task
+            && let Some(object) = accepted_raw.as_object_mut()
+        {
+            object.insert("edits".into(), edits.clone());
+        }
+        accepted_raw
+    }
+
+    pub fn accept(&mut self, raw: &Value) -> std::result::Result<Decision, Rejection> {
         let schema = &self.request.schema;
         match &mut self.task {
             Task::Selection(selection) => match selection.accept(raw.clone(), schema) {
@@ -157,7 +169,7 @@ impl<'a> Protocol<'a> {
         }
     }
 
-    pub(crate) fn correct(&mut self, rejected: Value, error: crate::Error) -> crate::Result<()> {
+    pub fn correct(&mut self, rejected: Value, error: crate::Error) -> crate::Result<()> {
         if self.round >= self.budget() {
             let message = match &self.task {
                 Task::Selection(_) => format!("ADV 判景纠错 {} 次后仍未通过", self.round),

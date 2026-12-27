@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { pendingLine, replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
 import { type Position, createPlayback, pageCue } from '../src/cli/repl/web/frontend/adv/playback.ts'
+import type { Direction } from '../src/cli/repl/web/frontend/adv/direction.ts'
 import { pageAction, pageText } from '../src/cli/repl/web/frontend/adv/line.ts'
 import { mouthAt, plan } from '../src/cli/repl/web/frontend/adv/speech.ts'
 import { syncBackgrounds, prepareIdle, prepareStage, releaseImages, renderStage, type StageImages } from '../src/cli/repl/web/frontend/adv/stage.ts'
@@ -835,18 +836,18 @@ test('生成中的回复只预览第一段，署名和动作与提交后相同�
   }
 })
 
-test('同镜两人按字素进度换脸，补全、回退、重播、书签和溢出都只提交当前目标', t => {
+test('同镜两人按正文和发言进度换脸，补全、回退、重播、书签和溢出都只提交当前目标', t => {
   const {element} = fakeStage(t)
-  const change = {initial:'neutral',after:{phrase:'给香草的',target:'surprise'}}
+  const change = {initial:'neutral',after:[{phrase:'给香草的',target:'surprise'}]}
   const rows = replayPages({turns:[{turn:6,input:'',body:'巧克力：*给香草的*👩‍🍳给香草的呀！\n[门响。]',
     direction:[
       {camera:'normal',cue:'hold',actors:[
-        {id:'chocola',x:30,focus:true,expression:{initial:'smile',after:null}},
+        {id:'chocola',x:30,focus:true,expression:{initial:'smile',after:[]}},
         {id:'vanilla',x:70,focus:true,expression:change}
       ]},
       {camera:'normal',cue:'hold',actors:[
-        {id:'chocola',x:30,focus:true,expression:{initial:'neutral',after:null}},
-        {id:'vanilla',x:70,focus:true,expression:{initial:'surprise',after:null}}
+        {id:'chocola',x:30,focus:true,expression:{initial:'neutral',after:[]}},
+        {id:'vanilla',x:70,focus:true,expression:{initial:'surprise',after:[]}}
       ]}
     ]
   }]})
@@ -856,6 +857,7 @@ test('同镜两人按字素进度换脸，补全、回退、重播、书签和�
   t.mock.method(performance,'now',()=>0)
   const sent: Parameters<IdleStage['expression']>[] = []
   const animation: IdleStage = {
+    canPresent() {return true},
     actor(_id,img) {return img}, expression(...args) {sent.push(args)},
     mouth() {return true}, silence() {},
     prepare() {}, sync() {}, prune() {}, wake() {}, destroy() {}
@@ -880,17 +882,24 @@ test('同镜两人按字素进度换脸，补全、回退、重播、书签和�
   assert.equal(words.firstChild.text,'（给香草的）👩‍🍳给香草的呀')
   const after = reader.bookmark()
   reader.advance()
+  assert.deepEqual(sent.splice(0),[])
+  tick(3000)
   assert.deepEqual(sent.splice(0),[['vanilla','surprise',false]])
   reader.advance()
-  assert.deepEqual(sent.splice(0),[['chocola','neutral',false],['vanilla','surprise',false]])
+  assert.deepEqual(sent.splice(0),[['vanilla','surprise',true],['chocola','neutral',false],['vanilla','surprise',false]])
   reader.back()
-  assert.deepEqual(sent.splice(0),settled)
+  assert.deepEqual(sent.splice(0),[['chocola','neutral',true],...settled])
   reader.replay()
   assert.deepEqual(sent.splice(0),initial)
   reader.advance()
-  assert.deepEqual(sent.splice(0),[['vanilla','surprise',false]])
+  assert.deepEqual(sent.splice(0),[])
+  surface.speed = ()=>'instant'
   reader.start(0,before)
+  assert.equal(words.firstChild.text,'（给香草的）👩‍🍳给香草')
   assert.deepEqual(sent.splice(0),initial)
+  tick(20)
+  assert.deepEqual(sent.splice(0),[['vanilla','surprise',false]])
+  surface.speed = ()=>'normal'
   reader.start(0,after)
   assert.deepEqual(sent.splice(0),settled)
   reader.start(0,{...before,id:pages[1].id,furthest:pages[1].id},true)
@@ -901,28 +910,34 @@ test('同镜两人按字素进度换脸，补全、回退、重播、书签和�
   words.scrollHeight = 120
   tick(47)
   assert.equal(words.firstChild.text,'（给香草的）👩‍🍳给香草的呀！')
-  assert.deepEqual(sent.splice(0),[...initial,['vanilla','surprise',false]])
+  assert.deepEqual(sent.splice(0),initial)
+  tick(3000)
+  assert.deepEqual(sent.splice(0),[['vanilla','surprise',false]])
   words.scrollHeight = 80
   surface.speed = ()=>'instant'
   reader.replay()
-  assert.deepEqual(sent.splice(0),settled)
+  assert.deepEqual(sent.splice(0),initial)
+  tick(3000)
+  assert.deepEqual(sent.splice(0),[['vanilla','surprise',false]])
   reader.destroy()
 })
 
 const spokenLine = '这盘刚烤好的饼干是送给你的。'
-function speechReader(t: TestContext) {
-  const {element} = fakeStage(t)
-  const shot = {camera:'normal', cue:'hold', actors:[
+function speechPages() {
+  const shot: Direction = {camera:'normal', cue:'hold', actors:[
     {id:'chocola', x:30, focus:false, expression:null},
-    {id:'vanilla', x:70, focus:true, expression:{initial:'neutral',after:null}}
-  ]} as const
+    {id:'vanilla', x:70, focus:true, expression:{initial:'neutral',after:[]}}
+  ]}
   const first = '巧克力：*点头*' + spokenLine
   const other = '香草：*笑*嗯。'
   const rows = replayPages({turns:[
     {turn:1, input:'', body:[first,first,other].join('\n'), direction:[shot,{...shot,cue:'look'},shot]},
     {turn:2, input:'', body:first, direction:[shot]}
   ]})
-  const {pages} = readStory({title:'口型',pages:rows},base)
+  return readStory({title:'口型',pages:rows},base).pages
+}
+function speechReader(t: TestContext, pages = speechPages()) {
+  const {element} = fakeStage(t)
   let now = 0, frame: FrameRequestCallback | undefined
   t.mock.method(performance,'now',()=>now)
   globalThis.requestAnimationFrame = callback => {
@@ -933,8 +948,11 @@ function speechReader(t: TestContext) {
   globalThis.cancelAnimationFrame = () => { frame = undefined }
   const state = {ready:true, paused:false, idlePaused:false, canEnd:true, reduced:false, ended:false, auto:false}
   const samples: [string, number][] = []
+  const faces: Parameters<IdleStage['expression']>[] = []
+  let syncs = 0
   const animation: IdleStage = {
-    actor(_id,img) {return img}, expression() {}, prepare() {}, sync() {}, prune() {}, wake() {}, destroy() {},
+    canPresent() {return state.ready && !state.reduced},
+    actor(_id,img) {return img}, expression(...args) {faces.push(args)}, prepare() {}, sync() {syncs++}, prune() {}, wake() {}, destroy() {},
     mouth(id,value) {samples.push([id,value]); return state.ready},
     silence() {samples.push(['closed',0])}
   }
@@ -955,8 +973,294 @@ function speechReader(t: TestContext) {
     now += ms
     callback?.(now)
   }
-  return {reader, surface, state, words, samples, step, elapse(ms: number) {now += ms}, pending:()=>!!frame}
+  return {reader, surface, state, words, samples, faces, step, elapse(ms: number) {now += ms}, pending:()=>frame, syncs:()=>syncs}
 }
+
+function reactionPage(text: string, first: string, last: string, final = 'smile'): Page {
+  const actors = [
+    {...actor('chocola',30), expression:{initial:'surprise', after:[
+      {phrase:first, target:'sad'}, {phrase:last, target:final}
+    ]}},
+    {...actor('vanilla',70), expression:{initial:'neutral',after:[{phrase:first,target:'surprise'}]}}
+  ]
+  const row = {...page('react',actors), origin:'body', text, speaker:'巧克力'}
+  return readStory({title:'演出',pages:[row]},base).pages[0]
+}
+
+test('瞬显保留页首和两次变化，组合字素同词独立计时，暂停冻结，末字与收口同帧', t => {
+  const row = reactionPage('e\u0301甲乙丙丁，嗯','e','嗯')
+  const {reader, faces, samples, step, state, pending} = speechReader(t,[row])
+  const {spans:[first], speech} = plan(row.text)
+  const deadline = Math.ceil(first.start + (first.end - first.start) / first.count)
+  reader.start(0)
+  const initial = [['chocola','surprise',true],['vanilla','neutral',true]]
+  assert.deepEqual(faces.splice(0),initial)
+  step(deadline - 1)
+  assert.deepEqual(faces,[])
+  step(1)
+  assert.deepEqual(faces.splice(0),[['vanilla','surprise',false]])
+  state.paused = true
+  reader.wake()
+  step(15000)
+  state.paused = false
+  reader.wake()
+  step(599 - deadline)
+  assert.deepEqual(faces,[])
+  step(1)
+  assert.deepEqual(faces.splice(0),[['chocola','sad',false]])
+  step(speech - 601)
+  assert.deepEqual(faces,[])
+  step(1)
+  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  assert.deepEqual(samples.at(-1),['closed',0])
+  assert(!pending())
+  reader.replay()
+  assert.deepEqual(faces.splice(0),initial)
+  const oldFrame = pending()!
+  reader.replay()
+  assert.deepEqual(faces.splice(0),initial)
+  oldFrame(150000)
+  assert.deepEqual(faces,[])
+  step(speech)
+  assert.deepEqual(faces.splice(0),[['chocola','smile',false],['vanilla','surprise',false]])
+  reader.destroy()
+})
+
+test('过密目标只留已到期的最后一项，合并后回到原表情时不重播', t => {
+  const text = '甲乙丙丁戊己庚辛'
+  const rows = [reactionPage(text,'甲','乙'), {...reactionPage(text,'甲','乙','surprise'),id:'same'}]
+  const {reader, faces, step} = speechReader(t,rows)
+  reader.start(0)
+  faces.length = 0
+  step(350)
+  assert.deepEqual(faces.splice(0),[['vanilla','surprise',false]])
+  step(249)
+  assert.deepEqual(faces,[])
+  step(1)
+  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  reader.start(1)
+  faces.length = 0
+  step(600)
+  assert.deepEqual(faces,[['vanilla','surprise',false]])
+  reader.destroy()
+})
+
+test('末字收口后仍等待短语完整显示，下一页继承相同目标不占间隔', t => {
+  const text = '啊' + ' '.repeat(20) + '！'
+  const first = {...actor('chocola',50),expression:{initial:'neutral',after:[{phrase:text,target:'surprise'}]}}
+  const rows:Page[] = [{...page('slow',[first]),origin:'body',speaker:'巧克力',text},
+    reactionPage('甲乙丙丁戊己庚辛','甲','辛')]
+  const {reader, surface, faces, samples, step, words} = speechReader(t,rows)
+  surface.speed = ()=>'slow'
+  reader.start(0)
+  step(82)
+  step(plan(text).speech)
+  assert.deepEqual(samples.at(-1),['closed',0])
+  assert.deepEqual(faces.splice(0),[['chocola','neutral',true]])
+  assert(!words.firstChild.text.endsWith('！'))
+  step(2000)
+  assert.deepEqual(faces.splice(0),[['chocola','surprise',false]])
+  surface.speed = ()=>'instant'
+  reader.advance()
+  faces.length = 0
+  step(350)
+  assert.deepEqual(faces,[['chocola','sad',false],['vanilla','surprise',false]])
+  reader.destroy()
+})
+
+test('玩家回复即时展示并只驱动听者，手动跨页、回看、结束和销毁不留下排队目标', t => {
+  const {reader, surface, faces, samples, step, state, pending} = speechReader(t,[page('start',[])])
+  reader.start(0)
+  surface.speed = ()=>'slow'
+  const reply = {...reactionPage('甲乙丙丁戊己庚辛','甲','辛'),origin:'input',turn:2}
+  reader.append([reply,{...page('next',[]),turn:2}],'reply')
+  assert(reader.bookmark().complete)
+  faces.length = 0
+  step(600)
+  assert.deepEqual(faces.splice(0),[['chocola','sad',false],['vanilla','surprise',false]])
+  reader.advance()
+  assert.equal(reader.current(),'next')
+  assert.deepEqual(faces.splice(0),[['chocola','smile',true],['vanilla','surprise',true]])
+  step(8000)
+  assert.deepEqual(faces,[])
+  reader.back()
+  assert.deepEqual(faces.splice(0),[['chocola','smile',true],['vanilla','surprise',true]])
+  reader.append([{...reply,id:'end',turn:3}],'reply')
+  faces.length = 0
+  state.canEnd = false
+  reader.advance()
+  assert(!state.ended)
+  assert.deepEqual(faces,[])
+  state.canEnd = true
+  reader.advance()
+  assert(state.ended)
+  assert.deepEqual(faces.splice(0),[['chocola','smile',true],['vanilla','surprise',true]])
+  step(9000)
+  assert.deepEqual(faces,[])
+  reader.replay()
+  reader.advance()
+  reader.destroy()
+  assert(!pending())
+  assert.deepEqual(samples,[])
+})
+
+test('镜外发言只等可见听者最后一次过渡，静态降级与减少动态不延长阅读', t => {
+  const line = {...reactionPage('今天来帮忙的是谁呢','今天','谁呢'),speaker:'店员'}
+  const {reader, state, faces, samples, step} = speechReader(t,[line,page('next',[])])
+  const {speech} = plan(line.text)
+  const wait = 1400 + 72 * line.text.length
+  assert(wait < speech)
+  reader.start(0)
+  reader.setAuto(true)
+  step(800)
+  step(wait - 800)
+  assert.equal(reader.current(),'react')
+  step(speech - wait)
+  assert.deepEqual(faces.at(-1),['chocola','smile',false])
+  step(599)
+  assert.equal(reader.current(),'react')
+  step(1)
+  assert.equal(reader.current(),'next')
+  assert.deepEqual(samples,[])
+  for (const reduced of [false,true]) {
+    state.ready = reduced
+    state.reduced = reduced
+    reader.start(0)
+    reader.setAuto(true)
+    step(wait)
+    assert.equal(reader.current(),'next')
+  }
+  reader.destroy()
+})
+
+test('旁白只等文字，标点可立即触发，读完后继续处理间隔内的反应', t => {
+  const line = {...reactionPage('……雨停了','……','停了'),speaker:null}
+  const {reader, surface, faces, step, samples, pending} = speechReader(t,[line])
+  surface.speed = ()=>'slow'
+  reader.start(0)
+  faces.length = 0
+  step(82)
+  assert.deepEqual(faces,[])
+  step(82)
+  assert.deepEqual(faces.splice(0),[['vanilla','surprise',false]])
+  reader.advance()
+  assert(reader.bookmark().complete)
+  step(600 - 164)
+  assert.deepEqual(faces,[['chocola','smile',false]])
+  assert.deepEqual(samples,[])
+  assert(!pending())
+  reader.destroy()
+})
+
+test('手动停留在已完成页满间隔后翻页或结束不再重复定格，暂停期间不计入过渡时钟', t => {
+  const line = {...reactionPage('……雨停了','……','停了'),speaker:null}
+  const {reader, state, faces, step, elapse, pending, syncs} = speechReader(t,[line,page('next',[])])
+
+  // Elapsing >= 600ms unpaused after rAF stops settles the actor without redundant restore=true.
+  reader.start(0)
+  faces.length = 0
+  step(600)
+  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  assert(!pending())
+  const syncsBefore = syncs()
+  elapse(600)
+  reader.advance()
+  assert.equal(reader.current(),'next')
+  assert.deepEqual(faces,[])
+  assert.equal(syncs(), syncsBefore + 1)
+
+  // Leaving immediately (< 600ms unpaused) still settles with restore=true.
+  reader.start(0)
+  faces.length = 0
+  step(600)
+  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  assert(!pending())
+  elapse(599)
+  reader.advance()
+  assert.equal(reader.current(),'next')
+  assert.deepEqual(faces.splice(0),[['chocola','smile',true]])
+
+  // Pausing while < 600ms, waiting 5000ms while paused, unpausing and immediately advancing still settles.
+  reader.start(0)
+  faces.length = 0
+  step(600)
+  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  assert(!pending())
+  elapse(200)
+  state.paused = true
+  reader.wake()
+  elapse(5000)
+  state.paused = false
+  reader.wake()
+  reader.advance()
+  assert.equal(reader.current(),'next')
+  assert.deepEqual(faces.splice(0),[['chocola','smile',true]])
+
+  // Unpaused time before pause plus unpaused time after resume accumulates accurately without leaking pause time.
+  reader.start(0)
+  faces.length = 0
+  step(600)
+  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  assert(!pending())
+  elapse(200)
+  state.paused = true
+  reader.wake()
+  elapse(5000)
+  state.paused = false
+  reader.wake()
+  step(16)
+  assert(!pending())
+  elapse(384)
+  reader.advance()
+  assert.equal(reader.current(),'next')
+  assert.deepEqual(faces,[])
+
+  // Waking after idle >= 600ms (e.g. toggling auto) flushes the idle expression clock before scheduling.
+  reader.start(0)
+  faces.length = 0
+  step(600)
+  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  assert(!pending())
+  elapse(600)
+  reader.setAuto(true)
+  reader.wake()
+  step(16)
+  reader.advance()
+  assert.equal(reader.current(),'next')
+  assert.deepEqual(faces,[])
+
+  // Deferred reply landing after a long pause does not flush paused time before leaving the old page.
+  reader.start(0)
+  faces.length = 0
+  step(600)
+  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  assert(!pending())
+  elapse(200)
+  state.paused = true
+  reader.wake()
+  reader.append([{...page('reply-end',[]),origin:'input',turn:2}],'reply')
+  elapse(5000)
+  state.paused = false
+  reader.wake()
+  assert.equal(reader.current(),'reply-end')
+  assert.deepEqual(faces.splice(0),[['chocola','smile',true]])
+  reader.destroy()
+
+  // Final page onEnd() also flushes unpaused idle time before leave().
+  const ending = speechReader(t,[line])
+  ending.reader.start(0)
+  ending.faces.length = 0
+  ending.step(600)
+  assert.deepEqual(ending.faces.splice(0),[['chocola','smile',false]])
+  assert(!ending.pending())
+  const endSyncs = ending.syncs()
+  ending.elapse(600)
+  ending.reader.advance()
+  assert.equal(ending.state.ended, true)
+  assert.deepEqual(ending.faces,[])
+  assert.equal(ending.syncs(), endSyncs)
+  ending.reader.destroy()
+})
 
 test('瞬显后继续开合，同人连页从零起算，抢话、结束和销毁立即收口', t => {
   const {reader, samples, step, state, pending} = speechReader(t)
@@ -1239,6 +1543,7 @@ test('阅读暂停与待机暂停相互独立，未传入 idlePaused 时回退�
   const attached: ((() => boolean) | undefined)[] = []
   let idleWakes = 0
   const animation: IdleStage = {
+    canPresent() {return true},
     actor(_id, img) { return img },
     mouth() {return false}, silence() {},
     expression() {}, prepare() {}, sync() {}, prune() {},
@@ -1366,6 +1671,7 @@ test('installPortraits 严格校验待机下界，拒绝非整数、越界或过
 test('只预热四页内第一组新角色，跳页后更新，不给已在场的人重复预热', () => {
   const seen:string[][]=[]
   const animation: IdleStage = {
+    canPresent() {return true},
     prepare(ids) { seen.push([...ids]) }, actor(_id,img) {return img},
     mouth() {return false}, silence() {},
     sync() {}, prune() {}, wake() {}, destroy() {}, expression() {}
@@ -1389,6 +1695,7 @@ test('renderStage 与 prepareStage 兼容待机图层包装，复用内层图片
   let pruneCalls = 0
 
   const mockIdle: IdleStage = {
+    canPresent() {return true},
     mouth() {return false}, silence() {},
     actor(id, img, exiting) {
       actorCalls.push([id, img, exiting])

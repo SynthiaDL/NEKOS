@@ -153,6 +153,14 @@
   },
   {
     "origin": "body",
+    "line": "香草：*望向🌥️*Cafe\u0301🌥️。",
+    "speaker": "香草",
+    "anchor": "Cafe\u0301🌥️。",
+    "accept": ["e\u0301", "🌥️", "Cafe", "🌥"],
+    "reject": ["é", "Café", "望向🌥️"]
+  },
+  {
+    "origin": "body",
     "line": "好好好呀",
     "speaker": null,
     "anchor": "好好好呀",

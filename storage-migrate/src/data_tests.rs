@@ -107,7 +107,7 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
             &crate::ExpressionRenames::none(),
         )
     };
-    let mut current = json!({
+    let legacy = json!({
         "status":"directed","viewpoint":"player","input_pages":0,
         "frames":[{"camera":"normal","cue":"cut","actors":[
             {"id":"a","x":30,"focus":true,"expression":{"initial":"smile","after":null}},
@@ -116,58 +116,116 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
             }}}
         ]}]
     });
+    let mut current = legacy.clone();
+    current["frames"][0]["actors"][0]["expression"]["after"] = json!([]);
+    current["frames"][0]["actors"][1]["expression"]["after"] =
+        json!([{"phrase":"给你的","target":"surprise_2"}]);
     assert_eq!(
-        inspect(2, &current).unwrap(),
-        (2, current.to_string(), false)
+        inspect(2, &legacy).unwrap(),
+        (3, current.to_string(), false)
+    );
+    assert_eq!(
+        inspect(3, &current).unwrap(),
+        (3, current.to_string(), false)
     );
     assert!(
-        inspect(1, &current)
+        inspect(1, &legacy)
             .unwrap_err()
             .to_string()
             .contains("legacy expression")
     );
     assert!(
-        inspect(3, &current)
+        inspect(2, &current)
+            .unwrap_err()
+            .to_string()
+            .contains("legacy triggered expression")
+    );
+    assert!(
+        inspect(3, &legacy)
+            .unwrap_err()
+            .to_string()
+            .contains("triggered expression list")
+    );
+    assert!(
+        inspect(4, &current)
             .unwrap_err()
             .to_string()
             .contains("version")
+    );
+    let after = &mut current["frames"][0]["actors"][1]["expression"]["after"];
+    after
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"phrase":"收好","target":"neutral"}));
+    assert_eq!(
+        inspect(3, &current).unwrap(),
+        (3, current.to_string(), false)
     );
     for (expression, cause) in [
         (Value::Null, "mixed idle"),
         (json!({"initial":"smile"}), "initial expression"),
         (
-            json!({"initial":"../smile","after":null}),
+            json!({"initial":"../smile","after":[]}),
             "initial expression",
         ),
         (
-            json!({"initial":"smile","after":null,"extra":1}),
+            json!({"initial":"smile","after":[],"extra":1}),
             "initial expression",
         ),
         (
-            json!({"initial":"smile","after":{"phrase":"你","target":"smile"}}),
+            json!({"initial":"smile","after":{"phrase":"你","target":"neutral"}}),
+            "triggered expression list",
+        ),
+        (
+            json!({"initial":"smile","after":[{"phrase":"你","target":"smile"}]}),
             "triggered expression",
         ),
         (
-            json!({"initial":"smile","after":{"phrase":"你 ","target":"neutral"}}),
+            json!({"initial":"smile","after":[{"phrase":"你 ","target":"neutral"}]}),
             "triggered expression",
         ),
         (
-            json!({"initial":"smile","after":{"phrase":"\u{feff}你","target":"neutral"}}),
+            json!({"initial":"smile","after":[{"phrase":"\u{feff}你","target":"neutral"}]}),
             "triggered expression",
         ),
         (
-            json!({"initial":"smile","after":{"phrase":"你","target":"!"}}),
+            json!({"initial":"smile","after":[{"phrase":"你","target":"!"}]}),
             "triggered expression",
+        ),
+        (
+            json!({"initial":"smile","after":[
+                {"phrase":"你","target":"neutral"},{"phrase":"他","target":"neutral"}
+            ]}),
+            "triggered expression at item 2",
+        ),
+        (
+            json!({"initial":"smile","after":[
+                {"phrase":"你","target":"neutral"},{"phrase":"你","target":"smile"}
+            ]}),
+            "triggered expression at item 2",
+        ),
+        (
+            json!({"initial":"smile","after":[
+                {"phrase":"你","target":"neutral"},{"phrase":"他","target":"smile","time":1}
+            ]}),
+            "triggered expression at item 2",
+        ),
+        (
+            json!({"initial":"smile","after":[
+                {"phrase":"你","target":"neutral"},{"phrase":"他","target":"smile"},
+                {"phrase":"我","target":"sad"}
+            ]}),
+            "too many triggered expressions",
         ),
     ] {
         current["frames"][0]["actors"][1]["expression"] = expression;
-        let err = inspect(2, &current).unwrap_err();
+        let err = inspect(3, &current).unwrap_err();
         assert!(err.to_string().contains(cause), "{err}");
     }
     let slot = current["frames"][0]["actors"][1].as_object_mut().unwrap();
     assert!(slot.remove("expression").is_some());
     assert!(
-        inspect(2, &current)
+        inspect(3, &current)
             .unwrap_err()
             .to_string()
             .contains("slot")
@@ -192,11 +250,9 @@ fn expression_renames_validate_bijectivity_and_rewrite_initial_and_triggered_tar
         );
     }
 
-    let renames = crate::ExpressionRenames::parse_pairs(vec![
-        "old_a=new_a".into(),
-        "old_b=new_b".into(),
-    ])
-    .unwrap();
+    let renames =
+        crate::ExpressionRenames::parse_pairs(vec!["old_a=new_a".into(), "old_b=new_b".into()])
+            .unwrap();
     let doc = json!({
         "status":"directed","viewpoint":"player","input_pages":0,
         "frames":[{"camera":"normal","cue":"cut","actors":[
@@ -216,13 +272,16 @@ fn expression_renames_validate_bijectivity_and_rewrite_initial_and_triggered_tar
         &renames,
     )
     .unwrap();
-    assert_eq!(ver, 2);
+    assert_eq!(ver, 3);
     assert!(!reset);
     let parsed: Value = serde_json::from_str(&converted).unwrap();
-    assert_eq!(parsed["frames"][0]["actors"][0]["expression"]["initial"], "new_a");
     assert_eq!(
-        parsed["frames"][0]["actors"][1]["expression"]["after"]["target"],
-        "new_b"
+        parsed["frames"][0]["actors"][0]["expression"]["initial"],
+        "new_a"
+    );
+    assert_eq!(
+        parsed["frames"][0]["actors"][1]["expression"]["after"],
+        json!([{"phrase":"给你的","target":"new_b"}])
     );
 
     // Renaming into a target that already matches the other side of a reaction is rejected.
@@ -247,6 +306,27 @@ fn expression_renames_validate_bijectivity_and_rewrite_initial_and_triggered_tar
         .unwrap_err()
         .to_string()
         .contains("triggered expression")
+    );
+
+    let mut colliding = colliding;
+    colliding["frames"][0]["actors"][0]["expression"] = json!({
+        "initial":"neutral","after":[
+            {"phrase":"给你的","target":"old_b"},{"phrase":"收好","target":"new_b"}
+        ]
+    });
+    assert!(
+        document_payload(
+            "nekos.adv.direction",
+            3,
+            &colliding.to_string(),
+            Some(1),
+            &|_| None,
+            None,
+            &renames,
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("triggered expression at item 2")
     );
 }
 

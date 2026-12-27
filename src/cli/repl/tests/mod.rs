@@ -4030,6 +4030,7 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
                             "edits": [{"p": 1, "op": "cut", "who": ["香草", "巧克力"]}],
                             "expressions": [
                                 {"p": 1, "who": "香草", "target": "smile", "phrase": null},
+                                {"p": 1, "who": "巧克力", "target": "smile", "phrase": "欢迎回来"},
                                 {"p": 1, "who": "巧克力", "target": "surprise", "phrase": "给巧克力的"}
                             ]
                         })
@@ -4143,7 +4144,7 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
     let adv_turn1 = render_cmd(&executor.execute(Command::parse(":debug adv").unwrap()).await);
     assert!(
         adv_turn1.contains("[ADV 演出]")
-            && adv_turn1.contains("立绘入镜 1/1 页，近景 0 页，短语触发表情 1 次"),
+            && adv_turn1.contains("立绘入镜 1/1 页，近景 0 页，短语触发表情 2 次"),
         "{adv_turn1}"
     );
     let adv_turn1_json = render_cmd(
@@ -4154,7 +4155,10 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
     let parsed: serde_json::Value = serde_json::from_str(&adv_turn1_json).unwrap();
     assert_eq!(
         parsed["track"]["direction"]["frames"][0]["actors"][1]["expression"],
-        serde_json::json!({"initial": "neutral", "after": {"phrase": "给巧克力的", "target": "surprise"}})
+        serde_json::json!({"initial": "neutral", "after": [
+            {"phrase": "欢迎回来", "target": "smile"},
+            {"phrase": "给巧克力的", "target": "surprise"}
+        ]})
     );
     let attempt_turn1 = render_cmd(
         &executor
@@ -4162,7 +4166,7 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
             .await,
     );
     assert!(
-        attempt_turn1.contains("[ADV 演出]") && attempt_turn1.contains("短语触发表情 1 次"),
+        attempt_turn1.contains("[ADV 演出]") && attempt_turn1.contains("短语触发表情 2 次"),
         "{attempt_turn1}"
     );
     assert!(
@@ -4185,7 +4189,7 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
     );
     assert!(
         attempt_turn2.contains("local:adv_expression_validation")
-            && attempt_turn2.contains("第 1 页表情短语不存在或不唯一")
+            && attempt_turn2.contains("第 1 页表情短语不存在或不唯一（香草，第 1 项）")
             && attempt_turn2.contains("[ADV 演出]")
             && attempt_turn2.contains("短语触发表情 1 次"),
         "{attempt_turn2}"
@@ -4217,6 +4221,7 @@ impl nekos_inference::types::StructuredClient for WebModel {
                     "edits":[{"p":p,"op":"cut","who":["香草","巧克力"]}],
                     "expressions":[
                         {"p":p,"who":"香草","target":"closed_smile","phrase":null},
+                        {"p":p,"who":"巧克力","target":"smile","phrase":"欢迎回来"},
                         {"p":p,"who":"巧克力","target":"surprise","phrase":"给巧克力的"}
                     ]
                 })

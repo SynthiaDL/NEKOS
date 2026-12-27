@@ -12,10 +12,13 @@ use crate::components::{
     persistence,
 };
 pub use cast::{IdleFrame, IdlePortrait, IdleTimelines, Installation, Portraits};
-pub(crate) use direction::{Directed, Direction};
+pub use direction::{
+    Camera, Cue, Directed, Direction, DirectionExpression, DirectionFrame, DirectionSlot,
+    line_dialogue,
+};
 use nekos_contracts::{persistence::Document, state::Unchecked};
 use nekos_inference::types::SchemaValue;
-pub(crate) use protocol::{Decision, Protocol, Rejection, Scope};
+pub use protocol::{Decision, Protocol, Rejection, Scope};
 pub(super) use scenery::expanded_schema;
 pub use scenery::{Cache, Job, Painting, Policy};
 pub(crate) use scenery::{CacheSnapshot, ImageLease, ImageReference};
@@ -76,10 +79,10 @@ impl Repair {
 }
 
 impl Repair<Checked> {
-    pub(crate) fn attempts(&self) -> usize {
+    pub fn attempts(&self) -> usize {
         self.attempts.get()
     }
-    pub(crate) fn instruction(&self) -> &str {
+    pub fn instruction(&self) -> &str {
         &self.instruction
     }
 }
@@ -105,11 +108,38 @@ pub struct Binding<C> {
 }
 
 #[derive(Clone)]
-pub(crate) struct Director<C> {
+pub struct Director<C> {
     pub(crate) client: C,
     pub(crate) portraits: std::sync::Arc<Portraits>,
     pub(crate) instructions: String,
     pub(crate) repair: Repair<Checked>,
+}
+
+impl<C> Director<C> {
+    pub fn client(&self) -> &C {
+        &self.client
+    }
+
+    pub fn repair(&self) -> &Repair<Checked> {
+        &self.repair
+    }
+
+    pub fn portraits(&self) -> &std::sync::Arc<Portraits> {
+        &self.portraits
+    }
+
+    pub(super) fn instructions(&self) -> &str {
+        &self.instructions
+    }
+}
+
+fn check_instructions(instructions: String, field: &str) -> Result<String> {
+    if instructions.trim().is_empty() {
+        return Err(Error::InvalidConfiguration(format!(
+            "{field} must not be blank"
+        )));
+    }
+    Ok(instructions)
 }
 
 impl Settings {
@@ -127,14 +157,10 @@ impl Settings {
         self
     }
     pub fn bind<C>(self, client: C) -> Result<Binding<C>> {
-        if self.instructions.trim().is_empty() {
-            return Err(Error::InvalidConfiguration(
-                "adv.instructions_file must not be blank".into(),
-            ));
-        }
+        let instructions = check_instructions(self.instructions, "adv.instructions_file")?;
         Ok(Binding {
             settings: Settings {
-                instructions: self.instructions,
+                instructions,
                 repair: self.repair,
                 painting: self.painting,
                 _state: Checked,
@@ -154,11 +180,7 @@ impl<C> Binding<C> {
         repair: Repair<Checked>,
         portraits: std::sync::Arc<Portraits>,
     ) -> Result<Self> {
-        if instructions.trim().is_empty() {
-            return Err(Error::InvalidConfiguration(
-                "adv.direction.instructions_file must not be blank".into(),
-            ));
-        }
+        let instructions = check_instructions(instructions, "adv.direction.instructions_file")?;
         self.director = Some(Director {
             client,
             portraits,
@@ -169,6 +191,27 @@ impl<C> Binding<C> {
     }
     pub fn painting(&self) -> Option<&std::sync::Arc<Painting<Checked>>> {
         self.settings.painting.as_ref()
+    }
+    pub fn direction(&self) -> Option<&Director<C>> {
+        self.director.as_ref()
+    }
+    pub fn with_instructions(mut self, instructions: String) -> Result<Self> {
+        self.settings.instructions = check_instructions(instructions, "adv.instructions_file")?;
+        Ok(self)
+    }
+    pub fn with_direction_instructions(mut self, instructions: String) -> Result<Self> {
+        let instructions = check_instructions(instructions, "adv.direction.instructions_file")?;
+        let director = self
+            .director
+            .as_mut()
+            .ok_or_else(|| Error::InvalidConfiguration("adv.direction is disabled".into()))?;
+        director.instructions = instructions;
+        Ok(self)
+    }
+    #[must_use]
+    pub fn without_direction(mut self) -> Self {
+        self.director = None;
+        self
     }
     pub fn prepare_images(
         mut self,
@@ -193,7 +236,7 @@ impl<C> Binding<C> {
     ) -> Option<&nekos_inference::backends::codex_app_server::images::ImageClient> {
         self.image_client.as_deref()
     }
-    pub(crate) fn repair(&self) -> &Repair<Checked> {
+    pub fn repair(&self) -> &Repair<Checked> {
         &self.settings.repair
     }
     pub(super) fn instructions(&self) -> &str {
@@ -318,7 +361,7 @@ impl Track {
 }
 
 impl Selection<'_> {
-    pub(crate) fn accept(
+    pub fn accept(
         &self,
         value: serde_json::Value,
         schema: &serde_json::Value,
@@ -545,7 +588,7 @@ impl Timeline {
             UNLISTED
         })
     }
-    pub(crate) fn insert(&mut self, id: String, track: CheckedTrack) {
+    pub fn insert(&mut self, id: String, track: CheckedTrack) {
         self.remember_direction(&track);
         if let Some(extension) = &track.extension {
             self.registry.add(extension);

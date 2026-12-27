@@ -989,7 +989,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
    attach(_art:HTMLElement,paused:()=>boolean=()=>false){
     checkIdlePaused=paused;
     return {actor(_id:string,img:HTMLImageElement){return img},expression(){},mouth(){return false},silence(){},
-     prepare(){},sync(){},prune(){},wake(){wakes++},destroy(){}};
+     canPresent(){return false},prepare(){},sync(){},prune(){},wake(){wakes++},destroy(){}};
    }
   };
   const mounted=reader.mountReplay(root,{before:0,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[
@@ -1111,7 +1111,12 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await page.locator('#debug-more > summary').click();
  await page.getByRole('button',{name:'演出原文',exact:true}).click();
  await until(c=>c.element('raw').textContent.includes('shop-day')&&c.element('raw').textContent.includes('vanilla')&&!c.element('details').hidden);
- assert(await web.evaluate(c=>['closed_smile','surprise','给巧克力的'].every(token=>c.element('raw').textContent.includes(token))))
+ const finalActors = await web.evaluate(c=>JSON.parse(c.element('raw').textContent).track.direction.frames.at(-1).actors)
+ assert.equal(finalActors[0].expression.initial,'closed_smile')
+ assert.deepEqual(finalActors[1].expression.after,[
+  {phrase:'欢迎回来',target:'smile'},
+  {phrase:'给巧克力的',target:'surprise'}
+ ])
  await until(c=>!c.draft.disabled);
  const original=await web.evaluate(async c=>(await c.state()).session!.id);
  await poll(()=>page.evaluate(count=>performance.getEntriesByType('resource').filter(r=>r.name.includes('/api/adv/actors/')||/\/adv\/[^/]+\.png$/.test(r.name)).length>=count,expectedImages.length))

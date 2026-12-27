@@ -1174,6 +1174,7 @@ dependencies = [
  "nekos-inference",
  "nekos-storage",
  "nekos-storage-schema",
+ "png",
  "rusqlite",
  "schemars",
  "serde",

@@ -238,8 +238,8 @@ fn changing_speaker_never_selects_an_actor_and_old_reaction_targets_expire() {
     t.previous.actors[0].focus = false;
     let frames = accept(&t, json!([{"p":2,"op":"lift","who":["巧克力"]}])).unwrap();
     let all = json!([
-        {"id":"chocola","x":31,"focus":true,"expression":{"initial":"neutral","after":null}},
-        {"id":"vanilla","x":69,"focus":true,"expression":{"initial":"neutral","after":null}}
+        {"id":"chocola","x":31,"focus":true,"expression":{"initial":"neutral","after":[]}},
+        {"id":"vanilla","x":69,"focus":true,"expression":{"initial":"neutral","after":[]}}
     ]);
     for page in [0, 2, 3] {
         assert_eq!(frames[page]["actors"], all);
@@ -529,13 +529,13 @@ fn expressions_follow_continuously_visible_actors_across_reblocking_only() {
         ]
     });
     let frames = decide(&t, response).unwrap();
-    let held = |target: &str| json!({"initial":target,"after":null});
+    let held = |target: &str| json!({"initial":target,"after":[]});
     let face = |i: usize, slot: usize| &frames[i]["actors"][slot]["expression"];
     assert_eq!(frames[1]["cue"], "hold");
     assert_eq!(face(1, 0), &held("smile"));
     assert_eq!(
         face(1, 1),
-        &json!({"initial":"neutral","after":{"phrase":"给香草的","target":"surprise"}})
+        &json!({"initial":"neutral","after":[{"phrase":"给香草的","target":"surprise"}]})
     );
     assert_eq!(face(2, 0), &held("neutral"));
     assert_eq!(frames[2]["actors"][1]["id"], "chocola");
@@ -546,6 +546,131 @@ fn expressions_follow_continuously_visible_actors_across_reblocking_only() {
     assert_eq!(face(4, 1), &held("surprise"));
     assert_eq!(face(5, 0), &held("sad"));
     assert_eq!(face(5, 1), &held("surprise"));
+}
+
+#[test]
+fn interleaved_reactions_keep_each_actors_order_and_inherit_the_last_target() {
+    let scene = task(&["水无月时雨：*看向香草*要走了？我也去！"]);
+    let answer = json!({
+        "edits":[{"p":1,"op":"cut","who":["时雨","香草"]}],
+        "expressions":[
+            {"p":1,"who":"时雨","target":"surprise","phrase":null},
+            {"p":1,"who":"香草","target":"surprise","phrase":"要走了"},
+            {"p":1,"who":"水无月时雨","target":"sad","phrase":"要走了"},
+            {"p":1,"who":"时雨","target":"surprise","phrase":"我也去"},
+            {"p":1,"who":"香草","target":"smile","phrase":"也去"}
+        ]
+    });
+    let Directed(record) = scene.accept(answer, &schema(&scene.assets.cast)).unwrap();
+    assert!(record.summary().contains("短语触发表情 4 次"));
+    let saved = json!(record);
+    assert_eq!(
+        saved["frames"][0]["actors"][0]["expression"],
+        json!({
+            "initial":"surprise","after":[
+                {"phrase":"要走了","target":"sad"},
+                {"phrase":"我也去","target":"surprise"}
+            ]
+        })
+    );
+    assert_eq!(
+        saved["frames"][0]["actors"][1]["expression"],
+        json!({
+            "initial":"neutral","after":[
+                {"phrase":"要走了","target":"surprise"},
+                {"phrase":"也去","target":"smile"}
+            ]
+        })
+    );
+    let restored: Record = serde_json::from_value(saved).unwrap();
+    restored.check(&scene.assets.cast, 0, &scene.pages).unwrap();
+    let Record::Directed { mut frames, .. } = restored else {
+        panic!()
+    };
+    let mut next = task(&["时雨：*点头*嗯！"]);
+    next.previous = frames.pop().unwrap();
+    assert_eq!(
+        next.payload()["previous_expressions"],
+        json!({"时雨":"surprise","香草":"smile"})
+    );
+    let frames = accept(&next, json!([])).unwrap();
+    for (slot, target) in ["surprise", "smile"].into_iter().enumerate() {
+        assert_eq!(
+            frames[0]["actors"][slot]["expression"],
+            json!({"initial":target,"after":[]})
+        );
+    }
+}
+
+#[test]
+fn no_ops_are_folded_against_the_preceding_effective_target() {
+    let scene = task(&[
+        "香草：*接过*先拿着，再打开。",
+        "香草：*摇头*嗯，好吧。",
+        "香草：*点头*好。",
+    ]);
+    let answer = json!({
+        "edits":[{"p":1,"op":"cut","who":["香草"]}],
+        "expressions":[
+            {"p":1,"who":"香草","target":"smile","phrase":null},
+            {"p":1,"who":"香草","target":"smile","phrase":"先拿着"},
+            {"p":1,"who":"香草","target":"surprise","phrase":"再打开"},
+            {"p":2,"who":"香草","target":"neutral","phrase":"嗯"},
+            {"p":2,"who":"香草","target":"neutral","phrase":"好吧"}
+        ]
+    });
+    let Directed(record) = scene.accept(answer, &schema(&scene.assets.cast)).unwrap();
+    assert!(record.summary().contains("短语触发表情 2 次"));
+    let frames = &json!(record)["frames"];
+    assert_eq!(
+        frames[0]["actors"][0]["expression"],
+        json!({"initial":"smile","after":[{"phrase":"再打开","target":"surprise"}]})
+    );
+    assert_eq!(
+        frames[1]["actors"][0]["expression"],
+        json!({"initial":"surprise","after":[{"phrase":"嗯","target":"neutral"}]})
+    );
+    assert_eq!(
+        frames[2]["actors"][0]["expression"],
+        json!({"initial":"neutral","after":[]})
+    );
+}
+
+#[test]
+fn raw_quotas_and_anchor_order_apply_across_aliases_even_to_no_ops() {
+    let scene = task(&["水无月时雨：*微笑*哥哥回来了。"]);
+    for (phrases, reason) in [
+        (vec![Some("哥哥"), None], "页首"),
+        (vec![Some("哥哥"), Some("哥哥")], "重复"),
+        (vec![Some("哥哥回"), Some("回")], "重复"),
+        (vec![Some("来了"), Some("哥哥")], "逆序"),
+        (vec![Some("哥哥"), Some("回"), Some("来了")], "超过两项"),
+        (
+            vec![None, Some("哥哥"), Some("回"), Some("来了")],
+            "超过两项",
+        ),
+    ] {
+        let count = phrases.len();
+        let mut decisions = vec![];
+        for (i, phrase) in phrases.into_iter().enumerate() {
+            let who = if i + 1 == count {
+                "水无月时雨"
+            } else {
+                "时雨"
+            };
+            decisions.push(json!({"p":1,"who":who,"target":"neutral","phrase":phrase}));
+        }
+        let answer = json!({
+            "edits":[{"p":1,"op":"cut","who":["时雨"]}],
+            "expressions":decisions
+        });
+        let Err(DirectionError::Expression(message)) = decide(&scene, answer) else {
+            panic!("expected an expression error for {reason}")
+        };
+        for detail in ["第 1 页", "水无月时雨", &format!("第 {count} 项"), reason] {
+            assert!(message.contains(detail), "{message}");
+        }
+    }
 }
 
 #[test]
@@ -584,6 +709,11 @@ fn invalid_expression_batch_requires_repair_of_expressions_only() {
             decide(&scene(), malformed),
             Err(DirectionError::Expression(_))
         ));
+    }
+    let malformed = json!({"edits":[cut],"expressions":[next,{"p":1,"who":"枫","target":"sad"}]});
+    let error = decide(&scene(), malformed).unwrap_err().to_string();
+    for detail in ["第 1 页", "枫", "第 2 项", "phrase"] {
+        assert!(error.contains(detail), "{error}");
     }
 }
 
@@ -673,7 +803,7 @@ fn expressions_resolve_actor_aliases_and_reject_alias_duplicates() {
     assert_eq!(frames[0]["actors"][0]["id"], "shigure");
     assert_eq!(
         frames[0]["actors"][0]["expression"],
-        json!({"initial":"smile","after":null})
+        json!({"initial":"smile","after":[]})
     );
 
     let error = decide(
@@ -774,8 +904,10 @@ fn shared_cross_language_anchor_fixture_matches_rust_boundary() {
 fn persisted_expressions_require_explicit_fields_and_valid_page_text() {
     let record = json!({"status":"directed","viewpoint":"嘉祥","input_pages":0,
         "frames":[{"actors":[
-            {"id":"vanilla","x":31,"focus":true,"expression":{"initial":"neutral","after":{"target":"smile","phrase":"收下"}}},
-            {"id":"chocola","x":69,"focus":true,"expression":{"initial":"sad","after":null}}
+            {"id":"vanilla","x":31,"focus":true,"expression":{"initial":"neutral","after":[
+                {"target":"smile","phrase":"收下"},{"target":"neutral","phrase":"吧"}
+            ]}},
+            {"id":"chocola","x":69,"focus":true,"expression":{"initial":"sad","after":[]}}
         ],"cue":"cut","camera":"normal"}]});
     let check = |v: Value| {
         serde_json::from_value::<Record>(v).is_ok_and(|r| {
@@ -786,9 +918,24 @@ fn persisted_expressions_require_explicit_fields_and_valid_page_text() {
     assert!(check(record.clone()));
     for (field, bad) in [
         ("initial", json!("unknown")),
-        ("after/phrase", json!("低头")),
-        ("after/target", json!("unknown")),
-        ("after/target", json!("neutral")),
+        ("after", Value::Null),
+        ("after", json!({"target":"smile","phrase":"收下"})),
+        ("after/0/phrase", json!("低头")),
+        ("after/0/target", json!("unknown")),
+        ("after/0/target", json!("neutral")),
+        ("after/1/phrase", json!("收")),
+        ("after/1/phrase", json!("下")),
+        ("after/1/phrase", json!("不在原文")),
+        ("after/1/target", json!("unknown")),
+        ("after/1/target", json!("smile")),
+        (
+            "after",
+            json!([
+                {"target":"smile","phrase":"收下"},
+                {"target":"neutral","phrase":"吧"},
+                {"target":"sad","phrase":"。"}
+            ]),
+        ),
     ] {
         let mut v = record.clone();
         *v.pointer_mut(&format!("/frames/0/actors/0/expression/{field}"))
@@ -855,4 +1002,286 @@ fn payload_projects_expression_overrides_by_actor_name_and_excludes_viewpoint() 
         scene.payload()["expressions"]["overrides"],
         json!({"枫": {"sad": "枫的克制失落"}})
     );
+}
+
+#[test]
+fn direction_frames_expose_typed_read_only_views_and_cue_motion() {
+    for (cue, cut, motion) in [
+        (Cue::Cut, true, "cut"),
+        (Cue::Hold, true, "cut"),
+        (Cue::Enter, false, "step"),
+        (Cue::Exit, false, "step"),
+        (Cue::Look, false, "step"),
+        (Cue::Lift, false, "step"),
+    ] {
+        assert_eq!(cue.is_cut(), cut);
+        assert_eq!(cue.story_motion(), motion);
+    }
+
+    let timeline = Timeline::new(catalog());
+    let mut track = first_page(&timeline, "living-dawn", "shop-day", json!([])).unwrap();
+    assert!(track.direction_frames().is_none());
+
+    let unavailable: Record = serde_json::from_value(json!({"status":"unavailable"})).unwrap();
+    track.direction = Some(unavailable);
+    assert!(track.direction_frames().is_none());
+
+    let scene = task(&[
+        "[巧克力站在柜台旁。]",
+        "巧克力：*招手*欢迎光临，这边坐。",
+        "[香草也走过来了。]",
+    ]);
+    let answer = json!({
+        "edits": [
+            {"p": 1, "op": "near", "who": ["巧克力"]},
+            {"p": 2, "op": "lift", "who": ["巧克力"]},
+            {"p": 3, "op": "in", "who": ["香草"]}
+        ],
+        "expressions": [
+            {"p": 1, "who": "巧克力", "target": "smile", "phrase": null},
+            {"p": 2, "who": "巧克力", "target": "surprise", "phrase": "这边坐"}
+        ]
+    });
+    let directed = scene.accept(answer, &schema(&scene.assets.cast)).unwrap();
+    directed.apply(&mut track);
+
+    let frames: Vec<_> = track.direction_frames().unwrap().collect();
+    assert_eq!(frames.len(), 3);
+
+    assert_eq!(frames[0].camera(), Camera::Near);
+    assert_eq!(frames[0].cue(), Cue::Cut);
+    let first_actors: Vec<_> = frames[0].actors().collect();
+    assert_eq!(first_actors.len(), 1);
+    assert_eq!(first_actors[0].id(), "chocola");
+    assert_eq!(first_actors[0].x(), 50);
+    assert!(first_actors[0].focus());
+    let expr0 = first_actors[0].expression().unwrap();
+    assert_eq!(expr0.initial(), "smile");
+    assert_eq!(
+        serde_json::to_value(expr0).unwrap(),
+        json!({"initial": "smile", "after": []})
+    );
+
+    assert_eq!(frames[1].camera(), Camera::Near);
+    assert_eq!(frames[1].cue(), Cue::Lift);
+    let expr1 = frames[1].actors().next().unwrap().expression().unwrap();
+    assert_eq!(expr1.initial(), "smile");
+    assert_eq!(
+        serde_json::to_value(expr1).unwrap(),
+        json!({"initial": "smile", "after": [{"phrase": "这边坐", "target": "surprise"}]})
+    );
+
+    assert_eq!(frames[2].camera(), Camera::Normal);
+    assert_eq!(frames[2].cue(), Cue::Cut);
+    let third_ids: Vec<_> = frames[2].actors().map(|s| s.id()).collect();
+    assert_eq!(third_ids, ["chocola", "vanilla"]);
+
+    let legacy_idle: Record = serde_json::from_value(json!({
+        "status": "directed",
+        "viewpoint": "嘉祥",
+        "input_pages": 0,
+        "frames": [{
+            "actors": [{"id": "vanilla", "x": 50, "focus": true, "expression": null}],
+            "camera": "normal",
+            "cue": "hold"
+        }]
+    }))
+    .unwrap();
+    track.direction = Some(legacy_idle);
+    let legacy_frame = track.direction_frames().unwrap().next().unwrap();
+    assert_eq!(legacy_frame.camera(), Camera::Normal);
+    assert_eq!(legacy_frame.cue(), Cue::Hold);
+    assert!(legacy_frame.actors().next().unwrap().expression().is_none());
+}
+
+#[test]
+fn protocol_canonical_output_restores_locked_edits_after_expression_repair() {
+    use super::super::{Decision, Protocol, Repair, Scope};
+    use std::num::NonZeroUsize;
+
+    let repair = Repair::new(NonZeroUsize::new(2).unwrap(), "修正输出".into())
+        .check()
+        .unwrap();
+
+    // Direction passing on the first round leaves the accepted output unchanged.
+    let make_protocol = |scene: Direction| {
+        let req = StructuredRequest {
+            name: STAGE.into(),
+            instructions: "direct".into(),
+            logical_context: None,
+            input: CallInput::Text(scene.payload().to_string()),
+            schema: schema(&scene.assets.cast),
+            options: CallOptions::default(),
+        };
+        Protocol::direction(scene, req, &repair)
+    };
+    let mut direct_pass = make_protocol(task(&["[巧克力挥了挥手。]"]));
+    let clean = json!({
+        "edits": [{"p": 1, "op": "cut", "who": ["巧克力"]}],
+        "expressions": [{"p": 1, "who": "巧克力", "target": "smile", "phrase": null}]
+    });
+    assert!(matches!(
+        direct_pass.accept(&clean),
+        Ok(Decision::Foreground(_))
+    ));
+    assert_eq!(direct_pass.canonical_output(clean.clone()), clean);
+
+    // Direction entering expression repair locks edits and restores them in canonical_output.
+    let mut protocol = make_protocol(task(&["巧克力：*微笑*欢迎光临。"]));
+    let locked_edits = json!([{"p": 1, "op": "near", "who": ["巧克力"]}]);
+    let bad_expr = json!({
+        "edits": locked_edits,
+        "expressions": [{"p": 1, "who": "巧克力", "target": "nonexistent", "phrase": null}]
+    });
+    let rejection = protocol.accept(&bad_expr).err().unwrap();
+    assert_eq!(rejection.scope, Scope::Expressions);
+    protocol.correct(bad_expr, rejection.error).unwrap();
+
+    let repaired = json!({
+        "edits": [],
+        "expressions": [{"p": 1, "who": "巧克力", "target": "smile", "phrase": null}]
+    });
+    assert!(matches!(
+        protocol.accept(&repaired),
+        Ok(Decision::Foreground(_))
+    ));
+    let canonical = protocol.canonical_output(repaired);
+    assert_eq!(
+        canonical,
+        json!({
+            "edits": [{"p": 1, "op": "near", "who": ["巧克力"]}],
+            "expressions": [{"p": 1, "who": "巧克力", "target": "smile", "phrase": null}]
+        })
+    );
+
+    // The canonical output replays cleanly through a fresh Protocol::direction.
+    let mut replay = make_protocol(task(&["巧克力：*微笑*欢迎光临。"]));
+    assert!(matches!(
+        replay.accept(&canonical),
+        Ok(Decision::Foreground(_))
+    ));
+}
+
+#[test]
+fn binding_direction_exposes_director_and_validates_blank_instructions() {
+    use super::super::{Installation, Portraits, Repair, Settings};
+    use crate::components::{context::StoryContext, writing::TurnDraft};
+    use nekos_contracts::persistence::Session;
+    use std::num::NonZeroUsize;
+
+    let repair = Repair::new(NonZeroUsize::MIN, "修正输出".into())
+        .check()
+        .unwrap();
+    let assets = catalog();
+
+    let dir = tempfile::tempdir().unwrap();
+    let layout = serde_json::to_value(assets.portrait_layout()).unwrap();
+    let width = u32::try_from(layout["canvas"]["width"].as_u64().unwrap()).unwrap();
+    let height = u32::try_from(layout["canvas"]["height"].as_u64().unwrap()).unwrap();
+    let (w, h) = (
+        usize::try_from(width).unwrap(),
+        usize::try_from(height).unwrap(),
+    );
+    let mut png_bytes = Vec::new();
+    {
+        let mut pixels = vec![0u8; w * h * 4];
+        let interior = (w + 1) * 4;
+        pixels[interior..interior + 4].copy_from_slice(&[255, 255, 255, 255]);
+        let mut encoder = png::Encoder::new(&mut png_bytes, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&pixels).unwrap();
+    }
+    for actor in &assets.cast.actors {
+        std::fs::write(dir.path().join(format!("{}.png", actor.id)), &png_bytes).unwrap();
+    }
+    let portraits = std::sync::Arc::new(
+        Portraits::read(&assets, dir.path(), Installation::Required)
+            .unwrap()
+            .unwrap(),
+    );
+
+    let blank_bind = Settings::new("   \n".into(), repair.clone())
+        .bind("sel-client")
+        .err()
+        .unwrap();
+    assert!(
+        blank_bind
+            .to_string()
+            .contains("adv.instructions_file must not be blank")
+    );
+
+    let binding = Settings::new("select".into(), repair.clone())
+        .bind("sel-client")
+        .unwrap();
+    assert!(binding.direction().is_none());
+
+    let blank_update = binding
+        .clone()
+        .with_instructions("  ".into())
+        .err()
+        .unwrap();
+    assert!(
+        blank_update
+            .to_string()
+            .contains("adv.instructions_file must not be blank")
+    );
+
+    let blank_dir = binding
+        .clone()
+        .with_direction(
+            "dir-client",
+            "\t ".into(),
+            repair.clone(),
+            portraits.clone(),
+        )
+        .err()
+        .unwrap();
+    assert!(
+        blank_dir
+            .to_string()
+            .contains("adv.direction.instructions_file must not be blank")
+    );
+
+    let binding = binding
+        .with_direction("dir-client", "direct".into(), repair, portraits.clone())
+        .unwrap();
+    let blank_dir_update = binding
+        .clone()
+        .with_direction_instructions("".into())
+        .err()
+        .unwrap();
+    assert!(
+        blank_dir_update
+            .to_string()
+            .contains("adv.direction.instructions_file must not be blank")
+    );
+
+    let director = binding.direction().unwrap();
+    assert_eq!(*director.client(), "dir-client");
+    assert_eq!(director.repair().attempts(), 1);
+    assert!(std::sync::Arc::ptr_eq(director.portraits(), &portraits));
+
+    let story = StoryContext {
+        session: Session {
+            id: "s1".into(),
+            player_character: "嘉祥".into(),
+            scene_id: Some("opening".into()),
+            fork_origin: None,
+            last_turn_id: None,
+            context_revision: 0,
+        },
+        current_time: "2026-10-01T08:00:00Z".into(),
+        scene_context: String::new(),
+        transcript: Vec::new(),
+    };
+    let turn = TurnContext::new(&story, "早安", "req-1", "att-1");
+    let draft = TurnDraft::new(1, "[巧克力挥了挥手。]".into())
+        .check("嘉祥")
+        .unwrap();
+    let timeline = Timeline::new(assets);
+    let (_task, request) = Direction::prepare(&timeline, &turn, &draft, director);
+    assert_eq!(request.name, STAGE);
+    assert_eq!(request.instructions, "direct");
 }

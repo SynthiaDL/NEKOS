@@ -17,16 +17,25 @@ export function readExpression(value: unknown, line: Line) {
   requireFrame(value && typeof value === 'object' && 'initial' in value && 'after' in value &&
     Object.keys(value).length === 2)
   const initial = expressionId(value.initial)
-  const { after } = value
-  if (after === null) return { initial, after }
-  requireFrame(after && typeof after === 'object' && 'phrase' in after && 'target' in after &&
-    Object.keys(after).length === 2)
-  const { phrase } = after
+  requireFrame(Array.isArray(value.after) && value.after.length <= 2)
+  const after: { phrase: string, target: string }[] = []
+  if (!value.after.length) return { initial, after }
   const text = reactionText(line)
-  requireFrame(typeof phrase === 'string' && phrase && phrase.trim() === phrase && after.target !== initial)
-  const at = text.indexOf(phrase)
-  requireFrame(at >= 0 && at === text.lastIndexOf(phrase))
-  return { initial, after: { phrase, target: expressionId(after.target) } }
+  let end = 0
+  for (const item of value.after as unknown[]) {
+    requireFrame(item && typeof item === 'object' && 'phrase' in item && 'target' in item &&
+      Object.keys(item).length === 2)
+    const { phrase } = item
+    const target = expressionId(item.target)
+    requireFrame(target !== (after.at(-1)?.target ?? initial))
+    requireFrame(typeof phrase === 'string' && phrase && phrase.trim() === phrase && !/\p{Cs}/u.test(phrase))
+    // Count overlapping occurrences too. Different phrases may overlap if their ends advance.
+    const at = text.indexOf(phrase)
+    requireFrame(at >= 0 && at === text.lastIndexOf(phrase) && at + phrase.length > end)
+    end = at + phrase.length
+    after.push({ phrase, target })
+  }
+  return { initial, after }
 }
 
 export function framing(camera: unknown, cue: unknown, cast: Cast) {

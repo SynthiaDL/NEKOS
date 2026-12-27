@@ -44,7 +44,7 @@ Antigravity 的单条 ACP 消息有独立于模型上下文窗口的传输预算
   1. **实测水位触发**：上次实测 `last_input_tokens >= compaction_limit`；
   2. **空闲缓存 TTL 过期触发**：后端经验空闲缓存 TTL 到期时趁缓存已冷主动压缩，避免下次带冷全量前缀重试；
   3. **快速游玩大跳变保护**：结合增量字节估算 `last_input_tokens + delta_bytes / 3`，在快节奏推进或间歇任务积压多轮时提前防护单步跃过上限。
-  离线审计工具 [tools/src/db_audit.rs](../../../tools/src/db_audit.rs) 共享同一常量执行 `delta_bytes / 3` 漂移校准检查，及时发现实际分词比例偏离估算的情况。
+  离线审计工具 [tools/probes/src/db_audit.rs](../../../tools/probes/src/db_audit.rs) 共享同一常量执行 `delta_bytes / 3` 漂移校准检查，及时发现实际分词比例偏离估算的情况。
 - **泛化 `PrefixGroup` 统一预热与扇出**（详见 [inference/src/prefix_group.rs](../../../inference/src/prefix_group.rs)）：按后端、模型、缓存身份、`prefix_scope`、压缩策略、固定前缀、指令与 `outputSchema` 去重，为 `ExplicitCrossSession`（Codex `app-server` 与 Antigravity `agy acp` 的 `IncrementalFork` 基线会话）提供单写预热与并发多读扇出；`SingleSessionOnly` 透明走直连路径。
 
 ### Codex `IncrementalFork` 共享基线与设计取舍
@@ -56,7 +56,7 @@ Antigravity 的单条 ACP 消息有独立于模型上下文窗口的传输预算
 - **为何按 `outputSchema` 分组维护独立基线**：上游切换 `outputSchema` 会打断前缀缓存，但非连续性审校与连续性审校拥有不同的业务输出契约（是否暴露 `elapsed_minutes`）。将 schema 指纹纳入基线键既守住业务边界，又让同 schema 任务（如 `AuditWire` 家族含 `verification` 的语义映射；`ContinuityAuditWire` 家族）自动共享热基线。
 - **并发、取消与预热**：前台通过 `PrefixGroup` 去重，同组仅同步一次。组内基线同步触发上下文硬上限时，后续预热与前台请求取得同一次超限诊断。组内调用与普通调用共用上下文能力校验，直连组使用建组时取得的存档租约。多个 fork 可同时在途，各自取得子线程 ID 即可开始推理。推进、重建或归档前收齐该父线程在途应答。子线程推理失败仅影响该审校，创建应答不确定则隔离旧基线。基线同步与各次 fork 均记录实测输入 token 并执行统一上下文阈值检测（基线同步超限时，按失败结算预热用量与诊断并失效基线；fork 自身超限保留干净基线）。回合提交后可后台预热去重后的前缀组，使下轮初稿落地后直接 fork。Codex 在 fork 或 resume 时明确报告对应线程丢失，会用逻辑历史重建一次。每次成功同步基线的模型用量单独记入只读预热尝试，包括前台首次创建和增量同步。复用同一基线的审校只记录各自的 fork 调用。
 - **从开局增量同步与按策略压缩**：开局基线只同步固定场景，每条已提交回合独立追加；启用压缩策略时在触发 Compaction 后按保留尾窗重建，确保后续 fork 只能看到获准的历史。
-- **冷建与压缩审计**：每次阶段记录一并落盘 `cache_strategy`、`prefix_cache_key` 与 `compacted` 标记。离线审计 [tools/src/db_audit.rs](../../../tools/src/db_audit.rs) 按键定位上一次同步并排除计划内 `compacted = true` 重建，仅对异常重复冷建报警，同时汇总各后端缓存策略、复用率与 `delta_bytes / 3` 估算漂移。[审计工具](../../../tools/README.md)
+- **冷建与压缩审计**：每次阶段记录一并落盘 `cache_strategy`、`prefix_cache_key` 与 `compacted` 标记。离线审计 [tools/probes/src/db_audit.rs](../../../tools/probes/src/db_audit.rs) 按键定位上一次同步并排除计划内 `compacted = true` 重建，仅对异常重复冷建报警，同时汇总各后端缓存策略、复用率与 `delta_bytes / 3` 估算漂移。[审计工具](../../../tools/probes/README.md)
 
 ## 各后端关键协议约定
 

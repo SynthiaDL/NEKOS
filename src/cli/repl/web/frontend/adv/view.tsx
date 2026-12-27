@@ -429,7 +429,7 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
   })
   try {
     if (options.images) player.syncBackgrounds(options.images.state)
-    if (options.initialReply && pages[index].origin === 'input') player.goTo(index)
+    if (options.initialReply && pages[index].origin === 'input') player.goTo(index, 'reply')
     else player.start(index, options.bookmark, options.initialSettled)
     observer.observe(words)
     observer.observe(art)

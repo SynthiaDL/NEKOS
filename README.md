@@ -46,7 +46,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
 
-其他模块入口：离线数据库迁移工具见 [storage-migrate/README.md](storage-migrate/README.md)，离线实验与审计工具见 [tools/README.md](tools/README.md)，内置场景见 [content/nekopara/scenes/README.md](content/nekopara/scenes/README.md)。本地实验与 agent 会话笔记放在 `worklog/`（不进入 Git）。
+其他模块入口：离线数据库迁移工具见 [storage-migrate/README.md](storage-migrate/README.md)，离线实验与审计工具见 [tools/probes/README.md](tools/probes/README.md)（工具总览见 [tools/README.md](tools/README.md)），内置场景见 [content/nekopara/scenes/README.md](content/nekopara/scenes/README.md)。本地实验与 agent 会话笔记放在 `worklog/`（不进入 Git）。
 
 ---
 

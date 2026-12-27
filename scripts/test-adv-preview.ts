@@ -107,8 +107,14 @@ test('独立预览复核作品的表情及本页锚点，原全身 PNG 无需分
   const read = (page: unknown) => readStory({title:'测试',pages:[page]},'https://localhost/').pages[0]
   assert.equal(read({...scene,actors:[actor]}).actors[0].expression,null)
   const shot = (expression: unknown) => ({...scene,camera:'normal',cue:'hold',actors:[{...actor,expression}]})
-  const cue = {initial:'still',after:{phrase:'你好',target:'cheer'}}
+  const cue = {initial:'still',after:[{phrase:'你好',target:'cheer'},{phrase:'。',target:'still'}]}
   assert.deepEqual(read(shot(cue)).actors[0].expression,cue)
+  assert.throws(()=>read({...shot(cue),text:'你好！'}),TypeError)
+  assert.throws(()=>read({...shot(cue),text:'。你好'}),TypeError)
+  assert.throws(()=>read(shot({...cue,after:cue.after[0]})),TypeError)
+  const emoji = (phrase:string) => ({...shot({...cue,after:[{phrase,target:'cheer'}]}),text:'☀️🌤'})
+  assert.equal(read(emoji('🌤')).actors[0].expression?.after[0].phrase,'🌤')
+  assert.throws(()=>read(emoji('🌤'[0])),TypeError)
   assert.throws(()=>read(shot(undefined)),TypeError)
   assert.throws(()=>read(shot({...cue,initial:'unknown'})),TypeError)
   assert.throws(()=>read({...shot(cue),text:'你好，你好。'}),TypeError)

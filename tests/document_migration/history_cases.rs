@@ -585,7 +585,9 @@ fn v17_and_v18_archive_deployed_directions_without_fabricating_evidence() {
         }
         assert!(saved["drama"].get("protected_actors").is_none());
         assert_eq!(
-            PlanningState::decode(&saved.to_string()).unwrap().as_state(),
+            PlanningState::decode(&saved.to_string())
+                .unwrap()
+                .as_state(),
             &decoded
         );
     }
@@ -710,3 +712,6 @@ fn v16_missing_proposal_feedback_is_initialized_by_explicit_migration() {
             .is_empty()
     );
 }
+
+#[path = "adv_direction.rs"]
+mod adv_direction;

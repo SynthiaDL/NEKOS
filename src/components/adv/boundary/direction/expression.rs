@@ -3,6 +3,7 @@ use super::{Cast, Direction, Frame, Slot};
 use crate::components::adv::space;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{collections::BTreeMap, sync::LazyLock};
 
 #[derive(Deserialize)]
@@ -15,12 +16,43 @@ pub(super) struct Decision {
     phrase: Option<String>,
 }
 
+// Schema validation reports the bad field but may omit its array position.
+// Only inspect individual entries after the original shot list has passed.
+pub(super) fn format_error(expressions: Option<&Value>, error: impl std::fmt::Display) -> String {
+    if let Some(Value::Array(items)) = expressions {
+        for (index, item) in items.iter().enumerate() {
+            if item["p"].is_f64() || Decision::deserialize(item).is_err() {
+                return format!(
+                    "表情格式无效（第 {} 页，{}，第 {} 项），{error}",
+                    item["p"],
+                    item["who"],
+                    index + 1
+                );
+            }
+        }
+    }
+    format!("表情格式无效，{error}")
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Expression {
     initial: String,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub(super) after: Option<Reaction>,
+    pub(super) after: Vec<Reaction>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct DirectionExpression<'a>(&'a Expression);
+
+impl<'a> DirectionExpression<'a> {
+    pub(super) fn new(inner: &'a Expression) -> Self {
+        Self(inner)
+    }
+
+    pub fn initial(&self) -> &'a str {
+        &self.0.initial
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -33,7 +65,7 @@ pub(super) struct Reaction {
 // Mirror inputLine and dialogue in the Web reader. Unlike ordinary model
 // dialogue, player input admits ASCII colons, excludes URLs, and has no
 // implicit speaker. Only an explicit signature survives a viewpoint switch.
-fn dialogue(line: &str, input: bool) -> (Option<&str>, &str) {
+pub fn dialogue(line: &str, input: bool) -> (Option<&str>, &str) {
     static PLAYER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^\p{L}[\p{L}\p{M}\p{N}·・.'’ -]*$").unwrap());
     static BODY: LazyLock<Regex> = LazyLock::new(|| {
@@ -99,29 +131,60 @@ pub(super) fn anchor_text(line: &str, input: bool) -> Option<&str> {
     Some(text)
 }
 
-fn unique_anchor(line: &str, input: bool, phrase: &str) -> bool {
-    !phrase.is_empty()
-        && phrase.trim_matches(space) == phrase
-        && anchor_text(line, input).is_some_and(|text| {
-            // match_indices would miss overlapping occurrences.
-            text.find(phrase)
-                .is_some_and(|first| Some(first) == text.rfind(phrase))
-        })
+// The same constraints apply to raw decisions (before folding no-ops) and to
+// persisted reactions. Only compare offsets in the original text. The Web
+// reader gets the same ordering in UTF-16 and reveals whole graphemes.
+#[derive(Default)]
+struct Anchors {
+    count: usize,
+    end: usize,
+}
+
+impl Anchors {
+    fn push(&mut self, line: &str, input: bool, phrase: &str) -> Result<(), &'static str> {
+        if self.count >= 2 {
+            return Err("短语反应超过两项");
+        }
+        let invalid = "短语不存在或不唯一";
+        if phrase.is_empty() || phrase.trim_matches(space) != phrase {
+            return Err(invalid);
+        }
+        let text = anchor_text(line, input).ok_or(invalid)?;
+        // match_indices would miss overlapping occurrences.
+        let start = text.find(phrase).ok_or(invalid)?;
+        if text.rfind(phrase) != Some(start) {
+            return Err(invalid);
+        }
+        let end = start + phrase.len();
+        if end <= self.end {
+            return Err("短语结束位置重复或逆序");
+        }
+        self.end = end;
+        self.count += 1;
+        Ok(())
+    }
 }
 
 impl Expression {
+    fn end(&self) -> &str {
+        self.after
+            .last()
+            .map_or(&self.initial, |after| &after.target)
+    }
+
     pub(super) fn check(&self, cast: &Cast, line: &str, input: bool) -> Result<(), &'static str> {
         let labels = &cast.expressions.labels;
         if !labels.contains_key(&self.initial) {
             return Err("未知的初始表情");
         }
-        if let Some(after) = &self.after {
-            if !labels.contains_key(&after.target) || after.target == self.initial {
+        let mut anchors = Anchors::default();
+        let mut current = &self.initial;
+        for after in &self.after {
+            if !labels.contains_key(&after.target) || &after.target == current {
                 return Err("未知或重复的目标表情");
             }
-            if !unique_anchor(line, input, &after.phrase) {
-                return Err("表情短语与本页正文不符或不唯一");
-            }
+            anchors.push(line, input, &after.phrase)?;
+            current = &after.target;
         }
         Ok(())
     }
@@ -130,13 +193,19 @@ impl Expression {
 impl Slot {
     pub(super) fn end_expression<'a>(&'a self, cast: &'a Cast) -> &'a str {
         match &self.expression {
-            Some(e) => e.after.as_ref().map_or(&e.initial, |after| &after.target),
+            Some(e) => e.end(),
             None => &cast.expressions.neutral,
         }
     }
 }
 
-type Decisions<'a> = BTreeMap<(usize, &'a str), &'a Decision>;
+#[derive(Default)]
+struct Sequence<'a> {
+    changes: Vec<&'a Decision>,
+    anchors: Anchors,
+}
+
+type Decisions<'a> = BTreeMap<(usize, &'a str), Sequence<'a>>;
 
 impl Direction {
     fn decisions<'a>(
@@ -146,29 +215,33 @@ impl Direction {
     ) -> Result<Decisions<'a>, String> {
         let cast = &self.assets.cast;
         let mut indexed = Decisions::new();
-        for d in decisions {
+        for (index, d) in decisions.iter().enumerate() {
+            let item = index + 1;
+            let error =
+                |reason: &str| format!("第 {} 页表情{reason}（{}，第 {item} 项）", d.p, d.who);
             let i =
                 d.p.as_u64()
                     .and_then(|p| usize::try_from(p).ok())
                     .and_then(|p| p.checked_sub(1))
                     .filter(|i| *i < frames.len())
-                    .ok_or_else(|| format!("表情页码 {} 越界（{}）", d.p, d.who))?;
-            let error = |reason: &str| format!("第 {} 页表情{reason}（{}）", d.p, d.who);
+                    .ok_or_else(|| error("页码越界"))?;
             let actor = cast.actor(&d.who).ok_or_else(|| error("演员不在名册"))?;
             if !frames[i].contains(&actor.id) {
                 return Err(error("演员不在镜内"));
             }
-            if indexed.insert((i, &actor.id), d).is_some() {
-                return Err(error("演员重复"));
-            }
             if !cast.expressions.labels.contains_key(&d.target) {
                 return Err(error("目标未知"));
             }
-            if let Some(phrase) = &d.phrase
-                && !unique_anchor(&self.pages[i], i < self.input_pages, phrase)
-            {
-                return Err(error("短语不存在或不唯一"));
+            let sequence = indexed.entry((i, &actor.id)).or_default();
+            if let Some(phrase) = &d.phrase {
+                sequence
+                    .anchors
+                    .push(&self.pages[i], i < self.input_pages, phrase)
+                    .map_err(error)?;
+            } else if !sequence.changes.is_empty() {
+                return Err(error("页首目标重复或排在短语后"));
             }
+            sequence.changes.push(d);
         }
         Ok(indexed)
     }
@@ -185,30 +258,33 @@ impl Direction {
         let mut previous = &self.previous;
         for (i, frame) in frames.iter_mut().enumerate() {
             for actor in &mut frame.actors {
-                let mut initial = previous
+                let inherited = previous
                     .actors
                     .iter()
                     .find(|s| s.id == actor.id)
                     .map_or(cast.expressions.neutral.as_str(), |s| {
                         s.end_expression(cast)
                     });
-                let mut after = None;
-                if let Some(d) = decisions.get(&(i, &actor.id))
-                    && initial != d.target
-                {
-                    if let Some(phrase) = &d.phrase {
-                        after = Some(Reaction {
-                            phrase: phrase.clone(),
-                            target: d.target.clone(),
-                        });
-                    } else {
-                        initial = &d.target;
+                let mut expression = Expression {
+                    initial: inherited.to_owned(),
+                    after: Vec::new(),
+                };
+                if let Some(sequence) = decisions.get(&(i, &actor.id)) {
+                    for d in &sequence.changes {
+                        if expression.end() == d.target {
+                            continue;
+                        }
+                        if let Some(phrase) = &d.phrase {
+                            expression.after.push(Reaction {
+                                phrase: phrase.clone(),
+                                target: d.target.clone(),
+                            });
+                        } else {
+                            expression.initial.clone_from(&d.target);
+                        }
                     }
                 }
-                actor.expression = Some(Expression {
-                    initial: initial.to_owned(),
-                    after,
-                });
+                actor.expression = Some(expression);
             }
             previous = frame;
         }

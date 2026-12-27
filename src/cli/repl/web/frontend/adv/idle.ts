@@ -406,6 +406,11 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       actor.restore ||= restore || !actor.model.player || reduced()
     }
 
+    function canPresent(id: string) {
+      const actor = visible.get(id)
+      return !!actor && !actor.exiting && !reduced() && !!actor.model.player && !actor.model.canvas.hidden
+    }
+
     function prune() {
       for (const [id, actor] of visible) {
         const {layer, model, image} = actor
@@ -435,7 +440,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       draw(performance.now())
     }
 
-    const mounted = {actor, expression, mouth, silence, prepare, sync, prune, wake, destroy: detach}
+    const mounted = {actor, expression, canPresent, mouth, silence, prepare, sync, prune, wake, destroy: detach}
     stage = mounted
     return mounted
   }

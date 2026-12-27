@@ -1,5 +1,13 @@
 import { dialogue, formatLine, lineParts, playerAction } from '../format.ts'
 
+const segmenter = new Intl.Segmenter('zh', { granularity: 'grapheme' })
+
+export function graphemeEnds(text: string) {
+  const ends = [0]
+  for (const item of segmenter.segment(text)) ends.push(item.index + item.segment.length)
+  return ends
+}
+
 export type Line = {
   origin: 'input' | 'body' | undefined
   silent: boolean

@@ -134,18 +134,21 @@ fn document_payload<'a>(
         }
         "nekos.adv.direction" => {
             ensure!(
-                turn.is_some() && matches!(version, 1 | 2),
+                turn.is_some() && matches!(version, 1..=3),
                 "unsupported ADV direction location/version"
             );
             if version == 1 {
                 migrate_direction_v1_to_v2(&mut value)?;
+            }
+            if version <= 2 {
+                migrate_direction_v2_to_v3(&mut value)?;
             }
             inspect_direction(&value)?;
             if !renames.is_empty() {
                 rename_direction_expressions(&mut value, renames)?;
                 inspect_direction(&value)?;
             }
-            2
+            3
         }
         "nekos.adv.scenery" => {
             ensure!(
@@ -180,8 +183,10 @@ fn document_payload<'a>(
     Ok((current, serde_json::to_string(&value)?, reset))
 }
 
-// A null expression retains the original idle. Never infer a face from old dialogue.
-fn migrate_direction_v1_to_v2(value: &mut Value) -> Result<()> {
+fn update_direction_slots(
+    value: &mut Value,
+    mut update: impl FnMut(&mut serde_json::Map<String, Value>) -> Result<()>,
+) -> Result<()> {
     if value["status"] == "unavailable" {
         return Ok(());
     }
@@ -195,24 +200,48 @@ fn migrate_direction_v1_to_v2(value: &mut Value) -> Result<()> {
             .and_then(Value::as_array_mut)
             .context("invalid direction cast")?
         {
-            let slot = actor.as_object_mut().context("invalid direction slot")?;
-            ensure!(
-                !slot.contains_key("expression"),
-                "unexpected legacy expression"
-            );
-            slot.insert("expression".into(), Value::Null);
+            update(actor.as_object_mut().context("invalid direction slot")?)?;
         }
     }
     Ok(())
+}
+
+// A null expression retains the original idle. Never infer a face from old dialogue.
+fn migrate_direction_v1_to_v2(value: &mut Value) -> Result<()> {
+    update_direction_slots(value, |slot| {
+        ensure!(
+            !slot.contains_key("expression"),
+            "unexpected legacy expression"
+        );
+        slot.insert("expression".into(), Value::Null);
+        Ok(())
+    })
+}
+
+// A directed face always has an explicit sequence, even when it only holds.
+fn migrate_direction_v2_to_v3(value: &mut Value) -> Result<()> {
+    update_direction_slots(value, |slot| {
+        let expression = slot
+            .get_mut("expression")
+            .context("invalid direction slot")?;
+        if !expression.is_null() {
+            let after = expression
+                .get_mut("after")
+                .context("invalid initial expression")?;
+            *after = match after {
+                Value::Null => Value::Array(vec![]),
+                Value::Object(_) => Value::Array(vec![after.take()]),
+                _ => bail!("invalid legacy triggered expression"),
+            };
+        }
+        Ok(())
+    })
 }
 
 fn rename_direction_expressions(
     value: &mut Value,
     renames: &crate::ExpressionRenames,
 ) -> Result<()> {
-    if value["status"] == "unavailable" {
-        return Ok(());
-    }
     let remap = |slot: &mut Value| {
         if let Some(id) = slot.as_str()
             && let Some(target) = renames.get(id)
@@ -220,31 +249,21 @@ fn rename_direction_expressions(
             *slot = Value::String(target.to_owned());
         }
     };
-    for frame in value
-        .get_mut("frames")
-        .and_then(Value::as_array_mut)
-        .context("invalid direction frames")?
-    {
-        for actor in frame
-            .get_mut("actors")
-            .and_then(Value::as_array_mut)
-            .context("invalid direction cast")?
-        {
-            let Some(expression) = actor.get_mut("expression").and_then(Value::as_object_mut)
-            else {
-                continue;
-            };
-            if let Some(initial) = expression.get_mut("initial") {
-                remap(initial);
-            }
-            if let Some(after) = expression.get_mut("after").and_then(Value::as_object_mut)
-                && let Some(target) = after.get_mut("target")
+    update_direction_slots(value, |slot| {
+        let expression = slot
+            .get_mut("expression")
+            .context("invalid direction slot")?;
+        if !expression.is_null() {
+            remap(&mut expression["initial"]);
+            for reaction in expression["after"]
+                .as_array_mut()
+                .context("invalid triggered expression list")?
             {
-                remap(target);
+                remap(&mut reaction["target"]);
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 pub(crate) fn is_expression_id(s: &str) -> bool {
@@ -264,19 +283,27 @@ fn inspect_expression(value: &Value) -> Result<()> {
             && id(&value["initial"]),
         "invalid initial expression"
     );
-    let after = &value["after"];
-    if !after.is_null() {
+    let after = value["after"]
+        .as_array()
+        .context("invalid triggered expression list")?;
+    ensure!(after.len() <= 2, "too many triggered expressions");
+    let mut previous_target = &value["initial"];
+    let mut previous_phrase = None;
+    for (index, reaction) in after.iter().enumerate() {
         ensure!(
-            after.as_object().is_some_and(|o| o.len() == 2)
-                && id(&after["target"])
-                && after["target"] != value["initial"]
-                && after["phrase"].as_str().is_some_and(|s| {
+            reaction.as_object().is_some_and(|o| o.len() == 2)
+                && id(&reaction["target"])
+                && &reaction["target"] != previous_target
+                && reaction["phrase"].as_str().is_some_and(|s| {
                     // Match the Web reader's trim semantics, including BOM.
                     let space = |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
-                    !s.is_empty() && s.trim_matches(space) == s
+                    !s.is_empty() && s.trim_matches(space) == s && previous_phrase != Some(s)
                 }),
-            "invalid triggered expression"
+            "invalid triggered expression at item {}",
+            index + 1
         );
+        previous_target = &reaction["target"];
+        previous_phrase = reaction["phrase"].as_str();
     }
     Ok(())
 }
@@ -883,7 +910,8 @@ fn plan(db: &Connection, invalidate: bool, renames: &crate::ExpressionRenames) -
             let Some(payload) = payload else {
                 let current = match kind.as_str() {
                     "nekos.narrative" if (1..=2).contains(&version) => 2,
-                    "nekos.adv.direction" | "nekos.adv.scenery" if matches!(version, 1 | 2) => 2,
+                    "nekos.adv.direction" if matches!(version, 1..=3) => 3,
+                    "nekos.adv.scenery" if matches!(version, 1 | 2) => 2,
                     "nekos.response.writer"
                     | "nekos.options"
                     | "nekos.expression-tasks"
