@@ -117,7 +117,7 @@ function direction(input: unknown, player: string[], body: string[]) {
       legacy ??= actor.expression === null
       if (legacy !== (actor.expression === null)) invalid()
     }
-    return { actors, ...framing(f.camera, f.cue, actors) }
+    return { actors, ...framing(f.camera, f.cue, f.action, actors) }
   })
 }
 

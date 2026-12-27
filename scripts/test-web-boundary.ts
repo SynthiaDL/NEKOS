@@ -22,18 +22,19 @@ test('全量预载只接受内置背景清单，拒绝重复和私图地址', ()
 
 test('立绘按实际分页落位，保留画外署名，禁止越界、错位和无效焦点', () => {
   const both = [{id:'chocola',x:30,focus:false,expression:null},{id:'vanilla',x:70,focus:true,expression:null}]
-  const cut = {camera:'normal',cue:'cut',actors:both}
+  const cut = {camera:'normal',cue:'cut', action:null,actors:both}
   const history = (direction: unknown) => historyPage({before:5,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[
     {turn:6,time:'10:10',input:'早',body:'[厨房里\n有声音。]\n红豆：*隔门*好啦！',backgrounds:null,direction}
   ]},6)
-  const frames = [cut,cut,{...cut,cue:'look'}]
+  const frames = [cut,cut,{...cut,action:'look'}]
   const {pages} = readStory({title:'测试',pages:replayPages(history(frames))},'https://localhost/')
   assert.equal(pages.length,3)
   assert.equal(pages[2].speaker,'红豆')
   assert.equal(pages[2].motion,'step')
   assert.equal(pages[2].actors[1].src,'https://localhost/api/adv/actors/v1/vanilla.png')
   for(const invalid of [frames.slice(0,2),{},[cut,cut,null],
-     ...[{camera:'near'},{cue:'guess'},{actors:both.slice().reverse()},{actors:[both[0]]},
+     ...[{camera:'near'},{cue:'guess'},{cue:'lift'},{action:'guess'},{action:undefined},
+      {action:'lift',actors:both.map(a=>({...a,focus:true}))},{actors:both.slice().reverse()},{actors:[both[0]]},
       {actors:[{...both[1],id:'../secret'}]},{actors:[{...both[1],id:'absent'}]},
       {actors:[{...both[1],x:101}]},{actors:[both[1],both[1]]}].map(change=>[cut,cut,{...cut,...change}])]){
     assert.throws(()=>history(invalid),TypeError)
@@ -43,8 +44,8 @@ test('立绘按实际分页落位，保留画外署名，禁止越界、错位�
 test('多人合影经过历史及预览边界，保留八人顺序，切回双人仍能读旧站位', () => {
   const cast = ['shigure','azuki','maple','chocola','vanilla','coconut','cinnamon','fraise']
     .map((id, i) => ({ id, x: 8 + 12*i, focus: true, expression: null }))
-  const group = (n: number) => ({camera:'group',cue:'cut',actors:cast.slice(0,n)})
-  const oldPair = {camera:'normal',cue:'cut',actors:[{...cast[3],x:30},{...cast[4],x:70}]}
+  const group = (n: number) => ({camera:'group',cue:'cut', action:null,actors:cast.slice(0,n)})
+  const oldPair = {camera:'normal',cue:'cut', action:null,actors:[{...cast[3],x:30},{...cast[4],x:70}]}
   const shots = [group(5),group(6),group(7),group(8),oldPair]
   const history = (direction: unknown) => historyPage({before:0,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[
     {turn:1,time:'10:00',input:'',body:'[集合。]\n[又来了一人。]\n[站好。]\n[合影。]\n[两人看照片。]',backgrounds:null,direction}
@@ -61,7 +62,7 @@ test('多人合影经过历史及预览边界，保留八人顺序，切回双�
 
 test('窗口首轮自带表情，短语只匹配本页实际文字，拒绝署名、动作、歧义和陌生目标', () => {
   const frame = (expression: unknown) => ({
-    camera:'normal', cue:'hold', actors:[{id:'chocola',x:50,focus:true,expression}]
+    camera:'normal', cue:'hold', action:null, actors:[{id:'chocola',x:50,focus:true,expression}]
   })
   const cue = (phrase:string, target = 'surprise') => ({initial:'neutral', after:[{phrase,target}]})
   const phrases = ['早安', '开门', '给香草的', '到了。', '好呀', '再会']
@@ -93,7 +94,7 @@ test('历史窗口与故事页逐人复核两段表情，允许共用短语和�
   const history = (after:unknown) => historyPage({
     before:12, opening:null, openingTime:null, openingBackground:null, assets:{backgrounds:[],portraits:true},
     turns:[{turn:13,time:'10:00',input:'',body:'巧克力：*说早安*早安呀！',backgrounds:null,direction:[
-      {camera:'normal',cue:'hold',actors:[
+      {camera:'normal',cue:'hold', action:null,actors:[
         {id:'chocola',x:30,focus:true,expression:{initial:'neutral',after}},
         {id:'vanilla',x:70,focus:true,expression:{initial:'smile',after:[first]}}
       ]}
@@ -241,7 +242,7 @@ test('立绘表情与 Web 读者对署名和短语锚点使用同一跨语言边
     assert.equal(reactionText(parsed), sample.anchor, sample.line)
     const cue = (phrase: string) => ({initial: 'neutral', after: [{phrase, target: 'smile'}]})
     const shot = (phrase: string) => ({
-      camera: 'normal', cue: 'hold', actors: [{id: 'vanilla', x: 50, focus: true, expression: cue(phrase)}]
+      camera: 'normal', cue:'hold', action:null, actors: [{id: 'vanilla', x: 50, focus: true, expression: cue(phrase)}]
     })
     const runHistory = (phrase: string) => historyPage({
       before: 0, opening: null, openingTime: null, openingBackground: null,
@@ -252,7 +253,7 @@ test('立绘表情与 Web 读者对署名和短语锚点使用同一跨语言边
         body: sample.origin === 'body' ? sample.line : '续。',
         backgrounds: null,
         direction: sample.origin === 'input'
-          ? [shot(phrase), {camera: 'empty', cue: 'cut', actors: []}]
+          ? [shot(phrase), {camera: 'empty', cue:'cut', action:null, actors: []}]
           : [shot(phrase)]
       }]
     }, 1)

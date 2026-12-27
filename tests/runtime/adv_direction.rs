@@ -60,6 +60,7 @@ fn bind_pair(
         .bind(Box::new(background) as Box<dyn StructuredClient>)
         .unwrap()
         .with_direction(
+            std::num::NonZeroUsize::new(2).unwrap(),
             Box::new(foreground),
             "direct".into(),
             repair("fix direction"),
@@ -182,6 +183,7 @@ async fn adv_context_limits_abort_without_retry_and_keep_one_receipt_and_input()
                 camera(vec![scene], None)
                     .0
                     .with_direction(
+                        std::num::NonZeroUsize::new(2).unwrap(),
                         client,
                         "direct".into(),
                         repair("fix direction"),
@@ -339,6 +341,7 @@ async fn context_limit_takes_precedence_over_earlier_sibling_transport_failure()
             }) as Box<dyn StructuredClient>)
             .unwrap()
             .with_direction(
+                std::num::NonZeroUsize::new(2).unwrap(),
                 Box::new(Limited {
                     input: direction_input.clone(),
                     provider_rejection,
@@ -427,7 +430,7 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
         vec![json!({"changes":[]}); 3],
         vec![
             json!({
-                "edits":[{"p":2,"op":"cut","who":["巧克力","香草"]},{"p":3,"op":"look","who":["香草"]}],
+                "edits":[{"p":2,"op":"cut","who":["巧克力","香草"]}],"actions":[{"p":3,"op":"look","who":"香草"}],
                 "expressions":[
                     {"p":4,"who":"巧克力","target":"smile","phrase":null},
                     {"p":4,"who":"香草","target":"sad","phrase":"饼干🍪"},
@@ -436,10 +439,10 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
                 ]
             }),
             json!({
-                "edits":[{"p":1,"op":"out","who":["巧克力"]}],
+                "actions":[], "edits":[{"p":1,"op":"out","who":["巧克力"]}],
                 "expressions":[{"p":1,"who":"香草","target":"sad","phrase":null}]
             }),
-            json!({"edits":[{"p":1,"op":"near","who":["香草"]}],"expressions":[]}),
+            json!({"actions":[], "edits":[{"p":1,"op":"near","who":["香草"]}],"expressions":[]}),
         ],
         None,
     );
@@ -502,7 +505,8 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
         input["expressions"],
         json!({"neutral":"neutral","labels":{"neutral":"平常","smile":"微笑","surprise":"惊讶","sad":"难过"},"overrides":{}})
     );
-    assert_eq!(input.as_object().unwrap().len(), 9);
+    assert_eq!(input.as_object().unwrap().len(), 10);
+    assert_eq!(input["history"], json!([]));
     assert_eq!(
         (
             stage.duration_ms,
@@ -547,7 +551,11 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
         json!({"巧克力":"neutral","香草":"surprise"})
     );
     assert_eq!(data["pages"], json!([[1, "香草：*问*嗯？"]]));
-    assert!(!data.to_string().contains("给香草的"));
+    assert_eq!(
+        data["history"],
+        json!([{"input_pages":1,"pages":["早","[巧克力和香草站在一起。]","红豆：*从门外喊*早。","巧克力：*笑*这盒饼干🍪是给香草的！"]}])
+    );
+    assert!(!data.to_string().contains("巧克力走了"));
     for stage in stages.iter().filter(|s| s.stage != "adv_direction") {
         let input = stage.input.as_deref().unwrap_or_default();
         assert!(!input.contains("previous_expressions"), "{}", stage.stage);
@@ -574,20 +582,20 @@ async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_fac
             json!({"changes":[]}),
         ],
         vec![
-            json!({"edits":[cut],"expressions":[{"p":1,"who":"巧克力","target":"smile","phrase":null}]}),
+            json!({"actions":[], "edits":[cut],"expressions":[{"p":1,"who":"巧克力","target":"smile","phrase":null}]}),
             json!({
-                "edits":[near],
+                "actions":[], "edits":[near],
                 "expressions":[
                     {"p":1,"who":"巧克力","target":"surprise","phrase":null},
                     {"p":1,"who":"香草","target":"sad","phrase":null}
                 ]
             }),
             // Changing to another legal shot is itself an invalid repair.
-            json!({"edits":[cut],"expressions":[]}),
-            json!({"edits":[],"expressions":[{"p":1,"who":"巧克力","target":"surprise","phrase":null}]}),
-            json!({"edits":[{"p":1,"op":"lift","who":["巧克力"]}],
+            json!({"actions":[], "edits":[cut],"expressions":[]}),
+            json!({"edits":[],"actions":[],"expressions":[{"p":1,"who":"巧克力","target":"surprise","phrase":null}]}),
+            json!({"edits":[],"actions":[{"p":1,"op":"lift","who":"巧克力"}],
                 "expressions":[{"p":1,"who":"巧克力","target":"sad","phrase":"欢迎回来"}]}),
-            json!({"edits":[cut],"expressions":[]}),
+            json!({"actions":[], "edits":[cut],"expressions":[]}),
         ],
         None,
     );
@@ -636,7 +644,7 @@ async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_fac
     assert_eq!(moved.backgrounds().unwrap(), [Some("/adv/shop-day.png")]);
     let frames = json!(moved.frames());
     assert_eq!(frames[0]["camera"], "near");
-    assert_eq!(frames[0]["cue"], "lift");
+    assert_eq!(frames[0]["action"], "lift");
     assert_eq!(
         frames[0]["actors"][0]["expression"],
         json!({
@@ -666,6 +674,7 @@ async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_fac
             "fix direction",
         );
         assert_eq!(detail["locked_edits"], json!([near]));
+        assert_eq!(detail["locked_actions"], json!([]));
     }
     assert_eq!(
         stages
@@ -705,9 +714,13 @@ async fn protocol_corrections_only_repeat_invalid_branches_and_bill_each_call_on
         scenes.push(json!({"changes":[{"page":1,"background":"shop-day"}]}));
         let mut directions = vec![];
         if direction {
-            directions.push(json!({"edits":[{"p":33,"op":"in","who":["红豆"]}],"expressions":[]}));
+            directions.push(
+                json!({"actions":[], "edits":[{"p":33,"op":"in","who":["红豆"]}],"expressions":[]}),
+            );
         }
-        directions.push(json!({"edits":[{"p":1,"op":"cut","who":["巧克力"]}],"expressions":[]}));
+        directions.push(
+            json!({"actions":[], "edits":[{"p":1,"op":"cut","who":["巧克力"]}],"expressions":[]}),
+        );
         let (binding, _) = binding(dir.path(), scenes, directions, None);
         let writer = FakeWriter::successful(1);
         let runtime = fixture_runtime_with_adv(
@@ -783,17 +796,17 @@ async fn protocol_corrections_only_repeat_invalid_branches_and_bill_each_call_on
 }
 
 #[tokio::test]
-async fn premature_entrance_repairs_only_the_direction_and_saves_the_corrected_shots() {
+async fn offscreen_action_repairs_only_the_direction_and_saves_the_corrected_shots() {
     let (dir, db) = database().await;
     let id = create(&db).await;
     let (binding, calls) = binding(
         dir.path(),
         vec![json!({"changes":[]}); 2],
         vec![
-            json!({"edits":[{"p":1,"op":"cut","who":["巧克力","香草"]}],"expressions":[]}),
-            json!({"edits":[{"p":1,"op":"cut","who":["桂","枫"]}],"expressions":[]}),
+            json!({"actions":[], "edits":[{"p":1,"op":"cut","who":["巧克力","香草"]}],"expressions":[]}),
+            json!({"edits":[{"p":1,"op":"cut","who":["桂"]}],"actions":[{"p":1,"op":"lift","who":"枫"}],"expressions":[]}),
             json!({
-                "edits":[{"p":1,"op":"cut","who":["桂"]},{"p":2,"op":"in","who":["枫"]}],
+                "actions":[], "edits":[{"p":1,"op":"cut","who":["桂"]},{"p":2,"op":"in","who":["枫"]}],
                 "expressions":[{"p":2,"who":"枫","target":"smile","phrase":null}]
             }),
         ],
@@ -851,7 +864,7 @@ async fn premature_entrance_repairs_only_the_direction_and_saves_the_corrected_s
         detail["error"]
             .as_str()
             .unwrap()
-            .contains("第 1 页枫提前入镜")
+            .contains("第 1 页动作必须指向一位镜内演员")
     );
     assert!(
         stages
@@ -865,13 +878,14 @@ async fn direction_and_expression_repairs_share_a_finite_budget_and_never_commit
     for bad_expression in [false, true] {
         let (dir, db) = database().await;
         let id = create(&db).await;
-        let bad_shot = json!({"edits":[{"p":1,"op":"lift","who":["红豆"]}],"expressions":[]});
+        let bad_shot =
+            json!({"edits":[],"actions":[{"p":1,"op":"lift","who":"红豆"}],"expressions":[]});
         let mut replies = vec![bad_shot];
         if bad_expression {
             replies.push(
-                json!({"edits":[{"p":1,"op":"cut","who":["巧克力"]}],"expressions":"malformed"}),
+                json!({"actions":[], "edits":[{"p":1,"op":"cut","who":["巧克力"]}],"expressions":"malformed"}),
             );
-            replies.push(json!({"edits":[],"expressions":[{"p":1,"who":"巧克力","target":"smile","phrase":"不在原文"}]}));
+            replies.push(json!({"actions":[], "edits":[],"expressions":[{"p":1,"who":"巧克力","target":"smile","phrase":"不在原文"}]}));
         } else {
             replies.resize(3, replies[0].clone());
         }
@@ -889,7 +903,7 @@ async fn direction_and_expression_repairs_share_a_finite_budget_and_never_commit
         let (reason, exhaustion) = if bad_expression {
             ("短语", "立绘分镜与表情合计纠错 2 次后仍未通过")
         } else {
-            ("反应", "立绘分镜纠错 2 次后仍未通过")
+            ("动作必须指向一位镜内演员", "立绘分镜纠错 2 次后仍未通过")
         };
         assert!(
             formatted.contains(reason) && formatted.contains(exhaustion),
@@ -953,7 +967,7 @@ async fn cancellation_during_direction_or_its_repair_never_commits() {
         let id = create(&db).await;
         let started = Arc::new(Notify::new());
         let replies = if during_repair {
-            vec![json!({"edits":[{"p":33,"op":"cut","who":[]}],"expressions":[]})]
+            vec![json!({"actions":[], "edits":[{"p":33,"op":"cut","who":[]}],"expressions":[]})]
         } else {
             vec![]
         };

@@ -92,7 +92,13 @@ fn test_binding(with_painting: bool, portraits: Option<Arc<Portraits>>) -> Bindi
             .check()
             .unwrap();
         binding = binding
-            .with_direction((), "direct cast".into(), dir_repair, portraits)
+            .with_direction(
+                std::num::NonZeroUsize::new(2).unwrap(),
+                (),
+                "direct cast".into(),
+                dir_repair,
+                portraits,
+            )
             .unwrap();
     }
     binding
@@ -237,7 +243,7 @@ fn recorded_artifacts_enforce_strict_schema_and_round_trip() {
             round: 1,
             scope: RecordedScope::Expressions,
             error: "bad expression".into(),
-            rejected_output: json!({"edits": [], "expressions": []}),
+            rejected_output: json!({"actions":[], "edits": [], "expressions": []}),
             usage: Some(sample_usage(5, 2)),
             metrics: Some(metrics),
         }]),
@@ -415,7 +421,7 @@ async fn drive_protocol_handles_repairs_no_repair_budget_and_locked_edits_replay
             if current == 0 {
                 Ok(ModelOutput {
                     value: json!({
-                        "edits": [{"p": 2, "op": "cut", "who": ["巧克力"]}],
+                        "actions":[], "edits": [{"p": 2, "op": "cut", "who": ["巧克力"]}],
                         "expressions": [{"p": 3, "who": "巧克力", "target": "unknown_expr", "phrase": null}]
                     }),
                     usage: sample_usage(50, 10),
@@ -427,7 +433,7 @@ async fn drive_protocol_handles_repairs_no_repair_budget_and_locked_edits_replay
                 assert_eq!(input["protocol_correction"]["scope"], "expressions");
                 Ok(ModelOutput {
                     value: json!({
-                        "edits": [],
+                        "actions":[], "edits": [],
                         "expressions": [{"p": 3, "who": "巧克力", "target": "smile", "phrase": "主人"}]
                     }),
                     usage: sample_usage(60, 12),
@@ -539,8 +545,8 @@ fn build_story_emits_preview_compatible_pages_and_assets_for_builtin_custom_and_
         Protocol::direction(direction, dir_req, binding.direction().unwrap().repair());
     let dir_value = json!({
         "edits": [
-            {"p": 2, "op": "in", "who": ["巧克力"]},
-            {"p": 3, "op": "lift", "who": ["巧克力"]}
+            {"p": 2, "op": "in", "who": ["巧克力"]}
+        ],"actions":[{"p": 3, "op": "lift", "who": "巧克力"}
         ],
         "expressions": [
             {"p": 3, "who": "巧克力", "target": "smile", "phrase": "主人"}
@@ -553,10 +559,30 @@ fn build_story_emits_preview_compatible_pages_and_assets_for_builtin_custom_and_
     session.commit_turn(turn, track).unwrap();
 
     let bundle = build_story(&fixture, session.timeline(), &catalog, Some(&portraits)).unwrap();
-    assert_eq!(bundle.story.pages[0].camera, Some(Camera::Empty));
-    assert_eq!(bundle.story.pages[0].cue, Some(Cue::Hold));
-    assert_eq!(bundle.story.pages[1].cue, Some(Cue::Enter));
-    assert_eq!(bundle.story.pages[2].cue, Some(Cue::Lift));
+    assert_eq!(
+        bundle.story.pages[0].direction,
+        Some(StoryDirection {
+            camera: Camera::Empty,
+            cue: Cue::Hold,
+            action: None,
+        })
+    );
+    assert_eq!(
+        bundle.story.pages[1].direction,
+        Some(StoryDirection {
+            camera: Camera::Normal,
+            cue: Cue::Enter,
+            action: None,
+        })
+    );
+    assert_eq!(
+        bundle.story.pages[2].direction,
+        Some(StoryDirection {
+            camera: Camera::Normal,
+            cue: Cue::Hold,
+            action: Some(Action::Lift),
+        })
+    );
 
     let story_json = serde_json::to_value(&bundle.story).unwrap();
     assert_eq!(story_json["title"], "清晨客厅");
@@ -592,7 +618,7 @@ fn build_story_emits_preview_compatible_pages_and_assets_for_builtin_custom_and_
     assert_eq!(pages[2]["speaker"], "巧克力");
     assert_eq!(pages[2]["text"], "*摇尾巴*早安，主人！");
     assert_eq!(pages[2]["background"], Value::Null);
-    assert_eq!(pages[2]["cue"], "lift");
+    assert_eq!(pages[2]["action"], "lift");
     assert_eq!(pages[2]["motion"], "step");
     assert_eq!(
         pages[2]["actors"][0]["expression"],
@@ -603,7 +629,7 @@ fn build_story_emits_preview_compatible_pages_and_assets_for_builtin_custom_and_
     assert!(bundle.assets.contains_key("actor-chocola.png"));
     assert_eq!(bundle.assets.len(), 2);
 
-    // Undirected story omits camera and cue fields entirely.
+    // Undirected story omits camera, cue and action fields entirely.
     let undirected_binding = test_binding(false, None);
     let mut undirected_session = AdvSession::new(catalog.clone(), &fixture);
     let undirected_prep = undirected_session
@@ -624,11 +650,11 @@ fn build_story_emits_preview_compatible_pages_and_assets_for_builtin_custom_and_
         .unwrap();
     let undirected_bundle =
         build_story(&fixture, undirected_session.timeline(), &catalog, None).unwrap();
-    assert_eq!(undirected_bundle.story.pages[0].camera, None);
-    assert_eq!(undirected_bundle.story.pages[0].cue, None);
+    assert_eq!(undirected_bundle.story.pages[0].direction, None);
     let undirected_page = &serde_json::to_value(&undirected_bundle.story).unwrap()["pages"][0];
     assert!(undirected_page.get("camera").is_none());
     assert!(undirected_page.get("cue").is_none());
+    assert!(undirected_page.get("action").is_none());
     assert_eq!(undirected_page["motion"], "cut");
     assert_eq!(undirected_page["actors"], json!([]));
 }

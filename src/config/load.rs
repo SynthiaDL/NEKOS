@@ -12,7 +12,7 @@ use std::{
 
 mod databases;
 
-pub const RUNTIME_CONFIG_VERSION: u32 = 33;
+pub const RUNTIME_CONFIG_VERSION: u32 = 34;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,6 +84,7 @@ struct IdleFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DirectionFile {
+    history_turns: NonZeroUsize,
     mode: crate::components::adv::Installation,
     protocol_repair_attempts: NonZeroUsize,
     protocol_correction_file: PathBuf,
@@ -152,6 +153,13 @@ impl AdvFile {
                 .at_field("protocol_repair_attempts")
                 .at_field("direction")
         })?;
+        crate::components::adv::Director::check_history_turns(direction.history_turns).map_err(
+            |e| {
+                Error::from(e)
+                    .at_field("history_turns")
+                    .at_field("direction")
+            },
+        )?;
         if direction.protocol_correction_file.as_os_str().is_empty() {
             return Err(Error::InvalidConfiguration("empty correction path".into())
                 .at_field("protocol_correction_file")
@@ -261,6 +269,7 @@ impl AdvFile {
         let instructions = super::files::read_path(&root.join(&pack.direction_file))?;
         Ok(Some(
             binding.with_direction(
+                direction.history_turns,
                 direction.client.into_config(),
                 instructions,
                 Self::repair(

@@ -7,8 +7,9 @@ pub use boundary::{
 };
 use nekos::Result;
 use nekos::components::adv::{
-    Binding, Camera, Catalog, Checked as AdvChecked, CheckedTrack, Cue, Decision, Direction, Job,
-    Painting, Portraits, Protocol, Rejection, Selection, Timeline, line_dialogue, turn_pages,
+    Action, Binding, Camera, Catalog, Checked as AdvChecked, CheckedTrack, Cue, Decision,
+    Direction, Job, Painting, Portraits, Protocol, Rejection, Selection, Timeline, line_dialogue,
+    turn_pages,
 };
 use nekos::components::context::{StoryContext, TranscriptTurn, TurnContext};
 use nekos::components::error::Error as ComponentError;
@@ -33,6 +34,13 @@ pub struct StoryDocument {
     pub pages: Vec<StoryPage>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct StoryDirection {
+    pub camera: Camera,
+    pub cue: Cue,
+    pub action: Option<Action>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct StoryPage {
     pub id: String,
@@ -45,10 +53,8 @@ pub struct StoryPage {
     pub motion: &'static str,
     pub background: Option<String>,
     pub actors: Vec<StoryActor>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub camera: Option<Camera>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cue: Option<Cue>,
+    #[serde(flatten)]
+    pub direction: Option<StoryDirection>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -334,7 +340,7 @@ pub fn build_story(
                 }
                 None => None,
             };
-            let (motion, actors, camera, cue) = if let Some(frames) = &mut frames {
+            let (motion, actors, direction) = if let Some(frames) = &mut frames {
                 let frame = frames.next().ok_or_else(|| {
                     ComponentError::InvalidModelOutput(format!(
                         "turn {} missing direction frame at page {}",
@@ -342,7 +348,7 @@ pub fn build_story(
                         index + 1
                     ))
                 })?;
-                let motion = frame.cue().story_motion();
+                let motion = frame.story_motion();
                 let slots = frame.actors();
                 let mut actors = Vec::with_capacity(slots.len());
                 for slot in slots {
@@ -369,9 +375,17 @@ pub fn build_story(
                         expression: slot.expression().map(serde_json::to_value).transpose()?,
                     });
                 }
-                (motion, actors, Some(frame.camera()), Some(frame.cue()))
+                (
+                    motion,
+                    actors,
+                    Some(StoryDirection {
+                        camera: frame.camera(),
+                        cue: frame.cue(),
+                        action: frame.action(),
+                    }),
+                )
             } else {
-                ("cut", Vec::new(), None, None)
+                ("cut", Vec::new(), None)
             };
             pages.push(StoryPage {
                 id,
@@ -384,8 +398,7 @@ pub fn build_story(
                 motion,
                 background,
                 actors,
-                camera,
-                cue,
+                direction,
             });
         }
     }

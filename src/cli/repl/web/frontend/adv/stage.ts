@@ -158,10 +158,10 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
       const side = track.actor.x < 50 ? -1 : 1
       // Older saves also mark ordinary speakers. Only an explicit reaction moves a sprite.
       const reaction = track.actor.focus && !track.exit ? phase : 0
-      const move = page.cue === 'enter' && track.enter ? side * (1 - opacity) * portraits.motion.enterCqw :
-        page.cue === 'exit' && track.exit ? side * (1 - opacity) * portraits.motion.exitCqw :
-          page.cue === 'look' && currentShot ? reaction * currentShot.glance : 0
-      const lift = page.cue === 'lift' ? -reaction * portraits.motion.liftCqh : 0
+      const travel = page.cue === 'enter' && track.enter ? side * (1 - opacity) * portraits.motion.enterCqw :
+        page.cue === 'exit' && track.exit ? side * (1 - opacity) * portraits.motion.exitCqw : 0
+      const move = travel + (page.action === 'look' && currentShot ? reaction * currentShot.glance : 0)
+      const lift = page.action === 'lift' ? -reaction * portraits.motion.liftCqh : 0
       el.style.translate = move || lift ? move + 'cqw ' + lift + 'cqh' : ''
       if (track.exit && progress === 1) {
         el.remove()

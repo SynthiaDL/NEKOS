@@ -134,7 +134,7 @@ fn document_payload<'a>(
         }
         "nekos.adv.direction" => {
             ensure!(
-                turn.is_some() && matches!(version, 1..=3),
+                turn.is_some() && matches!(version, 1..=4),
                 "unsupported ADV direction location/version"
             );
             if version == 1 {
@@ -143,12 +143,15 @@ fn document_payload<'a>(
             if version <= 2 {
                 migrate_direction_v2_to_v3(&mut value)?;
             }
+            if version <= 3 {
+                migrate_direction_v3_to_v4(&mut value)?;
+            }
             inspect_direction(&value)?;
             if !renames.is_empty() {
                 rename_direction_expressions(&mut value, renames)?;
                 inspect_direction(&value)?;
             }
-            3
+            4
         }
         "nekos.adv.scenery" => {
             ensure!(
@@ -236,6 +239,31 @@ fn migrate_direction_v2_to_v3(value: &mut Value) -> Result<()> {
         }
         Ok(())
     })
+}
+
+fn migrate_direction_v3_to_v4(value: &mut Value) -> Result<()> {
+    if value["status"] == "unavailable" {
+        return Ok(());
+    }
+    for f in value
+        .get_mut("frames")
+        .and_then(Value::as_array_mut)
+        .context("invalid direction frames")?
+    {
+        let frame = f.as_object_mut().context("invalid direction frame")?;
+        ensure!(
+            !frame.contains_key("action"),
+            "unexpected action in legacy frame"
+        );
+        let cue = frame.get_mut("cue").context("missing direction cue")?;
+        let action = if matches!(cue.as_str(), Some("lift" | "look")) {
+            std::mem::replace(cue, Value::String("hold".into()))
+        } else {
+            Value::Null
+        };
+        frame.insert("action".into(), action);
+    }
+    Ok(())
 }
 
 fn rename_direction_expressions(
@@ -335,7 +363,7 @@ fn inspect_direction(value: &Value) -> Result<()> {
     for f in frames {
         let cast = f["actors"].as_array().context("invalid direction cast")?;
         ensure!(
-            f.as_object().is_some_and(|o| o.len() == 3)
+            f.as_object().is_some_and(|o| o.len() == 4)
                 && matches!(
                     (f["camera"].as_str(), cast.len()),
                     (Some("empty"), 0)
@@ -346,11 +374,13 @@ fn inspect_direction(value: &Value) -> Result<()> {
             "invalid direction camera"
         );
         ensure!(
-            matches!(
-                f["cue"].as_str(),
-                Some("cut" | "hold" | "enter" | "exit" | "look" | "lift")
-            ),
+            matches!(f["cue"].as_str(), Some("cut" | "hold" | "enter" | "exit")),
             "invalid direction cue"
+        );
+        let action = f.get("action").context("missing direction action")?;
+        ensure!(
+            action.is_null() || matches!(action.as_str(), Some("look" | "lift")),
+            "invalid direction action"
         );
         let mut lit = 0;
         let mut last = None;
@@ -381,7 +411,7 @@ fn inspect_direction(value: &Value) -> Result<()> {
             last = Some(x);
         }
         ensure!(
-            lit == 1 || lit == cast.len() && !matches!(f["cue"].as_str(), Some("look" | "lift")),
+            lit == 1 || lit == cast.len() && action.is_null(),
             "invalid direction focus count"
         );
     }
@@ -910,7 +940,7 @@ fn plan(db: &Connection, invalidate: bool, renames: &crate::ExpressionRenames) -
             let Some(payload) = payload else {
                 let current = match kind.as_str() {
                     "nekos.narrative" if (1..=2).contains(&version) => 2,
-                    "nekos.adv.direction" if matches!(version, 1..=3) => 3,
+                    "nekos.adv.direction" if matches!(version, 1..=4) => 4,
                     "nekos.adv.scenery" if matches!(version, 1 | 2) => 2,
                     "nekos.response.writer"
                     | "nekos.options"

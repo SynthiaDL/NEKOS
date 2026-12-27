@@ -1,4 +1,4 @@
-version = 33
+version = 34
 content = "content/nekopara/pack.toml"
 databases = { nekopara = ".nekos/nekos_v4.sqlite3" }
 
@@ -157,8 +157,10 @@ client = { backend = "antigravity", model = "gemini-helium-low", reasoning_effor
 # A second, parallel model call for the full local cast only. No PNGs are sent.
 # if_installed skips an absent set. required rejects absence. disabled skips loading.
 [adv.direction]
+# Recent committed player inputs and final text sent only to the portrait director.
+history_turns = 2
 mode = "if_installed"
-# Camera and expression corrections share this call's budget.
+# Camera, action and expression corrections share this call's budget.
 protocol_repair_attempts = 2
 protocol_correction_file = "prompts/adv/direction-correction.txt"
 client = { backend = "antigravity", model = "gemini-helium-low", reasoning_effort = "low" }

@@ -331,10 +331,10 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
                     {"id": "shigure", "x": 69, "focus": true, "expression":{"initial":"surprise","after":[]}}
                 ],
                 "camera": "normal",
-                "cue": "hold"
+                "cue":"hold","action":null
             })
         } else {
-            json!({"actors": [], "camera": "empty", "cue": "cut"})
+            json!({"actors": [], "camera": "empty", "cue":"cut","action":null})
         };
         let second_frame = if seq == 1 {
             json!({
@@ -345,20 +345,20 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
                     {"id": "shigure", "x": 69, "focus": true, "expression":{"initial":"surprise","after":[]}}
                 ],
                 "camera": "normal",
-                "cue": "enter"
+                "cue":"enter","action":null
             })
         } else if seq == 3 {
             json!({
                 "actors": [{"id":"chocola","x":50,"focus":true,"expression":null}],
                 "camera":"normal",
-                "cue":"cut"
+                "cue":"cut","action":null
             })
         } else {
-            json!({"actors": [], "camera": "empty", "cue": "hold"})
+            json!({"actors": [], "camera": "empty", "cue":"hold","action":null})
         };
         let direction = Document::encode(
             "nekos.adv.direction",
-            3,
+            4,
             &json!({
                 "status": "directed",
                 "viewpoint": "嘉祥",

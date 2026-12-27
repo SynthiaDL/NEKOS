@@ -328,7 +328,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     ui.onPage(position())
     ui.onOverflow(false)
     glyphs = prepareLine(page, pages[index - 1], animation, mode)
-    duration = ui.reduced() || !index ? 0 : durations[page.motion]
+    duration = ui.reduced() || (!index && !page.action) ? 0 : durations[page.motion]
     cursor = mark?.cursor ?? (page.silent || ui.speed() === 'instant' ? glyphs.length : 0)
     elapsed = mark?.elapsed ?? 0
     idle = 0

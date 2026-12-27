@@ -166,10 +166,10 @@ test('旧分镜换人发言不改变立绘外观，微跳与侧移只作用于�
   paint(a,b)(1)
   assert.deepEqual(styles(), initial)
   assert.ok(visible().every(el => !('focus' in el.dataset) && el.style.opacity === '1'))
-  for (const [cue, focus, target, delta] of [
+  for (const [action, focus, target, delta] of [
     ['lift', true, 0, '0cqw -0.82cqh'], ['look', false, 1, '0.9cqw 0cqh']
   ] as const) {
-    const move = paint(b,shot(cue,focus,cue))
+    const move = paint(b,{...shot(action,focus,'cut'), action})
     move(.5)
     assert.equal(visible()[target].style.translate, delta)
     assert.equal(visible()[1-target].style.translate, '')
@@ -179,18 +179,100 @@ test('旧分镜换人发言不改变立绘外观，微跳与侧移只作用于�
   const crowded: Page = {
     ...page('gather', ['chocola','vanilla','azuki','maple','cinnamon','coconut','shigure','fraise']
       .map((id,i) => ({...actor(id, 8+i*12), focus:i===2}))),
-    camera:'group', cue:'cut'
+    camera:'group', cue:'cut', action:null
   }
   paint(a,crowded)(1)
   const group = styles()
   assert.ok(group.every(el => el.count === '8' && el.camera === 'group'))
-  const glance = paint(crowded,{...crowded,cue:'look'})
+  const glance = paint(crowded,{...crowded,action:'look'})
   glance(.5)
   assert.equal(visible()[2].style.translate,'0.5cqw 0cqh')
   glance(1)
   assert.deepEqual(styles(),group)
-  paint(crowded,{...a,cue:'cut'})(1)
+  paint(crowded,{...a,cue:'cut', action:null})(1)
   assert.deepEqual(styles(),initial)
+})
+
+test('同页入场和微动作叠加，切镜直接到位，离镜人物不再做动作', t => {
+  const { art, element } = fakeStage(t)
+  const start: Page = {...page('empty', []), camera:'empty', cue:'cut', action:null}
+  const incoming: Page = {...page('join',[actor('chocola',50)]), camera:'normal', cue:'enter', action:'lift'}
+  const paint = (from:Page,to:Page) => renderStage(element,from,to,{ upcoming:new Map() })
+  const visible = () => art.children.filter(el=>el.dataset.actor)
+  const enter = paint(start,incoming)
+  enter(.5)
+  assert.equal(visible()[0].style.opacity,'0.5')
+  assert.match(visible()[0].style.translate,/^[1-9][\d.]*cqw -0\.82cqh$/)
+  enter(1)
+  assert.equal(visible()[0].style.translate,'')
+  const next:Page = {...page('switch',[actor('vanilla',50)]), camera:'normal',cue:'cut',action:'look'}
+  const cut = paint(incoming,next)
+  cut(.5)
+  assert.deepEqual(visible().map(el=>el.dataset.actor),['vanilla'])
+  assert.equal(visible()[0].style.opacity,'1')
+  assert.ok(visible()[0].style.translate)
+  cut(1)
+  assert.equal(visible()[0].style.translate,'')
+  const pair: Page = {
+    ...page('pair', [actor('chocola', 30), actor('vanilla', 70)]),
+    camera: 'normal', cue: 'cut', action: null
+  }
+  const leaving: Page = {
+    ...page('leave', [{...actor('vanilla', 50), focus: true}]),
+    camera: 'normal', cue: 'exit', action: 'lift'
+  }
+  const exit = paint(pair, leaving)
+  exit(.5)
+  assert.deepEqual(visible().map(el => el.dataset.actor), ['chocola', 'vanilla'])
+  assert.equal(visible()[0].style.opacity, '0.5')
+  assert.match(visible()[0].style.translate, /^-(?:\d+\.\d+|[1-9]\d*)cqw 0cqh$/)
+  assert.equal(visible()[1].style.opacity, '1')
+  assert.equal(visible()[1].style.translate, '0cqw -0.82cqh')
+  exit(1)
+  assert.deepEqual(visible().map(el => el.dataset.actor), ['vanilla'])
+  assert.equal(visible()[0].style.translate, '')
+})
+
+test('首页带微动作时保留动作时长，无动作或减少动态效果则直接落位', t => {
+  const { art, element } = fakeStage(t)
+  const visible = () => art.children.filter(el => el.dataset.actor)
+  let tick!: FrameRequestCallback
+  globalThis.requestAnimationFrame = callback => { tick = callback; return 1 }
+  t.mock.method(performance, 'now', () => 0)
+  const run = (cue: 'cut' | 'enter', action: 'lift' | null, reduced: boolean) => {
+    const words = { clientHeight: 80, scrollHeight: 80, scrollTop: 0, firstChild: { text: '' },
+      replaceChildren(child: { text: string }) { this.firstChild = child } }
+    const done: boolean[] = []
+    const rows = replayPages({ turns: [{
+      turn: 1, input: '', body: '巧克力：*笑*早。',
+      direction: [{ camera: 'normal', cue, action, actors: [{ id: 'chocola', x: 50, focus: true, expression: null }] }]
+    }] })
+    const { pages } = readStory({ title: '首页动作', pages: rows }, base)
+    const reader = createPlayback('首页动作', pages, {
+      words: words as unknown as HTMLElement, art: element,
+      speed: () => 'instant', reduced: () => reduced, paused: () => false, visible: () => true,
+      showText() {}, onPage() {}, onAuto() {}, onComplete(value) { done.push(value) }, onOverflow() {}
+    })
+    reader.start(0)
+    return { reader, done }
+  }
+
+  const animated = run('cut', 'lift', false)
+  assert.deepEqual(animated.done, [false])
+  tick(200)
+  assert.equal(visible()[0].style.translate, '0cqw -0.82cqh')
+  assert.deepEqual(animated.done, [false])
+  tick(400)
+  assert.equal(visible()[0].style.translate, '')
+  assert.deepEqual(animated.done, [false, true])
+  animated.reader.destroy()
+
+  for (const [cue, action, reduced] of [['enter', null, false], ['cut', 'lift', true]] as const) {
+    const instant = run(cue, action, reduced)
+    assert.deepEqual(instant.done, [true])
+    assert.equal(visible()[0].style.translate, '')
+    instant.reader.destroy()
+  }
 })
 
 test('预载命中和同图翻页复用节点，慢图不会覆盖已切换的页面', async t => {
@@ -841,11 +923,11 @@ test('同镜两人按正文和发言进度换脸，补全、回退、重播、�
   const change = {initial:'neutral',after:[{phrase:'给香草的',target:'surprise'}]}
   const rows = replayPages({turns:[{turn:6,input:'',body:'巧克力：*给香草的*👩‍🍳给香草的呀！\n[门响。]',
     direction:[
-      {camera:'normal',cue:'hold',actors:[
+      {camera:'normal',cue:'hold', action:null,actors:[
         {id:'chocola',x:30,focus:true,expression:{initial:'smile',after:[]}},
         {id:'vanilla',x:70,focus:true,expression:change}
       ]},
-      {camera:'normal',cue:'hold',actors:[
+      {camera:'normal',cue:'hold', action:null,actors:[
         {id:'chocola',x:30,focus:true,expression:{initial:'neutral',after:[]}},
         {id:'vanilla',x:70,focus:true,expression:{initial:'surprise',after:[]}}
       ]}
@@ -924,14 +1006,14 @@ test('同镜两人按正文和发言进度换脸，补全、回退、重播、�
 
 const spokenLine = '这盘刚烤好的饼干是送给你的。'
 function speechPages() {
-  const shot: Direction = {camera:'normal', cue:'hold', actors:[
+  const shot: Direction = {camera:'normal', cue:'hold', action:null, actors:[
     {id:'chocola', x:30, focus:false, expression:null},
     {id:'vanilla', x:70, focus:true, expression:{initial:'neutral',after:[]}}
   ]}
   const first = '巧克力：*点头*' + spokenLine
   const other = '香草：*笑*嗯。'
   const rows = replayPages({turns:[
-    {turn:1, input:'', body:[first,first,other].join('\n'), direction:[shot,{...shot,cue:'look'},shot]},
+    {turn:1, input:'', body:[first,first,other].join('\n'), direction:[shot,{...shot,action:'look'},shot]},
     {turn:2, input:'', body:first, direction:[shot]}
   ]})
   return readStory({title:'口型',pages:rows},base).pages
@@ -1722,9 +1804,9 @@ test('renderStage 与 prepareStage 兼容待机图层包装，复用内层图片
     destroy() {}
   }
 
-  const p1: Page = { ...page('p1', [{ ...actor('vanilla', 50), src: '/api/adv/actors/v1/vanilla.png' }]), camera: 'normal', cue: 'cut' }
-  const p2: Page = { ...page('p2', [{ ...p1.actors[0], x: 31, focus: false }]), camera: 'normal', cue: 'hold' }
-  const p3: Page = { ...page('p3', []), camera: 'empty', cue: 'exit' }
+  const p1: Page = { ...page('p1', [{ ...actor('vanilla', 50), src: '/api/adv/actors/v1/vanilla.png' }]), camera: 'normal', cue:'cut', action:null }
+  const p2: Page = { ...page('p2', [{ ...p1.actors[0], x: 31, focus: false }]), camera: 'normal', cue:'hold', action:null }
+  const p3: Page = { ...page('p3', []), camera: 'empty', cue:'exit', action:null }
 
   // p1 with future p2: vanilla is wrapped and NOT redundantly preloaded for p2
   prepareStage(element, [p1, p2], 0, preload, mockIdle)(1)

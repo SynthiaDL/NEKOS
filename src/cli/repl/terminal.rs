@@ -1660,8 +1660,8 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             writeln!(out, "  本地动态待机可用 {} 人", d.idle_actors)?;
             writeln!(
                 out,
-                "  立绘分镜 {}:{}，与判景并行，镜头与表情合计最多纠错 {} 次。仅表情出错时锁定镜头，调用失败或纠错耗尽时中止本轮",
-                d.binding.backend, d.binding.model, d.protocol_repair_attempts
+                "  立绘分镜 {}:{}，与判景并行，读取最近 {} 轮原文，镜头、动作与表情合计最多纠错 {} 次。仅表情出错时锁定镜头和动作，调用失败或纠错耗尽时中止本轮",
+                d.binding.backend, d.binding.model, d.history_turns, d.protocol_repair_attempts
             )?;
         } else {
             writeln!(out, "  立绘分镜未启用或未安装本地素材")?;

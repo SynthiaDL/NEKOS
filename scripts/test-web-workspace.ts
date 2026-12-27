@@ -65,7 +65,7 @@ export async function checkWorkspaceChange(source:Page, url:string) {
           }})
         }
         case '/api/history': {
-          const frame={camera:'normal',cue:'cut',actors:[{id:host,x:50,focus:true,expression:null}]}
+          const frame={camera:'normal',cue:'cut', action:null,actors:[{id:host,x:50,focus:true,expression:null}]}
           const turns=Array.from({length:count},(_,i)=>({
             turn:i+1,time,input:'',backgrounds:['/adv/living-morning.png'],direction:host==='lemon'?null:[frame],
             body:i===0?passage:

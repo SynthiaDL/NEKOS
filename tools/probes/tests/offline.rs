@@ -885,7 +885,13 @@ fn adv_probe_results_offline_multiturn_replay_jobs_story_and_drift_rejection() {
             .check()
             .unwrap();
             binding = binding
-                .with_direction((), "direct".into(), dir_repair, portraits)
+                .with_direction(
+                    std::num::NonZeroUsize::new(2).unwrap(),
+                    (),
+                    "direct".into(),
+                    dir_repair,
+                    portraits,
+                )
                 .unwrap();
         }
         let mut session = nekos_tools::adv::AdvSession::new(catalog.clone(), &checked_fixture);
@@ -1017,11 +1023,11 @@ fn adv_probe_results_offline_multiturn_replay_jobs_story_and_drift_rejection() {
             "predictions": []
         }),
         Some(json!({
-            "edits": [{"p": 2, "op": "in", "who": ["巧克力"]}],
+            "actions":[], "edits": [{"p": 2, "op": "in", "who": ["巧克力"]}],
             "expressions": [{"p": 3, "who": "巧克力", "target": "smile", "phrase": "主人"}]
         })),
         Some(json!({
-            "edits": [{"p": 3, "op": "lift", "who": ["巧克力"]}],
+            "edits": [],"actions":[{"p": 3, "op": "lift", "who": "巧克力"}],
             "expressions": [{"p": 3, "who": "巧克力", "target": "surprise", "phrase": "加油"}]
         })),
     );
@@ -1161,7 +1167,7 @@ fn adv_probe_results_offline_multiturn_replay_jobs_story_and_drift_rejection() {
         bad_expr_dir.join("1.direction.output.json"),
         serde_json::to_vec(&json!({
             "value": {
-                "edits": [{"p": 2, "op": "in", "who": ["巧克力"]}],
+                "actions":[], "edits": [{"p": 2, "op": "in", "who": ["巧克力"]}],
                 "expressions": [{"p": 3, "who": "巧克力", "target": "not_an_expression", "phrase": null}]
             }
         }))

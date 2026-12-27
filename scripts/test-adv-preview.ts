@@ -106,7 +106,7 @@ test('独立预览复核作品的表情及本页锚点，原全身 PNG 无需分
   const scene = {id:'a',turn:1,player:'',speaker:null,silent:false,text:'你好。',motion:'cut',background:null}
   const read = (page: unknown) => readStory({title:'测试',pages:[page]},'https://localhost/').pages[0]
   assert.equal(read({...scene,actors:[actor]}).actors[0].expression,null)
-  const shot = (expression: unknown) => ({...scene,camera:'normal',cue:'hold',actors:[{...actor,expression}]})
+  const shot = (expression: unknown) => ({...scene,camera:'normal',cue:'hold', action:null,actors:[{...actor,expression}]})
   const cue = {initial:'still',after:[{phrase:'你好',target:'cheer'},{phrase:'。',target:'still'}]}
   assert.deepEqual(read(shot(cue)).actors[0].expression,cue)
   assert.throws(()=>read({...shot(cue),text:'你好！'}),TypeError)
@@ -120,6 +120,11 @@ test('独立预览复核作品的表情及本页锚点，原全身 PNG 无需分
   assert.throws(()=>read({...shot(cue),text:'你好，你好。'}),TypeError)
   assert.throws(()=>read({...shot(cue),silent:true}),TypeError)
   assert.throws(()=>read({...shot(cue),origin:'body',text:'### 你好'}),TypeError)
+  assert.equal(read({...shot(cue),motion:'step',action:'lift'}).action,'lift')
+  assert.throws(()=>read({...shot(cue),motion:'cut',action:'lift'}),TypeError)
+  assert.throws(()=>read({...scene,actors:[actor],action:null}),TypeError)
+  assert.throws(()=>read({...scene,actors:[actor],action:'lift',motion:'step'}),TypeError)
+  assert.throws(()=>read({...scene,camera:'normal',cue:'hold',actors:[{...actor,expression:cue}]}),TypeError)
 })
 
 test('正式应用仅交付入口、按需阅读器和合并样式，依赖许可随脚本一起嵌入', async () => {

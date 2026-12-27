@@ -1609,6 +1609,7 @@ fn debug_state_and_config_and_planning_render_details() {
         }),
         adv: Some(nekos::orchestrator::DebugAdvConfig {
             direction: Some(nekos::orchestrator::DebugDirectionConfig {
+                history_turns: 2,
                 idle_actors: 8,
                 binding: DebugModelBinding {
                     backend: "dir_backend".into(),
@@ -1663,7 +1664,7 @@ fn debug_state_and_config_and_planning_render_details() {
         "伏笔回收: 写手直接切入，退避阶梯=[3, 6, 12]",
         "ADV 背景判定已启用，绑定 adv_backend:adv_model，输出纠错上限 2 次，调用失败或纠错耗尽时中止本轮",
         "  本地动态待机可用 8 人",
-        "  立绘分镜 dir_backend:dir_model，与判景并行，镜头与表情合计最多纠错 1 次。仅表情出错时锁定镜头，调用失败或纠错耗尽时中止本轮",
+        "  立绘分镜 dir_backend:dir_model，与判景并行，读取最近 2 轮原文，镜头、动作与表情合计最多纠错 1 次。仅表情出错时锁定镜头和动作，调用失败或纠错耗尽时中止本轮",
     ] {
         assert!(
             config_str.contains(expected),
@@ -3918,7 +3919,7 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
     let adv_ok = render_single(
         "adv_decision",
         serde_json::json!({
-            "summary": "共 2 页，起图 living-morning，换景 1 次，第 2 页 → shop-day。立绘入镜 1/2 页，近景 0 页，短语触发表情 1 次",
+            "summary": "共 2 页，起图 living-morning，换景 1 次，第 2 页 → shop-day。立绘入镜 1/2 页，近景 0 页，微动作 0 次，短语触发表情 1 次",
             "track": {"status": "selected"}
         })
         .to_string(),
@@ -3968,7 +3969,7 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
     let adv_degraded = render_single(
         "adv_decision",
         serde_json::json!({
-            "summary": "共 1 页，起图 living-morning，换景 0 次。立绘入镜 1/1 页，近景 0 页，短语触发表情 0 次\n本轮表情指令未采用，保留分镜。第 1 页表情短语不存在或不唯一",
+            "summary": "共 1 页，起图 living-morning，换景 0 次。立绘入镜 1/1 页，近景 0 页，微动作 0 次，短语触发表情 0 次\n本轮表情指令未采用，保留分镜。第 1 页表情短语不存在或不唯一",
             "track": {"status": "selected"}
         })
         .to_string(),
@@ -4027,7 +4028,7 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
                     let call = self.0.fetch_add(1, Ordering::SeqCst);
                     if call == 0 {
                         serde_json::json!({
-                            "edits": [{"p": 1, "op": "cut", "who": ["香草", "巧克力"]}],
+                            "actions":[], "edits": [{"p": 1, "op": "cut", "who": ["香草", "巧克力"]}],
                             "expressions": [
                                 {"p": 1, "who": "香草", "target": "smile", "phrase": null},
                                 {"p": 1, "who": "巧克力", "target": "smile", "phrase": "欢迎回来"},
@@ -4036,7 +4037,7 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
                         })
                     } else if call == 1 {
                         serde_json::json!({
-                            "edits": [{"p": 1, "op": "near", "who": ["香草"]}],
+                            "actions":[], "edits": [{"p": 1, "op": "near", "who": ["香草"]}],
                             "expressions": [
                                 {"p": 1, "who": "香草", "target": "sad", "phrase": "不存在的短语"}
                             ]
@@ -4049,7 +4050,7 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
                         assert_eq!(repair["locked_edits"][0]["op"], "near");
                         assert_eq!(repair["instruction"], "fixture repair direction");
                         serde_json::json!({
-                            "edits": [],
+                            "actions":[], "edits": [],
                             "expressions": [
                                 {"p": 1, "who": "香草", "target": "sad", "phrase": "给巧克力的"}
                             ]
@@ -4089,6 +4090,7 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
     .bind(Box::new(client.clone()) as Box<dyn nekos_inference::types::StructuredClient>)
     .unwrap()
     .with_direction(
+        std::num::NonZeroUsize::new(2).unwrap(),
         Box::new(client.clone()),
         "fixture direction".into(),
         Repair::new(NonZeroUsize::MIN, "fixture repair direction".into())
@@ -4144,7 +4146,7 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
     let adv_turn1 = render_cmd(&executor.execute(Command::parse(":debug adv").unwrap()).await);
     assert!(
         adv_turn1.contains("[ADV 演出]")
-            && adv_turn1.contains("立绘入镜 1/1 页，近景 0 页，短语触发表情 2 次"),
+            && adv_turn1.contains("立绘入镜 1/1 页，近景 0 页，微动作 0 次，短语触发表情 2 次"),
         "{adv_turn1}"
     );
     let adv_turn1_json = render_cmd(
@@ -4179,7 +4181,7 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
     let adv_turn2 = render_cmd(&executor.execute(Command::parse(":debug adv").unwrap()).await);
     assert!(
         adv_turn2.contains("[ADV 演出]")
-            && adv_turn2.contains("立绘入镜 1/1 页，近景 1 页，短语触发表情 1 次"),
+            && adv_turn2.contains("立绘入镜 1/1 页，近景 1 页，微动作 0 次，短语触发表情 1 次"),
         "{adv_turn2}"
     );
     let attempt_turn2 = render_cmd(
@@ -4218,7 +4220,7 @@ impl nekos_inference::types::StructuredClient for WebModel {
                 let data: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
                 let p = data["pages"].as_array().unwrap().len();
                 serde_json::json!({
-                    "edits":[{"p":p,"op":"cut","who":["香草","巧克力"]}],
+                    "actions":[], "edits":[{"p":p,"op":"cut","who":["香草","巧克力"]}],
                     "expressions":[
                         {"p":p,"who":"香草","target":"closed_smile","phrase":null},
                         {"p":p,"who":"巧克力","target":"smile","phrase":"欢迎回来"},
@@ -4418,6 +4420,7 @@ async fn web_browser_fixture() {
     );
     let binding = binding
         .with_direction(
+            std::num::NonZeroUsize::new(2).unwrap(),
             Box::new(WebModel),
             "fixture direction".into(),
             nekos::components::adv::Repair::new(

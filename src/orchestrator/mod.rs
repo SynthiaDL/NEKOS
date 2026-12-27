@@ -1289,6 +1289,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             }),
             adv: self.clients.adv.as_ref().map(|binding| DebugAdvConfig {
                 direction: binding.director.as_ref().map(|d| DebugDirectionConfig {
+                    history_turns: d.history_turns.get(),
                     idle_actors: d.portraits.idle_actor_ids().count(),
                     binding: DebugModelBinding::from_client(d.client.as_ref()),
                     protocol_repair_attempts: d.repair.attempts(),
@@ -1545,6 +1546,7 @@ pub struct DebugConfigInfo {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugDirectionConfig {
+    pub history_turns: usize,
     pub idle_actors: usize,
     pub binding: DebugModelBinding,
     pub protocol_repair_attempts: usize,

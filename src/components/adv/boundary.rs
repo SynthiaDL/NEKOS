@@ -13,7 +13,7 @@ use crate::components::{
 };
 pub use cast::{IdleFrame, IdlePortrait, IdleTimelines, Installation, Portraits};
 pub use direction::{
-    Camera, Cue, Directed, Direction, DirectionExpression, DirectionFrame, DirectionSlot,
+    Action, Camera, Cue, Directed, Direction, DirectionExpression, DirectionFrame, DirectionSlot,
     line_dialogue,
 };
 use nekos_contracts::{persistence::Document, state::Unchecked};
@@ -109,10 +109,22 @@ pub struct Binding<C> {
 
 #[derive(Clone)]
 pub struct Director<C> {
+    pub(crate) history_turns: NonZeroUsize,
     pub(crate) client: C,
     pub(crate) portraits: std::sync::Arc<Portraits>,
     pub(crate) instructions: String,
     pub(crate) repair: Repair<Checked>,
+}
+
+impl Director<()> {
+    pub(crate) fn check_history_turns(turns: NonZeroUsize) -> Result<()> {
+        if turns.get() > 16 {
+            return Err(Error::InvalidConfiguration(
+                "history_turns must be in 1..=16".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl<C> Director<C> {
@@ -175,13 +187,16 @@ impl Settings {
 impl<C> Binding<C> {
     pub fn with_direction(
         mut self,
+        history_turns: NonZeroUsize,
         client: C,
         instructions: String,
         repair: Repair<Checked>,
         portraits: std::sync::Arc<Portraits>,
     ) -> Result<Self> {
+        Director::check_history_turns(history_turns)?;
         let instructions = check_instructions(instructions, "adv.direction.instructions_file")?;
         self.director = Some(Director {
+            history_turns,
             client,
             portraits,
             instructions,
@@ -252,6 +267,7 @@ impl<C> Binding<C> {
             director: match self.director {
                 None => None,
                 Some(d) => Some(Director {
+                    history_turns: d.history_turns,
                     client: f("adv.direction.client", d.client)?,
                     instructions: d.instructions,
                     repair: d.repair,

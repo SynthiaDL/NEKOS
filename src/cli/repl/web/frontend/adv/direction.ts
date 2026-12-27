@@ -38,11 +38,12 @@ export function readExpression(value: unknown, line: Line) {
   return { initial, after }
 }
 
-export function framing(camera: unknown, cue: unknown, cast: Cast) {
+export function framing(camera: unknown, cue: unknown, action: unknown, cast: Cast) {
   const n = cast.length
   requireFrame((camera === 'empty' && !n) || (camera === 'near' && n === 1) ||
     (camera === 'normal' && (n === 1 || n === 2)) || (camera === 'group' && n >= 3 && n <= portraits.capacity))
-  requireFrame(cue === 'hold' || cue === 'cut' || cue === 'enter' || cue === 'exit' || cue === 'look' || cue === 'lift')
+  requireFrame(cue === 'hold' || cue === 'cut' || cue === 'enter' || cue === 'exit')
+  requireFrame(action === null || action === 'look' || action === 'lift')
   let targets = 0
   const seen = new Set<string>()
   cast.forEach(({ id, x, focus }, i) => {
@@ -50,8 +51,8 @@ export function framing(camera: unknown, cue: unknown, cast: Cast) {
     seen.add(id)
     if (focus) targets++
   })
-  requireFrame(targets === 1 || (targets === n && cue !== 'look' && cue !== 'lift'))
-  return {camera, cue} as const
+  requireFrame(targets === 1 || (targets === n && action === null))
+  return {camera, cue, action} as const
 }
 
 export type Framing = ReturnType<typeof framing>
@@ -61,8 +62,8 @@ export const portraitUrl = (id: string) => '/api/adv/actors/v1/' + id + '.png'
 
 export function stageFor(frame: Direction | undefined) {
   if (!frame) return { actors: [], motion: 'cut' as const }
-  const {camera, cue} = frame
+  const {camera, cue, action} = frame
   const actors = frame.actors.map(a => ({...a, src: portraitUrl(a.id)}))
-  const motion = cue === 'hold' || cue === 'cut' ? 'cut' : 'step'
-  return {actors, motion, camera, cue} as const
+  const motion = action === null && (cue === 'hold' || cue === 'cut') ? 'cut' : 'step'
+  return {actors, motion, camera, cue, action} as const
 }

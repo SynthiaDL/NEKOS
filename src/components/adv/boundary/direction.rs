@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(super) const KIND: &str = "nekos.adv.direction";
-pub(super) const VERSION: u32 = 3;
+pub(super) const VERSION: u32 = 4;
 pub(crate) const STAGE: &str = "adv_direction";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, strum::VariantArray, PartialEq, Eq)]
@@ -22,6 +22,11 @@ enum Op {
     Near,
     In,
     Out,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, strum::VariantArray, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Action {
     Look,
     Lift,
 }
@@ -35,7 +40,16 @@ struct Edit {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ActionDecision {
+    p: usize,
+    op: Action,
+    who: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Answer {
+    actions: Vec<ActionDecision>,
     edits: Vec<Edit>,
     expressions: Vec<expression::Decision>,
 }
@@ -70,9 +84,19 @@ fn schema(cast: &Cast) -> Value {
         "type": "object",
         "properties": {
             "edits":{"type":"array","items":edit},
+            "actions":{"type":"array","items":{
+                "type":"object",
+                "properties":{
+                    "p":{"type":"integer"},
+                    "op":{"type":"string","enum":Action::VARIANTS},
+                    "who":{"type":"string","enum":labels}
+                },
+                "required":["p","op","who"],
+                "additionalProperties":false
+            }},
             "expressions":{"type":"array","items":expression}
         },
-        "required": ["edits","expressions"],
+        "required": ["edits","actions","expressions"],
         "additionalProperties": false
     })
 }
@@ -103,21 +127,6 @@ pub enum Cue {
     Hold,
     Enter,
     Exit,
-    Look,
-    Lift,
-}
-
-impl Cue {
-    pub fn is_cut(self) -> bool {
-        match self {
-            Self::Cut | Self::Hold => true,
-            Self::Enter | Self::Exit | Self::Look | Self::Lift => false,
-        }
-    }
-
-    pub fn story_motion(self) -> &'static str {
-        if self.is_cut() { "cut" } else { "step" }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,6 +162,18 @@ impl<'a> DirectionFrame<'a> {
         self.0.cue
     }
 
+    pub fn action(&self) -> Option<Action> {
+        self.0.action
+    }
+
+    pub fn story_motion(&self) -> &'static str {
+        if self.action().is_some() || matches!(self.cue(), Cue::Enter | Cue::Exit) {
+            "step"
+        } else {
+            "cut"
+        }
+    }
+
     pub fn actors(&self) -> impl ExactSizeIterator<Item = DirectionSlot<'a>> + use<'a> {
         self.0.actors.iter().map(DirectionSlot)
     }
@@ -175,6 +196,8 @@ pub(super) struct Frame {
     actors: Vec<Slot>,
     camera: Camera,
     cue: Cue,
+    #[serde(deserialize_with = "Option::deserialize")]
+    action: Option<Action>,
 }
 
 impl Frame {
@@ -183,6 +206,7 @@ impl Frame {
             actors: vec![],
             camera: Camera::Empty,
             cue: Cue::Cut,
+            action: None,
         }
     }
     fn contains(&self, id: &str) -> bool {
@@ -200,7 +224,7 @@ impl Frame {
                     | (Camera::Near, 1)
             )
             || (targets != 1 && targets != n)
-            || (matches!(self.cue, Cue::Look | Cue::Lift) && targets != 1)
+            || (self.action.is_some() && targets != 1)
         {
             return Err("镜头人数或焦点不合法");
         }
@@ -282,19 +306,6 @@ impl Frame {
                 self.set_cast(cast, &remaining, false);
                 self.cue = resize_cue(cast, old.len(), remaining.len());
             }
-            Op::Look | Op::Lift => {
-                if ids.len() != 1 || !self.contains(ids[0]) {
-                    return Err("反应必须指向一位镜内演员");
-                }
-                self.cue = if edit.op == Op::Look {
-                    Cue::Look
-                } else {
-                    Cue::Lift
-                };
-                for slot in &mut self.actors {
-                    slot.focus = slot.id == ids[0];
-                }
-            }
         }
         Ok(())
     }
@@ -352,6 +363,7 @@ impl Record {
             Self::Directed { frames, .. } => {
                 let visible = frames.iter().filter(|f| !f.actors.is_empty()).count();
                 let close = frames.iter().filter(|f| f.camera == Camera::Near).count();
+                let actions = frames.iter().filter(|f| f.action.is_some()).count();
                 let reactions = frames
                     .iter()
                     .flat_map(|f| &f.actors)
@@ -359,7 +371,7 @@ impl Record {
                     .map(|e| e.after.len())
                     .sum::<usize>();
                 format!(
-                    "立绘入镜 {visible}/{} 页，近景 {close} 页，短语触发表情 {reactions} 次",
+                    "立绘入镜 {visible}/{} 页，近景 {close} 页，微动作 {actions} 次，短语触发表情 {reactions} 次",
                     frames.len()
                 )
             }
@@ -519,14 +531,18 @@ impl Direction {
             input_pages,
             viewpoint,
         };
+        let history = crate::components::context::recent_slice(
+            &turn.context.transcript,
+            director.history_turns.get(),
+        );
         let authority = authority_for_turn_ids(
             turn.context,
             turn.attempt_id,
             turn.request_id,
             STAGE,
-            parent.cloned().into_iter().collect(),
+            history.iter().map(|entry| entry.turn.id.clone()).collect(),
         );
-        let input = CallInput::Text(task.payload().to_string());
+        let input = CallInput::Text(task.payload(history).to_string());
         let req = StructuredRequest {
             name: STAGE.into(),
             instructions: instructions.into(),
@@ -537,7 +553,7 @@ impl Direction {
         };
         (task, req)
     }
-    fn payload(&self) -> Value {
+    fn payload(&self, history: &[crate::components::context::TranscriptTurn]) -> Value {
         let cast = &self.assets.cast;
         let roster = cast
             .actors
@@ -568,6 +584,10 @@ impl Direction {
             })
             .collect::<std::collections::BTreeMap<_, _>>();
         json!({
+            "history": history.iter().map(|entry| {
+                let (input_pages,pages) = turn_pages(&entry.turn.user_input, &entry.narrative);
+                json!({"input_pages": input_pages, "pages": pages})
+            }).collect::<Vec<_>>(),
             "viewpoint": self.viewpoint,
             "actors": roster,
             "previous": previous,
@@ -601,7 +621,7 @@ impl Direction {
                 if let Some(object) = value.as_object_mut() {
                     let expressions = object.insert("expressions".into(), json!([]));
                     if let Ok(probe) = decode(value) {
-                        self.compile_shots(&probe.edits)?;
+                        self.compile_shots(&probe.edits, &probe.actions)?;
                         return Err(DirectionError::Expression(expression::format_error(
                             expressions.as_ref(),
                             error,
@@ -611,7 +631,7 @@ impl Direction {
                 return Err(DirectionError::Shot(error.into()));
             }
         };
-        let mut frames = self.compile_shots(&answer.edits)?;
+        let mut frames = self.compile_shots(&answer.edits, &answer.actions)?;
         self.apply_expressions(&answer.expressions, &mut frames)
             .map_err(DirectionError::Expression)?;
         let record = Record::Directed {
@@ -624,7 +644,11 @@ impl Direction {
             .map_err(DirectionError::shot)?;
         Ok(Directed(record))
     }
-    fn compile_shots(&self, edits: &[Edit]) -> Result<Vec<Frame>, DirectionError> {
+    fn compile_shots(
+        &self,
+        edits: &[Edit],
+        actions: &[ActionDecision],
+    ) -> Result<Vec<Frame>, DirectionError> {
         let total = self.pages.len();
         let mut last = 0;
         for edit in edits {
@@ -645,23 +669,20 @@ impl Direction {
         }
         let mut blocking = self.blocking.clone();
         let cast = &self.assets.cast;
-        let mut known = std::collections::BTreeSet::new();
-        for member in &cast.actors {
-            if frame.contains(&member.id) {
-                known.insert(member.id.as_str());
+        let mut last_action = 0;
+        for action in actions {
+            if action.p <= last_action || action.p > total {
+                return Err(DirectionError::shot(format!(
+                    "动作页码 {} 越界、重复或乱序",
+                    action.p
+                )));
             }
+            last_action = action.p;
         }
+        let mut actions = actions.iter().peekable();
         let mut frames = Vec::with_capacity(total);
-        for (i, line) in self.pages.iter().enumerate() {
-            let p = i + 1;
-            // A name is only an upper bound on visibility. It never triggers an entrance.
-            for member in &cast.actors {
-                if line.contains(&member.name)
-                    || member.aliases.iter().any(|name| line.contains(name))
-                {
-                    known.insert(member.id.as_str());
-                }
-            }
+        for p in 1..=total {
+            frame.action = None;
             frame.cue = Cue::Hold;
             for slot in &mut frame.actors {
                 slot.focus = true;
@@ -676,18 +697,24 @@ impl Direction {
                             edit.who.join("、")
                         ))
                     })?;
-                if let Some(actor) = cast
-                    .actors
-                    .iter()
-                    .find(|actor| frame.contains(&actor.id) && !known.contains(actor.id.as_str()))
-                {
-                    return Err(DirectionError::shot(format!(
-                        "第 {p} 页{}提前入镜，该角色不在起始画面中，本轮截至该页也未出现姓名",
-                        actor.name
-                    )));
-                }
                 blocking.arrange(cast, &mut frame);
                 blocking.remember(&frame);
+            }
+            // Resolve the action against the final cast, after any cut or reblocking.
+            if let Some(action) = actions.next_if(|a| a.p == p) {
+                let actor = cast
+                    .actor(&action.who)
+                    .filter(|a| frame.contains(&a.id))
+                    .ok_or_else(|| {
+                        DirectionError::shot(format!(
+                            "第 {p} 页动作必须指向一位镜内演员（{}）",
+                            action.who
+                        ))
+                    })?;
+                frame.action = Some(action.op);
+                for slot in &mut frame.actors {
+                    slot.focus = slot.id == actor.id;
+                }
             }
             frames.push(frame.clone());
         }

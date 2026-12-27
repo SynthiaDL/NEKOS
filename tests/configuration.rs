@@ -2473,6 +2473,27 @@ fn adv_correction_requires_separate_bounded_budgets_and_prompt_paths() {
             .expect("invalid correction config accepted")
             .to_string()
     };
+    let mut missing = file.clone();
+    remove_field(section(&mut missing, true), "history_turns");
+    assert!(parse_error(&missing).contains("history_turns"));
+    let mut zero = file.clone();
+    section(&mut zero, true)["history_turns"] = 0.into();
+    assert!(parse_error(&zero).contains("history_turns"));
+    let mut too_many = file.clone();
+    section(&mut too_many, true)["history_turns"] = 17.into();
+    let error = format!("{:#}", resolve_diagnostic(&too_many));
+    assert!(
+        error.contains("configuration field adv: configuration field direction: configuration field history_turns")
+            && error.contains("1..=16"),
+        "{error}"
+    );
+    too_many["adv"]["enabled"] = true.into();
+    let error = format!("{:#}", resolve_diagnostic(&too_many));
+    assert!(
+        error.contains("configuration field adv: configuration field direction: configuration field history_turns")
+            && error.contains("1..=16"),
+        "{error}"
+    );
     for direction in [false, true] {
         for key in ["protocol_repair_attempts", "protocol_correction_file"] {
             let mut bad = file.clone();

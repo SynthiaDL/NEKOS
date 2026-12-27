@@ -5,10 +5,10 @@ use crate::components::{
     writing::CheckedTurnDraft,
 };
 pub use boundary::{
-    Binding, Cache, Camera, Catalog, Checked, CheckedTrack, Cue, Decision, Directed, Direction,
-    DirectionExpression, DirectionFrame, DirectionSlot, Director, IdleFrame, IdlePortrait,
-    IdleTimelines, Installation, Job, Painting, Policy, Portraits, Protocol, Rejection, Repair,
-    Scope, Settings, Timeline, line_dialogue,
+    Action, Binding, Cache, Camera, Catalog, Checked, CheckedTrack, Cue, Decision, Directed,
+    Direction, DirectionExpression, DirectionFrame, DirectionSlot, Director, IdleFrame,
+    IdlePortrait, IdleTimelines, Installation, Job, Painting, Policy, Portraits, Protocol,
+    Rejection, Repair, Scope, Settings, Timeline, line_dialogue,
 };
 pub(crate) use boundary::{CacheSnapshot, ImageLease, ImageReference};
 use nekos_inference::types::{CallInput, CallOptions, StructuredRequest};

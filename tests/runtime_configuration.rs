@@ -138,6 +138,7 @@ async fn direction_requires_the_same_pack_and_portrait_manifest_at_both_assembly
             .bind(config.draft.clone())
             .unwrap()
             .with_direction(
+                std::num::NonZeroUsize::new(2).unwrap(),
                 config.draft.clone(),
                 "direction".into(),
                 repair.clone(),
@@ -157,6 +158,7 @@ async fn direction_requires_the_same_pack_and_portrait_manifest_at_both_assembly
                 .bind(Box::new(UncalledClient) as Box<dyn StructuredClient>)
                 .unwrap()
                 .with_direction(
+                    std::num::NonZeroUsize::new(2).unwrap(),
                     Box::new(UncalledClient),
                     "direction".into(),
                     repair.clone(),

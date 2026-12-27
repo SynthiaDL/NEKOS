@@ -120,13 +120,29 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
     current["frames"][0]["actors"][0]["expression"]["after"] = json!([]);
     current["frames"][0]["actors"][1]["expression"]["after"] =
         json!([{"phrase":"给你的","target":"surprise_2"}]);
+    let old = current.clone();
+    current["frames"][0]["action"] = Value::Null;
+    assert_eq!(inspect(3, &old).unwrap(), (4, current.to_string(), false));
+    for op in ["look", "lift"] {
+        let mut previous = old.clone();
+        previous["frames"][0]["cue"] = json!(op);
+        assert!(inspect(3, &previous).is_err());
+        previous["frames"][0]["actors"][1]["focus"] = json!(false);
+        let (_, encoded, _) = inspect(3, &previous).unwrap();
+        let migrated: Value = serde_json::from_str(&encoded).unwrap();
+        previous["frames"][0]["cue"] = json!("hold");
+        previous["frames"][0]["action"] = json!(op);
+        assert_eq!(migrated, previous);
+    }
+    assert!(inspect(4, &old).is_err());
+    assert!(inspect(3, &current).is_err());
     assert_eq!(
         inspect(2, &legacy).unwrap(),
-        (3, current.to_string(), false)
+        (4, current.to_string(), false)
     );
     assert_eq!(
-        inspect(3, &current).unwrap(),
-        (3, current.to_string(), false)
+        inspect(4, &current).unwrap(),
+        (4, current.to_string(), false)
     );
     assert!(
         inspect(1, &legacy)
@@ -147,7 +163,7 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
             .contains("triggered expression list")
     );
     assert!(
-        inspect(4, &current)
+        inspect(5, &current)
             .unwrap_err()
             .to_string()
             .contains("version")
@@ -158,8 +174,8 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
         .unwrap()
         .push(json!({"phrase":"收好","target":"neutral"}));
     assert_eq!(
-        inspect(3, &current).unwrap(),
-        (3, current.to_string(), false)
+        inspect(4, &current).unwrap(),
+        (4, current.to_string(), false)
     );
     for (expression, cause) in [
         (Value::Null, "mixed idle"),
@@ -219,13 +235,13 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
         ),
     ] {
         current["frames"][0]["actors"][1]["expression"] = expression;
-        let err = inspect(3, &current).unwrap_err();
+        let err = inspect(4, &current).unwrap_err();
         assert!(err.to_string().contains(cause), "{err}");
     }
     let slot = current["frames"][0]["actors"][1].as_object_mut().unwrap();
     assert!(slot.remove("expression").is_some());
     assert!(
-        inspect(3, &current)
+        inspect(4, &current)
             .unwrap_err()
             .to_string()
             .contains("slot")
@@ -272,7 +288,7 @@ fn expression_renames_validate_bijectivity_and_rewrite_initial_and_triggered_tar
         &renames,
     )
     .unwrap();
-    assert_eq!(ver, 3);
+    assert_eq!(ver, 4);
     assert!(!reset);
     let parsed: Value = serde_json::from_str(&converted).unwrap();
     assert_eq!(

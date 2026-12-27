@@ -2152,6 +2152,7 @@ fn adv_projects_only_current_pages_viewpoint_start_and_space_catalog() {
     .bind(())
     .unwrap()
     .with_direction(
+        std::num::NonZeroUsize::new(2).unwrap(),
         (),
         "PRIVATE_DIRECTION".into(),
         Repair::new(std::num::NonZeroUsize::new(2).unwrap(), "repair".into())
@@ -2197,8 +2198,63 @@ fn adv_projects_only_current_pages_viewpoint_start_and_space_catalog() {
         input,
         serde_json::json!({"start":"unlisted","viewpoint":"嘉祥","input_pages":1,"pages":["玩家原话","红豆：CANDIDATE_NARRATIVE"]})
     );
+    // No prior direction documents exist. Only the director sees the recent committed text.
+    let direction = |story: &StoryContext| {
+        let turn = TurnContext::new(story, "玩家原话", "request", "attempt");
+        nekos::components::adv::Direction::prepare(
+            &timeline,
+            &turn,
+            &draft,
+            binding.direction().unwrap(),
+        )
+        .1
+    };
+    let mut past = story.transcript[0].clone();
+    past.turn.id = "turn-1".into();
+    past.turn.user_input.clear();
+    past.narrative = "[枫和桂收碗。]".into();
+    story.transcript[0].turn.parent_turn_id = Some(past.turn.id.clone());
+    story.transcript.insert(0, past.clone());
+    past.turn.id = "older".into();
+    past.narrative = "EXCLUDED_OLDER".into();
+    story.transcript[0].turn.parent_turn_id = Some(past.turn.id.clone());
+    story.transcript.insert(0, past);
+    let dir = direction(&story);
+    let logical = dir.logical_context.as_ref().unwrap();
+    assert_eq!(
+        logical.authority.as_ref().unwrap().committed_turn_ids,
+        ["turn-1", "turn-2"]
+    );
+    assert!(logical.fixed.is_empty() && logical.history.is_empty());
+    assert_eq!(logical.input.text(), dir.input.text());
+    let payload: serde_json::Value = serde_json::from_str(&dir.input.text()).unwrap();
+    assert_eq!(
+        payload["history"],
+        serde_json::json!([
+            {"input_pages":0,"pages":["[枫和桂收碗。]"]},
+            {"input_pages":1,"pages":["嘉祥：晚安。","红豆：晚安。"]}
+        ])
+    );
+    assert_eq!(payload["previous"], serde_json::json!([]));
+    assert!(!dir.input.text().contains("EXCLUDED_OLDER"));
+    assert_eq!(
+        request(&story, "玩家原话").unwrap().input.text(),
+        req.input.text()
+    );
     story.transcript.clear();
     story.session.last_turn_id = None;
+    let empty = direction(&story);
+    assert_eq!(dir.instructions, empty.instructions);
+    assert_eq!(dir.schema, empty.schema);
+    assert!(
+        empty
+            .logical_context
+            .unwrap()
+            .authority
+            .unwrap()
+            .committed_turn_ids
+            .is_empty()
+    );
     let first = request(&story, "").unwrap();
     assert_eq!(first.instructions, req.instructions);
     assert_eq!(first.schema, req.schema);

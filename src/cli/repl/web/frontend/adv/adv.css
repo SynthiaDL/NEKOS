@@ -99,10 +99,10 @@ body.adv-host {
 }
 .adv-counter { white-space:nowrap; font-variant-numeric:tabular-nums }
 .adv-head time {
-  flex:none; color:var(--adv-gold); font:inherit; font-variant-numeric:tabular-nums;
+  flex:none; color:inherit; font:inherit; font-variant-numeric:tabular-nums;
   padding-left:1em; border-left:1px solid #fff4; white-space:nowrap
 }
-.adv-head time span { color:var(--adv-white); margin-right:.25em }
+.adv-head time span { margin-right:.25em }
 
 /* Keep the art visible under a single feathered shadow, including under the editor. */
 .adv-box,#composer.adv-band {
