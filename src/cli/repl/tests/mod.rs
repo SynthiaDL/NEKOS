@@ -1614,7 +1614,7 @@ fn debug_state_and_config_and_planning_render_details() {
                     backend: "dir_backend".into(),
                     model: "dir_model".into(),
                 },
-                failure: nekos::components::adv::Failure::Neutral,
+                protocol_repair_attempts: 1,
             }),
             image_model: None,
             image_effort: None,
@@ -1623,7 +1623,7 @@ fn debug_state_and_config_and_planning_render_details() {
                 backend: "adv_backend".into(),
                 model: "adv_model".into(),
             },
-            failure: nekos::components::adv::Failure::Neutral,
+            protocol_repair_attempts: 2,
         }),
         options: nekos::orchestrator::DebugOptionsConfig {
             enabled: true,
@@ -1661,9 +1661,9 @@ fn debug_state_and_config_and_planning_render_details() {
         "伏笔设定: 候选数=5, 活跃上限=30, 定时休眠上限=40, history=compact(limit=65000, retain=8)",
         "普通人物动机: 直接准入=3，需核验现场依据=4",
         "伏笔回收: 写手直接切入，退避阶梯=[3, 6, 12]",
-        "ADV 背景判定已启用，绑定 adv_backend:adv_model，失败时保留正文并使用中性底色",
+        "ADV 背景判定已启用，绑定 adv_backend:adv_model，输出纠错上限 2 次，调用失败或纠错耗尽时中止本轮",
         "  本地动态待机可用 8 人",
-        "  立绘分镜 dir_backend:dir_model，与判景并行，失败时保留背景和正文。同次请求安排表情，表情语义无效时保留镜头",
+        "  立绘分镜 dir_backend:dir_model，与判景并行，镜头与表情合计最多纠错 1 次。仅表情出错时锁定镜头，调用失败或纠错耗尽时中止本轮",
     ] {
         assert!(
             config_str.contains(expected),
@@ -3914,7 +3914,7 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
         "{expr_fallback}"
     );
 
-    // 6. AdvDecision + adv_expression_validation: normal, degraded Chinese summary, and fallback
+    // 6. AdvDecision + adv_expression_validation: normal, historical summaries, and fallback
     let adv_ok = render_single(
         "adv_decision",
         serde_json::json!({
@@ -3961,8 +3961,9 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
 }
 
 #[tokio::test]
-async fn debug_adv_and_attempt_render_expression_summaries_and_degradation() {
-    use nekos::components::adv::{Failure, Settings};
+async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
+    use nekos::components::adv::{Repair, Settings};
+    use std::num::NonZeroUsize;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -3987,8 +3988,8 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_degradation() {
             Box::pin(async move {
                 let props = &request.schema["properties"];
                 let value = if request.name == "adv_direction" {
-                    let turn = self.0.fetch_add(1, Ordering::SeqCst);
-                    if turn == 0 {
+                    let call = self.0.fetch_add(1, Ordering::SeqCst);
+                    if call == 0 {
                         serde_json::json!({
                             "edits": [{"p": 1, "op": "cut", "who": ["香草", "巧克力"]}],
                             "expressions": [
@@ -3996,11 +3997,24 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_degradation() {
                                 {"p": 1, "who": "巧克力", "target": "surprise", "phrase": "给巧克力的"}
                             ]
                         })
-                    } else {
+                    } else if call == 1 {
                         serde_json::json!({
                             "edits": [{"p": 1, "op": "near", "who": ["香草"]}],
                             "expressions": [
                                 {"p": 1, "who": "香草", "target": "sad", "phrase": "不存在的短语"}
+                            ]
+                        })
+                    } else {
+                        let data: serde_json::Value =
+                            serde_json::from_str(&request.input.text()).unwrap();
+                        let repair = &data["protocol_correction"];
+                        assert_eq!(repair["scope"], "expressions");
+                        assert_eq!(repair["locked_edits"][0]["op"], "near");
+                        assert_eq!(repair["instruction"], "fixture repair direction");
+                        serde_json::json!({
+                            "edits": [],
+                            "expressions": [
+                                {"p": 1, "who": "香草", "target": "sad", "phrase": "给巧克力的"}
                             ]
                         })
                     }
@@ -4029,16 +4043,23 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_degradation() {
     let dir = tempfile::tempdir().unwrap();
     let catalog = crate::catalog_fixture::catalog();
     let client = AdvExprClient(Arc::new(AtomicUsize::new(0)));
-    let binding = Settings::new("fixture adv".into(), Failure::Abort)
-        .bind(Box::new(client.clone()) as Box<dyn nekos_inference::types::StructuredClient>)
-        .unwrap()
-        .with_direction(
-            Box::new(client.clone()),
-            "fixture direction".into(),
-            Failure::Abort,
-            adv_portraits::install(&dir.path().join("cast"), &catalog),
-        )
-        .unwrap();
+    let binding = Settings::new(
+        "fixture adv".into(),
+        Repair::new(NonZeroUsize::MIN, "fixture repair selection".into())
+            .check()
+            .unwrap(),
+    )
+    .bind(Box::new(client.clone()) as Box<dyn nekos_inference::types::StructuredClient>)
+    .unwrap()
+    .with_direction(
+        Box::new(client.clone()),
+        "fixture direction".into(),
+        Repair::new(NonZeroUsize::MIN, "fixture repair direction".into())
+            .check()
+            .unwrap(),
+        adv_portraits::install(&dir.path().join("cast"), &catalog),
+    )
+    .unwrap();
     let runtime = fixture_runtime(
         &dir.path().join("db"),
         None,
@@ -4113,12 +4134,12 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_degradation() {
         "{attempt_turn1}"
     );
 
-    // Turn 2: valid camera (near) + invalid semantic expression -> degraded gracefully
+    // Turn 2 keeps the validated camera while correcting the expression cue.
     render_cmd(&executor.execute(Command::parse(":continue").unwrap()).await);
     let adv_turn2 = render_cmd(&executor.execute(Command::parse(":debug adv").unwrap()).await);
     assert!(
         adv_turn2.contains("[ADV 演出]")
-            && adv_turn2.contains("立绘入镜 1/1 页，近景 1 页，短语触发表情 0 次"),
+            && adv_turn2.contains("立绘入镜 1/1 页，近景 1 页，短语触发表情 1 次"),
         "{adv_turn2}"
     );
     let attempt_turn2 = render_cmd(
@@ -4130,7 +4151,7 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_degradation() {
         attempt_turn2.contains("local:adv_expression_validation")
             && attempt_turn2.contains("第 1 页表情短语不存在或不唯一")
             && attempt_turn2.contains("[ADV 演出]")
-            && attempt_turn2.contains("本轮表情指令未采用，保留分镜。第 1 页表情短语不存在或不唯一"),
+            && attempt_turn2.contains("短语触发表情 1 次"),
         "{attempt_turn2}"
     );
 }
@@ -4358,7 +4379,12 @@ async fn web_browser_fixture() {
         .with_direction(
             Box::new(WebModel),
             "fixture direction".into(),
-            nekos::components::adv::Failure::Abort,
+            nekos::components::adv::Repair::new(
+                std::num::NonZeroUsize::MIN,
+                "fixture repair direction".into(),
+            )
+            .check()
+            .unwrap(),
             if std::env::var("NEKOS_TEST_EMOTE").as_deref() == Ok("1") {
                 use nekos::components::adv::{Installation, Portraits};
                 let portraits = std::sync::Arc::new(

@@ -1,6 +1,6 @@
 //! Sparse director decisions are applied once. History stores complete frames, never file paths.
 mod expression;
-use super::{Catalog, CheckedTrack, Data, Error, Timeline, cast::Cast};
+use super::{Catalog, CheckedTrack, Error, Timeline, cast::Cast};
 use crate::components::adv::turn_pages;
 use crate::components::{
     context::{LogicalContext, TurnContext, authority_for_turn_ids},
@@ -314,11 +314,6 @@ impl Record {
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SceneCut {
-    Angle,
-    Room,
-}
 
 impl CheckedTrack {
     pub fn frames(&self) -> Option<impl Serialize + '_> {
@@ -327,36 +322,28 @@ impl CheckedTrack {
             Record::Unavailable {} => None,
         }
     }
-    pub(crate) fn without_direction(&mut self) {
-        self.direction = Some(Record::Unavailable {});
+}
+
+#[derive(Debug)]
+pub(crate) struct Directed(Record);
+
+impl Directed {
+    pub(crate) fn apply(self, track: &mut CheckedTrack) {
+        track.direction = Some(self.0);
     }
-    // Compare the actual cameras, including returns to an existing angle.
-    // A forecast or a lighting variant alone never changes the blocking.
-    fn scene_cuts(&self) -> Vec<(usize, SceneCut)> {
-        let Data::Selected { start, changes, .. } = &self.data else {
-            return vec![];
-        };
-        let mut cuts = vec![];
-        let camera = |id: &str| {
-            self.state
-                .image(id)
-                .map(|image| image.camera.as_ref())
-                .or_else(|| self.extension.as_ref()?.camera(id, start))
-        };
-        let mut current = camera(start);
-        for change in changes {
-            let next = camera(&change.background);
-            match (current, next) {
-                (Some(a), Some(b)) if a.site == b.site => {
-                    if a.base != b.base {
-                        cuts.push((change.page, SceneCut::Angle));
-                    }
-                }
-                _ => cuts.push((change.page, SceneCut::Room)),
-            }
-            current = next;
-        }
-        cuts
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum DirectionError {
+    #[error(transparent)]
+    Shot(crate::Error),
+    #[error("{0}")]
+    Expression(String),
+}
+
+impl DirectionError {
+    fn shot(reason: impl Into<String>) -> Self {
+        Self::Shot(Error::InvalidModelOutput(reason.into()).into())
     }
 }
 
@@ -374,8 +361,6 @@ impl Blocking {
     }
 
     fn remember(&mut self, frame: &Frame) {
-        // Holding a shot or reacting after an angle change keeps the visible
-        // positions, but must not reinstate the old camera's ordering constraint.
         if frame.camera != Camera::Near && matches!(frame.cue, Cue::Cut | Cue::Enter | Cue::Exit) {
             self.order = frame.actors.iter().map(|a| a.id.clone()).collect();
         }
@@ -423,11 +408,7 @@ impl Timeline {
             self.blocking.clear();
             self.blocking.viewpoint = Some(viewpoint.clone());
         }
-        let mut cuts = track.scene_cuts().into_iter().peekable();
-        for (index, frame) in frames.iter().enumerate() {
-            if cuts.next_if(|(page, _)| *page == index + 1).is_some() {
-                self.blocking.clear();
-            }
+        for frame in frames {
             self.blocking.remember(frame);
         }
     }
@@ -541,39 +522,63 @@ impl Direction {
         })
     }
     pub(crate) fn accept(
-        self,
-        value: Value,
+        &self,
+        mut value: Value,
         schema: &Value,
-        track: &mut CheckedTrack,
-    ) -> crate::Result<Option<String>> {
-        let answer: Answer = SchemaValue::new(value).check(schema, STAGE)?.decode()?;
-        let (record, diagnostic) = self
-            .compile(&answer, &track.scene_cuts())
-            .map_err(|e| Error::InvalidModelOutput(e.into()))?;
-        track.direction = Some(record);
-        Ok(diagnostic)
+    ) -> Result<Directed, DirectionError> {
+        let decode = |value| {
+            SchemaValue::new(value)
+                .check(schema, STAGE)?
+                .decode::<Answer>()
+        };
+        let answer = match decode(value.clone()) {
+            Ok(answer) => answer,
+            Err(error) => {
+                // Only lock the original edits for expression repair if they pass
+                // both structural and semantic validation. Never publish this probe.
+                if let Some(object) = value.as_object_mut() {
+                    object.insert("expressions".into(), json!([]));
+                    if let Ok(probe) = decode(value) {
+                        self.compile_shots(&probe.edits)?;
+                        return Err(DirectionError::Expression(format!("表情格式无效，{error}")));
+                    }
+                }
+                return Err(DirectionError::Shot(error.into()));
+            }
+        };
+        let mut frames = self.compile_shots(&answer.edits)?;
+        self.apply_expressions(&answer.expressions, &mut frames)
+            .map_err(DirectionError::Expression)?;
+        let record = Record::Directed {
+            viewpoint: self.viewpoint.clone(),
+            input_pages: self.input_pages,
+            frames,
+        };
+        record
+            .check(&self.assets.cast, self.input_pages, &self.pages)
+            .map_err(DirectionError::shot)?;
+        Ok(Directed(record))
     }
-    fn compile(
-        mut self,
-        answer: &Answer,
-        changes: &[(usize, SceneCut)],
-    ) -> Result<(Record, Option<String>), &'static str> {
+    fn compile_shots(&self, edits: &[Edit]) -> Result<Vec<Frame>, DirectionError> {
         let total = self.pages.len();
         let mut last = 0;
-        for edit in &answer.edits {
+        for edit in edits {
             if edit.p <= last || edit.p > total {
-                return Err("分镜页码越界、重复或乱序");
+                return Err(DirectionError::shot(format!(
+                    "分镜页码 {} 越界、重复或乱序",
+                    edit.p
+                )));
             }
             last = edit.p;
         }
-        let mut edits = answer.edits.iter().peekable();
+        let mut edits = edits.iter().peekable();
         let mut frame = self.previous.clone();
         // Only the second pass may inherit an expression. Never copy a
         // phrase from the previous turn into every provisional frame.
         for slot in &mut frame.actors {
             slot.expression = None;
         }
-        let blocking = &mut self.blocking;
+        let mut blocking = self.blocking.clone();
         let cast = &self.assets.cast;
         let mut known = std::collections::BTreeSet::new();
         for member in &cast.actors {
@@ -581,7 +586,6 @@ impl Direction {
                 known.insert(member.id.as_str());
             }
         }
-        let mut cuts = changes.iter().copied().peekable();
         let mut frames = Vec::with_capacity(total);
         for (i, line) in self.pages.iter().enumerate() {
             let p = i + 1;
@@ -593,47 +597,36 @@ impl Direction {
                     known.insert(member.id.as_str());
                 }
             }
-            let cut = cuts.next_if(|(page, _)| *page == p).map(|(_, kind)| kind);
-            if cut.is_some() {
-                blocking.clear();
-            }
-            let reset = cut == Some(SceneCut::Room);
             frame.cue = Cue::Hold;
             for slot in &mut frame.actors {
                 slot.focus = true;
             }
-            let current = edits.next_if(|e| e.p == p);
-            if let Some(edit) = current {
-                if reset && edit.op == Op::In {
-                    frame = Frame::empty();
+            if let Some(edit) = edits.next_if(|e| e.p == p) {
+                frame
+                    .apply(cast, edit)
+                    .and_then(|()| frame.check(cast, &self.viewpoint))
+                    .map_err(|reason| {
+                        DirectionError::shot(format!(
+                            "第 {p} 页分镜{reason}（{}）",
+                            edit.who.join("、")
+                        ))
+                    })?;
+                if let Some(actor) = cast
+                    .actors
+                    .iter()
+                    .find(|actor| frame.contains(&actor.id) && !known.contains(actor.id.as_str()))
+                {
+                    return Err(DirectionError::shot(format!(
+                        "第 {p} 页{}提前入镜，该角色不在起始画面中，本轮截至该页也未出现姓名",
+                        actor.name
+                    )));
                 }
-                frame.apply(cast, edit)?;
-            }
-            if reset {
-                if !current.is_some_and(|e| matches!(e.op, Op::Cut | Op::Near | Op::In)) {
-                    frame = Frame::empty();
-                }
-                frame.cue = Cue::Cut;
-            } else if cut == Some(SceneCut::Angle) && matches!(frame.cue, Cue::Enter | Cue::Exit) {
-                frame.cue = Cue::Cut;
-            }
-            if current.is_some() {
                 blocking.arrange(cast, &mut frame);
                 blocking.remember(&frame);
             }
-            if frame.actors.iter().any(|a| !known.contains(a.id.as_str())) {
-                return Err("分镜在角色首次可知之前提前入镜");
-            }
             frames.push(frame.clone());
         }
-        let diagnostic = self.apply_expressions(&answer.expressions, changes, &mut frames);
-        let record = Record::Directed {
-            viewpoint: self.viewpoint,
-            input_pages: self.input_pages,
-            frames,
-        };
-        record.check(cast, self.input_pages, &self.pages)?;
-        Ok((record, diagnostic))
+        Ok(frames)
     }
 }
 

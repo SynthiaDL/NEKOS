@@ -5,11 +5,14 @@ use super::{
 use crate::{
     Result,
     components::{
-        adv::{CheckedTrack, Direction, Failure, Selection},
+        adv::{CheckedTrack, Decision, Direction, Protocol, Rejection, Scope, Selection},
         context::TurnContext,
         writing::CheckedTurnDraft,
     },
 };
+use futures::{StreamExt, stream::FuturesUnordered};
+use nekos_inference::types::{NativeOutput, StructuredRequest};
+use serde_json::Value;
 
 impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator<W, R, P> {
     pub(super) async fn direct_adv(
@@ -34,82 +37,124 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         else {
             return Ok(None);
         };
-        progress(TurnProgress::AdvSelection);
-        let scene = invoke(binding.client.as_ref(), lanes, request);
-        let (background, foreground) = if let Some(d) = &binding.director {
+        let mut pending = vec![(
+            binding.client.as_ref(),
+            Protocol::selection(selection, request, binding.repair()),
+        )];
+        if let Some(d) = &binding.director {
             let (task, request) = Direction::prepare(&snapshot.adv, &turn, draft, &d.instructions);
-            progress(TurnProgress::AdvDirection);
-            let foreground = invoke(d.client.as_ref(), lanes, request);
-            tokio::pin!(scene, foreground);
-            // Persist the faster call immediately. Cancellation while waiting for its
-            // sibling must not lose metering for a completed request.
-            let (bg, fg) = tokio::select! {
-                done = &mut scene => {
-                    let bg = done.record(trace).await?;
-                    (bg, foreground.await.record(trace).await?)
-                }
-                done = &mut foreground => {
-                    let fg = done.record(trace).await?;
-                    (scene.await.record(trace).await?, fg)
-                }
-            };
-            (bg, Some((task, fg, d.failure)))
-        } else {
-            (scene.await.record(trace).await?, None)
-        };
-        let result = match background {
-            Ok((value, schema)) => {
-                let result = selection.accept(value, &schema);
-                if let Err(e) = &result {
-                    trace
-                        .record_validation_stage("adv_validation", format!("{e:#}"))
-                        .await?;
-                }
-                result
+            pending.push((
+                d.client.as_ref(),
+                Protocol::direction(task, request, &d.repair),
+            ));
+        }
+
+        let mut background = None;
+        let mut foreground = None;
+        let mut selection_notes = Vec::new();
+        let mut direction_notes = Vec::new();
+        while !pending.is_empty() {
+            let mut calls = FuturesUnordered::new();
+            for (client, protocol) in pending.drain(..) {
+                progress(call_progress(&protocol));
+                calls.push(async move {
+                    let completion = invoke(client, lanes, protocol.request().clone()).await;
+                    (client, protocol, completion)
+                });
             }
-            Err(e) => Err(e),
-        };
-        let mut decision = match result {
-            Ok(selected) => selected,
-            Err(error) if binding.failure() == Failure::Neutral => {
-                tracing::warn!(%error,"ADV selection unavailable, using neutral background");
-                CheckedTrack::unavailable(&snapshot.adv)
-            }
-            Err(e) => return Err(e),
-        };
-        let mut expression_issue = None;
-        if let Some((task, result, failure)) = foreground {
-            let checked = match result {
-                Ok((value, schema)) => {
-                    let result = task.accept(value, &schema, &mut decision);
-                    if let Err(e) = &result {
-                        trace
-                            .record_validation_stage("adv_direction_validation", format!("{e:#}"))
-                            .await?;
+            // Persist the first receipt even if cancellation interrupts the sibling.
+            // Drain the round before paying for any corrections. Accepted work stays put.
+            let mut selection_error: Option<crate::Error> = None;
+            let mut direction_error: Option<crate::Error> = None;
+            let mut selection_retry = None;
+            let mut direction_retry = None;
+            while let Some((client, mut protocol, completion)) = calls.next().await {
+                let is_selection = protocol.is_selection();
+                let (error_slot, retry_slot, notes) = if is_selection {
+                    (
+                        &mut selection_error,
+                        &mut selection_retry,
+                        &mut selection_notes,
+                    )
+                } else {
+                    (
+                        &mut direction_error,
+                        &mut direction_retry,
+                        &mut direction_notes,
+                    )
+                };
+                let raw = match completion.record(trace).await? {
+                    Ok(raw) => raw,
+                    Err(error) => {
+                        *error_slot = Some(error);
+                        continue;
                     }
-                    result
+                };
+                match protocol.accept(&raw) {
+                    Ok(Decision::Background(selected, issue)) => {
+                        if protocol.round() > 0 {
+                            notes.push(format!("判景纠错 {} 次后通过。", protocol.round()));
+                        }
+                        if let Some(reason) = issue {
+                            trace
+                                .record_validation_stage("adv_prediction_validation", &reason)
+                                .await?;
+                            tracing::warn!(%reason, "discarded invalid ADV forecast");
+                            notes.push(reason);
+                        }
+                        background = Some(selected);
+                    }
+                    Ok(Decision::Foreground(directed)) => {
+                        if protocol.round() > 0 {
+                            notes.push(format!(
+                                "分镜与表情合计纠错 {} 次后通过。",
+                                protocol.round()
+                            ));
+                        }
+                        foreground = Some(directed);
+                    }
+                    Err(Rejection { scope, error }) => {
+                        let stage = match scope {
+                            Scope::Selection => "adv_validation",
+                            Scope::Direction => "adv_direction_validation",
+                            Scope::Expressions => "adv_expression_validation",
+                        };
+                        trace
+                            .record_validation_stage(stage, format!("{error:#}"))
+                            .await?;
+                        match protocol.correct(raw, error) {
+                            Ok(()) => {
+                                tracing::info!(
+                                    stage,
+                                    round = protocol.round(),
+                                    "correcting ADV output"
+                                );
+                                *retry_slot = Some((client, protocol));
+                            }
+                            Err(error) => {
+                                *error_slot = Some(error);
+                            }
+                        }
+                    }
                 }
-                Err(e) => Err(e),
-            };
-            match checked {
-                Ok(Some(reason)) => {
-                    trace
-                        .record_validation_stage("adv_expression_validation", &reason)
-                        .await?;
-                    tracing::warn!(%reason, "ADV expressions rejected, retaining camera direction");
-                    expression_issue = Some(reason);
-                }
-                Ok(None) => {}
-                Err(error) if failure == Failure::Abort => return Err(error),
-                Err(error) => {
-                    tracing::warn!(%error,"ADV direction unavailable, retaining text and scenery");
-                    decision.without_direction();
-                }
+            }
+            if let Some(error) = pick_failure(selection_error, direction_error) {
+                return Err(error);
+            }
+            if let Some(retry) = selection_retry {
+                pending.push(retry);
+            }
+            if let Some(retry) = direction_retry {
+                pending.push(retry);
             }
         }
+        let mut decision = background.expect("ADV selection passed");
+        if let Some(directed) = foreground {
+            directed.apply(&mut decision);
+        }
         let mut summary = decision.summary();
-        if let Some(reason) = expression_issue {
-            summary.push_str("\n本轮表情指令未采用，保留分镜。");
+        for reason in selection_notes.into_iter().chain(direction_notes) {
+            summary.push('\n');
             summary.push_str(&reason);
         }
         trace
@@ -125,15 +170,42 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
     }
 }
 
-use nekos_inference::types::{NativeOutput, StructuredRequest};
-use serde_json::Value;
+fn pick_failure(
+    selection: Option<crate::Error>,
+    direction: Option<crate::Error>,
+) -> Option<crate::Error> {
+    match (selection, direction) {
+        (Some(sel), Some(dir)) => {
+            if super::find_context_limit_error(&sel).is_some()
+                || super::find_context_limit_error(&dir).is_none()
+            {
+                Some(sel)
+            } else {
+                Some(dir)
+            }
+        }
+        (Some(err), None) | (None, Some(err)) => Some(err),
+        (None, None) => None,
+    }
+}
+
+fn call_progress(protocol: &Protocol<'_>) -> TurnProgress {
+    let round = protocol.round();
+    let max_rounds = protocol.budget();
+    match protocol.scope() {
+        Scope::Selection if round == 0 => TurnProgress::AdvSelection,
+        Scope::Direction if round == 0 => TurnProgress::AdvDirection,
+        Scope::Selection => TurnProgress::AdvSelectionRepair { round, max_rounds },
+        Scope::Direction => TurnProgress::AdvDirectionRepair { round, max_rounds },
+        Scope::Expressions => TurnProgress::AdvExpressionRepair { round, max_rounds },
+    }
+}
 
 struct Completion {
     stage: String,
     backend: String,
     model: String,
     input: String,
-    schema: Value,
     result: nekos_inference::Result<NativeOutput<Value>>,
 }
 
@@ -151,20 +223,18 @@ async fn invoke(
         backend,
         model,
         input: request.input.text().into_owned(),
-        schema: request.schema.clone(),
         result: client.complete_native(request).await,
     }
 }
 
 impl Completion {
-    // A diagnostics failure must never be treated as an optional model failure.
-    async fn record(self, trace: &mut AttemptTrace<'_>) -> Result<Result<(Value, Value)>> {
+    // The outer error stops recording. Model errors still allow sibling accounting.
+    async fn record(self, trace: &mut AttemptTrace<'_>) -> Result<Result<Value>> {
         let Self {
             stage,
             backend,
             model,
             input,
-            schema,
             result,
         } = self;
         match result {
@@ -174,7 +244,7 @@ impl Completion {
                 trace
                     .record_model_stage(&stage, &backend, &model, &raw)
                     .await?;
-                Ok(Ok((raw.value, schema)))
+                Ok(Ok(raw.value))
             }
             Err(mut error) => {
                 // A local rejection carries its own receipt. A provider refusal

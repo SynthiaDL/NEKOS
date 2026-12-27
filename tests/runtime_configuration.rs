@@ -104,8 +104,8 @@ async fn storage() -> (tempfile::TempDir, Storage) {
 
 #[tokio::test]
 async fn direction_requires_the_same_pack_and_portrait_manifest_at_both_assembly_boundaries() {
-    use nekos::components::adv::{Catalog, Failure, Settings};
-    use std::path::Path;
+    use nekos::components::adv::{Catalog, Repair, Settings};
+    use std::{num::NonZeroUsize, path::Path};
 
     let fixture = common::RuntimeFixture::new();
     let config = common::load_config(&fixture).unwrap();
@@ -122,7 +122,15 @@ async fn direction_requires_the_same_pack_and_portrait_manifest_at_both_assembly
         .unwrap()
     };
     let portraits = adv_portraits::install(&dir.path().join("cast"), &other(&manifest));
-    let settings = Settings::new("scene".into(), Failure::Abort);
+    let settings = Settings::new(
+        "scene".into(),
+        Repair::new(NonZeroUsize::MIN, "repair scene".into())
+            .check()
+            .unwrap(),
+    );
+    let repair = Repair::new(NonZeroUsize::MIN, "repair direction".into())
+        .check()
+        .unwrap();
     let mut startup = config.clone();
     startup.adv = Some(
         settings
@@ -132,7 +140,7 @@ async fn direction_requires_the_same_pack_and_portrait_manifest_at_both_assembly
             .with_direction(
                 config.draft.clone(),
                 "direction".into(),
-                Failure::Abort,
+                repair.clone(),
                 portraits.clone(),
             )
             .unwrap(),
@@ -151,7 +159,7 @@ async fn direction_requires_the_same_pack_and_portrait_manifest_at_both_assembly
                 .with_direction(
                     Box::new(UncalledClient),
                     "direction".into(),
-                    Failure::Abort,
+                    repair.clone(),
                     portraits.clone(),
                 )
                 .unwrap(),

@@ -10,6 +10,7 @@ struct Studio {
     meet: Arc<Barrier>,
     answers: Vec<Value>,
     pause: Option<Arc<Notify>>,
+    schema: OnceLock<Value>,
 }
 impl StructuredClient for Studio {
     fn backend_name(&self) -> &'static str {
@@ -20,10 +21,26 @@ impl StructuredClient for Studio {
     }
     fn complete(&self, request: StructuredRequest) -> CacheFuture<'_, ModelOutput<Value>> {
         assert_eq!(request.name, self.stage);
+        assert_eq!(
+            request.logical_context.as_ref().unwrap().input.text(),
+            request.input.text()
+        );
+        assert_eq!(
+            self.schema.get_or_init(|| request.schema.clone()),
+            &request.schema
+        );
+        let input: Value = serde_json::from_str(&request.input.text()).unwrap();
+        let initial = input.get("protocol_correction").is_none();
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
-            self.meet.wait().await;
-            if let Some(paused) = &self.pause {
+            if initial {
+                tokio::time::timeout(std::time::Duration::from_secs(5), self.meet.wait())
+                    .await
+                    .expect("scene and direction must start in parallel");
+            }
+            if let Some(paused) = &self.pause
+                && call == self.answers.len()
+            {
                 paused.notify_one();
                 return std::future::pending().await;
             }
@@ -36,7 +53,6 @@ fn binding(
     dir: &std::path::Path,
     scenes: Vec<Value>,
     directions: Vec<Value>,
-    failure: Failure,
     pause: Option<Arc<Notify>>,
 ) -> (Binding<Box<dyn StructuredClient>>, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -47,6 +63,7 @@ fn binding(
         meet: meet.clone(),
         answers: scenes,
         pause: None,
+        schema: OnceLock::new(),
     };
     let director = Studio {
         stage: "adv_direction",
@@ -54,14 +71,15 @@ fn binding(
         meet,
         answers: directions,
         pause,
+        schema: OnceLock::new(),
     };
-    let binding = Settings::new("scene".into(), Failure::Abort)
+    let binding = Settings::new("scene".into(), repair("fix background"))
         .bind(Box::new(scene) as Box<dyn StructuredClient>)
         .unwrap()
         .with_direction(
             Box::new(director),
             "direct".into(),
-            failure,
+            repair("fix direction"),
             portraits::install(dir, &crate::common::catalog_fixture::catalog()),
         )
         .unwrap();
@@ -71,6 +89,8 @@ fn binding(
 struct Limited {
     input: Arc<OnceLock<String>>,
     provider_rejection: bool,
+    started: Option<Arc<Notify>>,
+    wait: Option<Arc<Notify>>,
 }
 
 impl StructuredClient for Limited {
@@ -95,93 +115,120 @@ impl StructuredClient for Limited {
         } else {
             crate::support::rejected_context(&input, 91)
         };
-        Box::pin(async move { Err(error) })
+        let started = self.started.clone();
+        let wait = self.wait.clone();
+        Box::pin(async move {
+            if let Some(started) = started {
+                started.notify_one();
+            }
+            if let Some(wait) = wait {
+                wait.notified().await;
+            }
+            Err(error)
+        })
     }
 }
 
 #[tokio::test]
-async fn adv_context_limits_retain_one_receipt_and_input_on_abort_and_neutral() {
+async fn adv_context_limits_abort_without_retry_and_keep_one_receipt_and_input() {
     let (dir, db) = database().await;
     let portraits = portraits::install(dir.path(), &crate::common::catalog_fixture::catalog());
     for (direction, stage) in [(false, "adv_selection"), (true, "adv_direction")] {
-        for failure in [Failure::Abort, Failure::Neutral] {
-            for provider_rejection in [false, true] {
-                let id = create(&db).await;
-                let input = Arc::new(OnceLock::new());
-                let client: Box<dyn StructuredClient> = Box::new(Limited {
-                    input: input.clone(),
-                    provider_rejection,
-                });
-                let binding = if direction {
-                    camera(Failure::Abort, vec![json!({"changes":[]})], None)
-                        .0
-                        .with_direction(client, "direct".into(), failure, portraits.clone())
-                        .unwrap()
+        for provider_rejection in [false, true] {
+            let id = create(&db).await;
+            let input = Arc::new(OnceLock::new());
+            let client: Box<dyn StructuredClient> = Box::new(Limited {
+                input: input.clone(),
+                provider_rejection,
+                started: None,
+                wait: None,
+            });
+            let binding = if direction {
+                // Even an independently invalid response must be recorded, but
+                // there is no point in repairing it once its sibling failed.
+                let scene = if provider_rejection {
+                    json!({"changes":[{"page":999,"background":"shop-day"}]})
                 } else {
-                    Settings::new("scene".into(), failure).bind(client).unwrap()
+                    json!({"changes":[]})
                 };
-                let runtime = fixture_runtime_with_adv(
-                    db.clone(),
-                    FakeWriter::successful(1),
-                    FakeReviewClient::passing(1),
-                    isolated_turn_prompts(),
-                    Some(binding),
-                )
-                .unwrap();
-                let result = runtime.run_turn(&id, "测试画面", "limit").await;
-                let attempt = db.attempts(&id).await.unwrap().remove(0);
-                let stages = db.stages(&attempt.id).await.unwrap();
-                let limits = stages
-                    .iter()
-                    .filter(|s| s.stage == "context_limit_exceeded")
-                    .collect::<Vec<_>>();
-                assert_eq!(limits.len(), 1, "{stage}, {failure:?}");
-                let payload: Value = serde_json::from_str(&limits[0].output).unwrap();
-                assert_eq!(payload["stage"], stage);
-                let error_stage = format!("{stage}_error");
-                let calls = stages
-                    .iter()
-                    .filter(|s| s.stage == stage || s.stage == error_stage)
-                    .collect::<Vec<_>>();
-                assert_eq!(calls.len(), 1, "{stage}, {failure:?}");
-                let call = calls[0];
-                assert_eq!(call.input.as_ref().unwrap(), input.get().unwrap());
-                if provider_rejection {
-                    assert_eq!(call.stage, error_stage);
-                    assert_eq!(call.usage, nekos_contracts::Usage::ZERO);
-                    assert_eq!(payload["source"], "provider_reported");
-                } else {
-                    assert_eq!(call.stage, stage);
-                    assert_eq!(call.usage.total_tokens, 96);
-                    assert_eq!(call.usage.cached_input_tokens, 5);
-                    assert_eq!(call.physical_input_tokens, Some(91));
-                    assert_eq!(call.duration_ms, 7);
-                    assert_eq!(payload["source"], "policy_threshold");
-                }
-                match failure {
-                    Failure::Abort => {
-                        let error = result.unwrap_err();
-                        let limit = nekos::orchestrator::find_context_limit_error(&error).unwrap();
-                        assert_eq!(limit.recorded_attempt.as_ref(), Some(&attempt.id));
-                        assert!(limit.stage_record.is_none());
-                        assert!(db.history(&id).await.unwrap().is_empty());
-                        assert_eq!(attempt.status.as_str(), "failed");
-                    }
-                    Failure::Neutral => {
-                        let snapshot = runtime.session_snapshot(&id).await.unwrap();
-                        let track = snapshot.adv.get(&result.unwrap().turn_id).unwrap();
-                        assert_eq!(track.backgrounds().is_some(), direction);
-                        assert!(track.frames().is_none());
-                        assert_eq!(attempt.status.as_str(), "completed");
-                    }
-                }
+                camera(vec![scene], None)
+                    .0
+                    .with_direction(
+                        client,
+                        "direct".into(),
+                        repair("fix direction"),
+                        portraits.clone(),
+                    )
+                    .unwrap()
+            } else {
+                Settings::new("scene".into(), repair("fix background"))
+                    .bind(client)
+                    .unwrap()
+            };
+            let runtime = fixture_runtime_with_adv(
+                db.clone(),
+                FakeWriter::successful(1),
+                FakeReviewClient::passing(1),
+                isolated_turn_prompts(),
+                Some(binding),
+            )
+            .unwrap();
+            let result = runtime.run_turn(&id, "测试画面", "limit").await;
+            let attempt = db.attempts(&id).await.unwrap().remove(0);
+            let stages = db.stages(&attempt.id).await.unwrap();
+            let limits = stages
+                .iter()
+                .filter(|s| s.stage == "context_limit_exceeded")
+                .collect::<Vec<_>>();
+            assert_eq!(limits.len(), 1, "{stage}, provider={provider_rejection}");
+            let payload: Value = serde_json::from_str(&limits[0].output).unwrap();
+            assert_eq!(payload["stage"], stage);
+            let error_stage = format!("{stage}_error");
+            let calls = stages
+                .iter()
+                .filter(|s| s.stage == stage || s.stage == error_stage)
+                .collect::<Vec<_>>();
+            assert_eq!(calls.len(), 1, "{stage}, provider={provider_rejection}");
+            let call = calls[0];
+            assert_eq!(call.input.as_ref().unwrap(), input.get().unwrap());
+            if provider_rejection {
+                assert_eq!(call.stage, error_stage);
+                assert_eq!(call.usage, nekos_contracts::Usage::ZERO);
+                assert_eq!(payload["source"], "provider_reported");
+            } else {
+                assert_eq!(call.stage, stage);
+                assert_eq!(call.usage.total_tokens, 96);
+                assert_eq!(call.usage.cached_input_tokens, 5);
+                assert_eq!(call.physical_input_tokens, Some(91));
+                assert_eq!(call.duration_ms, 7);
+                assert_eq!(payload["source"], "policy_threshold");
+            }
+            let error = result.unwrap_err();
+            let limit = nekos::orchestrator::find_context_limit_error(&error).unwrap();
+            assert_eq!(limit.recorded_attempt.as_ref(), Some(&attempt.id));
+            assert!(limit.stage_record.is_none());
+            assert!(db.history(&id).await.unwrap().is_empty());
+            assert_eq!(attempt.status.as_str(), "failed");
+            if direction {
+                assert_eq!(
+                    stages.iter().any(|s| s.stage == "adv_validation"),
+                    provider_rejection
+                );
+                assert!(!stages.iter().any(|s| s.stage == "adv_selection_error"));
+                assert_eq!(
+                    stages
+                        .iter()
+                        .filter(|s| s.stage == "adv_selection" && s.usage.total_tokens == 15)
+                        .count(),
+                    1
+                );
             }
         }
     }
 }
 
 #[tokio::test]
-async fn adv_neutral_cannot_hide_context_diagnostic_storage_failure() {
+async fn adv_context_diagnostic_storage_failure_is_propagated() {
     let (dir, db) = database().await;
     let id = create(&db).await;
     tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3"))
@@ -195,6 +242,8 @@ async fn adv_neutral_cannot_hide_context_diagnostic_storage_failure() {
     let client: Box<dyn StructuredClient> = Box::new(Limited {
         input: Arc::new(OnceLock::new()),
         provider_rejection: false,
+        started: None,
+        wait: None,
     });
     let runtime = fixture_runtime_with_adv(
         db.clone(),
@@ -202,7 +251,7 @@ async fn adv_neutral_cannot_hide_context_diagnostic_storage_failure() {
         FakeReviewClient::passing(1),
         isolated_turn_prompts(),
         Some(
-            Settings::new("scene".into(), Failure::Neutral)
+            Settings::new("scene".into(), repair("fix background"))
                 .bind(client)
                 .unwrap(),
         ),
@@ -218,6 +267,127 @@ async fn adv_neutral_cannot_hide_context_diagnostic_storage_failure() {
         stages.iter().filter(|s| s.stage == "adv_selection").count(),
         1
     );
+}
+
+#[tokio::test]
+async fn context_limit_takes_precedence_over_earlier_sibling_transport_failure() {
+    struct FailingSelection {
+        direction_started: Arc<Notify>,
+        failed: Arc<Notify>,
+    }
+
+    impl StructuredClient for FailingSelection {
+        fn backend_name(&self) -> &'static str {
+            "antigravity"
+        }
+        fn model_name(&self) -> &'static str {
+            "fake-camera"
+        }
+        fn complete(&self, request: StructuredRequest) -> CacheFuture<'_, ModelOutput<Value>> {
+            assert_eq!(request.name, "adv_selection");
+            let direction_started = self.direction_started.clone();
+            let failed = self.failed.clone();
+            Box::pin(async move {
+                direction_started.notified().await;
+                failed.notify_one();
+                Err(nekos_inference::Error::Antigravity(
+                    "fixture transport failure".into(),
+                ))
+            })
+        }
+    }
+
+    let (dir, db) = database().await;
+    let portraits = portraits::install(dir.path(), &crate::common::catalog_fixture::catalog());
+    for provider_rejection in [false, true] {
+        let id = create(&db).await;
+        let direction_started = Arc::new(Notify::new());
+        let selection_failed = Arc::new(Notify::new());
+        let direction_input = Arc::new(OnceLock::new());
+        let binding = Settings::new("scene".into(), repair("fix background"))
+            .bind(Box::new(FailingSelection {
+                direction_started: direction_started.clone(),
+                failed: selection_failed.clone(),
+            }) as Box<dyn StructuredClient>)
+            .unwrap()
+            .with_direction(
+                Box::new(Limited {
+                    input: direction_input.clone(),
+                    provider_rejection,
+                    started: Some(direction_started),
+                    wait: Some(selection_failed),
+                }),
+                "direct".into(),
+                repair("fix direction"),
+                portraits.clone(),
+            )
+            .unwrap();
+        let runtime = fixture_runtime_with_adv(
+            db.clone(),
+            FakeWriter::successful(1),
+            FakeReviewClient::passing(1),
+            isolated_turn_prompts(),
+            Some(binding),
+        )
+        .unwrap();
+        let error = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            runtime.run_turn(&id, "测试并发错误优先级", "precedence"),
+        )
+        .await
+        .expect("selection and direction must complete without deadlock")
+        .unwrap_err();
+        let limit = nekos::orchestrator::find_context_limit_error(&error)
+            .expect("context limit error must take precedence over earlier sibling failure");
+        let attempt = db.attempts(&id).await.unwrap().remove(0);
+        assert_eq!(attempt.status.as_str(), "failed");
+        assert_eq!(limit.recorded_attempt.as_ref(), Some(&attempt.id));
+        assert!(limit.stage_record.is_none());
+        assert!(db.history(&id).await.unwrap().is_empty());
+
+        let stages = db.stages(&attempt.id).await.unwrap();
+        let selection_error_pos = stages
+            .iter()
+            .position(|s| s.stage == "adv_selection_error")
+            .expect("adv_selection_error must be recorded");
+        assert!(
+            stages[selection_error_pos]
+                .output
+                .contains("fixture transport failure")
+        );
+        let limit_pos = stages
+            .iter()
+            .position(|s| s.stage == "context_limit_exceeded")
+            .expect("context_limit_exceeded must be recorded");
+        assert!(
+            selection_error_pos < limit_pos,
+            "selection error must be recorded before direction context limit"
+        );
+        let payload: Value = serde_json::from_str(&stages[limit_pos].output).unwrap();
+        assert_eq!(payload["stage"], "adv_direction");
+        assert_eq!(
+            payload["source"],
+            if provider_rejection {
+                "provider_reported"
+            } else {
+                "policy_threshold"
+            }
+        );
+        let direction_stage = if provider_rejection {
+            "adv_direction_error"
+        } else {
+            "adv_direction"
+        };
+        let direction_call = stages
+            .iter()
+            .find(|s| s.stage == direction_stage)
+            .expect("direction failure receipt must be recorded");
+        assert_eq!(
+            direction_call.input.as_ref().unwrap(),
+            direction_input.get().unwrap()
+        );
+        assert!(!stages.iter().any(|s| s.stage == "adv_decision"));
+    }
 }
 
 #[tokio::test]
@@ -241,7 +411,6 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
             }),
             json!({"edits":[{"p":1,"op":"near","who":["香草"]}],"expressions":[]}),
         ],
-        Failure::Abort,
         None,
     );
     let writer = FakeWriter::new(
@@ -361,10 +530,11 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
 }
 
 #[tokio::test]
-async fn invalid_expressions_keep_shots_but_room_and_viewpoint_reset_faces() {
+async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_faces() {
     let (dir, db) = database().await;
     let id = create(&db).await;
     let cut = json!({"p":1,"op":"cut","who":["巧克力"]});
+    let near = json!({"p":1,"op":"near","who":["巧克力"]});
     let (binding, calls) = binding(
         dir.path(),
         vec![
@@ -376,16 +546,19 @@ async fn invalid_expressions_keep_shots_but_room_and_viewpoint_reset_faces() {
         vec![
             json!({"edits":[cut],"expressions":[{"p":1,"who":"巧克力","target":"smile","phrase":null}]}),
             json!({
-                "edits":[{"p":1,"op":"near","who":["巧克力"]}],
+                "edits":[near],
                 "expressions":[
                     {"p":1,"who":"巧克力","target":"surprise","phrase":null},
                     {"p":1,"who":"香草","target":"sad","phrase":null}
                 ]
             }),
-            json!({"edits":[cut],"expressions":[{"p":1,"who":"巧克力","target":"sad","phrase":"欢迎回来"}]}),
+            // Changing to another legal shot is itself an invalid repair.
+            json!({"edits":[cut],"expressions":[]}),
+            json!({"edits":[],"expressions":[{"p":1,"who":"巧克力","target":"surprise","phrase":null}]}),
+            json!({"edits":[{"p":1,"op":"lift","who":["巧克力"]}],
+                "expressions":[{"p":1,"who":"巧克力","target":"sad","phrase":"欢迎回来"}]}),
             json!({"edits":[cut],"expressions":[]}),
         ],
-        Failure::Abort,
         None,
     );
     let runtime = fixture_runtime_with_adv(
@@ -397,7 +570,18 @@ async fn invalid_expressions_keep_shots_but_room_and_viewpoint_reset_faces() {
     )
     .unwrap();
     runtime.run_turn(&id, "", "start").await.unwrap();
-    let invalid = runtime.run_turn(&id, "", "invalid").await.unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let corrected = runtime
+        .run_turn_with_progress(&id, "", "invalid", &|p| tx.send(p).unwrap())
+        .await
+        .unwrap();
+    let rounds = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|p| match p {
+            TurnProgress::AdvExpressionRepair { round, max_rounds } => Some((round, max_rounds)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rounds, [(1, 2), (2, 2)]);
     let moved = runtime.run_turn(&id, "", "move").await.unwrap();
     let mut active = runtime.open_foreground(&id).unwrap();
     runtime
@@ -410,19 +594,23 @@ async fn invalid_expressions_keep_shots_but_room_and_viewpoint_reset_faces() {
         .unwrap()
         .turn;
     let snapshot = runtime.session_snapshot(&id).await.unwrap();
-    let track = snapshot.adv.get(&invalid.turn_id).unwrap();
+    let track = snapshot.adv.get(&corrected.turn_id).unwrap();
     assert_eq!(track.backgrounds().unwrap(), [Some("/adv/living-dawn.png")]);
     let frames = json!(track.frames());
     assert_eq!(frames[0]["camera"], "near");
     assert_eq!(
         frames[0]["actors"][0]["expression"],
-        json!({"initial":"smile","after":null})
+        json!({"initial":"surprise","after":null})
     );
-    let frames = json!(snapshot.adv.get(&moved.turn_id).unwrap().frames());
+    let moved = snapshot.adv.get(&moved.turn_id).unwrap();
+    assert_eq!(moved.backgrounds().unwrap(), [Some("/adv/shop-day.png")]);
+    let frames = json!(moved.frames());
+    assert_eq!(frames[0]["camera"], "near");
+    assert_eq!(frames[0]["cue"], "lift");
     assert_eq!(
         frames[0]["actors"][0]["expression"],
         json!({
-            "initial":"neutral","after":{"phrase":"欢迎回来","target":"sad"}
+            "initial":"surprise","after":{"phrase":"欢迎回来","target":"sad"}
         })
     );
     let frames = json!(snapshot.adv.get(&switched.turn_id).unwrap().frames());
@@ -434,15 +622,35 @@ async fn invalid_expressions_keep_shots_but_room_and_viewpoint_reset_faces() {
     let attempts = db.attempts(&id).await.unwrap();
     let attempt = |name: &str| &attempts.iter().find(|a| a.request_id == name).unwrap().id;
     let stages = db.stages(attempt("invalid")).await.unwrap();
-    assert!(
+    let requests = stages
+        .iter()
+        .filter(|s| s.stage == "adv_direction")
+        .collect::<Vec<_>>();
+    assert_eq!(requests.len(), 3);
+    for pair in requests.windows(2) {
+        let detail = check_repair(
+            requests[0],
+            pair[0],
+            pair[1],
+            "expressions",
+            "fix direction",
+        );
+        assert_eq!(detail["locked_edits"], json!([near]));
+    }
+    assert_eq!(
         stages
             .iter()
-            .any(|s| s.stage == "adv_expression_validation" && s.output.contains("表情"))
+            .filter(|s| s.stage == "adv_expression_validation")
+            .count(),
+        2
     );
-    assert!(
-        stages
-            .iter()
-            .any(|s| s.stage == "adv_decision" && s.output.contains("表情指令未采用"))
+    assert_eq!(
+        stages.iter().filter(|s| s.stage == "adv_selection").count(),
+        1
+    );
+    assert_eq!(
+        stages.iter().filter(|s| s.stage == "adv_decision").count(),
+        1
     );
     assert!(!stages.iter().any(|s| s.stage == "adv_direction_validation"));
     let stages = db.stages(attempt("switch")).await.unwrap();
@@ -452,83 +660,324 @@ async fn invalid_expressions_keep_shots_but_room_and_viewpoint_reset_faces() {
     assert_eq!(input["previous"], json!([]));
     assert_eq!(input["previous_expressions"], json!({}));
     assert!(!input["actors"].as_array().unwrap().contains(&json!("香草")));
-    assert_eq!(calls.load(Ordering::SeqCst), 4);
+    assert_eq!(calls.load(Ordering::SeqCst), 6);
 }
 
 #[tokio::test]
-async fn bad_direction_cannot_erase_valid_background_and_cancellation_never_commits() {
+async fn protocol_corrections_only_repeat_invalid_branches_and_bill_each_call_once() {
+    for (background, direction) in [(true, false), (false, true), (true, true)] {
+        let (dir, db) = database().await;
+        let id = create(&db).await;
+        let mut scenes = vec![];
+        if background {
+            scenes.push(json!({"changes":[{"page":33,"background":"shop-day"}]}));
+        }
+        scenes.push(json!({"changes":[{"page":1,"background":"shop-day"}]}));
+        let mut directions = vec![];
+        if direction {
+            directions.push(json!({"edits":[{"p":33,"op":"in","who":["红豆"]}],"expressions":[]}));
+        }
+        directions.push(json!({"edits":[{"p":1,"op":"cut","who":["巧克力"]}],"expressions":[]}));
+        let (binding, _) = binding(dir.path(), scenes, directions, None);
+        let writer = FakeWriter::successful(1);
+        let runtime = fixture_runtime_with_adv(
+            db.clone(),
+            writer.clone(),
+            FakeReviewClient::passing(1),
+            isolated_turn_prompts(),
+            Some(binding),
+        )
+        .unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let turn = runtime
+            .run_turn_with_progress(&id, "", "corrected", &|p| tx.send(p).unwrap())
+            .await
+            .unwrap();
+        let progress = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
+        assert_eq!(
+            progress.contains(&TurnProgress::AdvSelectionRepair {
+                round: 1,
+                max_rounds: 2
+            }),
+            background
+        );
+        assert_eq!(
+            progress.contains(&TurnProgress::AdvDirectionRepair {
+                round: 1,
+                max_rounds: 2
+            }),
+            direction
+        );
+        assert_eq!(writer.writes.lock().unwrap().len(), 1);
+        let snapshot = runtime.session_snapshot(&id).await.unwrap();
+        let track = snapshot.adv.get(&turn.turn_id).unwrap();
+        assert_eq!(track.backgrounds().unwrap(), [Some("/adv/shop-day.png")]);
+        assert_eq!(json!(track.frames())[0]["actors"][0]["id"], "chocola");
+        let attempts = db.attempts(&id).await.unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].status.as_str(), "completed");
+        let stages = db.stages(&attempts[0].id).await.unwrap();
+        for (stage, validation, scope, instruction, invalid) in [
+            (
+                "adv_selection",
+                "adv_validation",
+                "selection",
+                "fix background",
+                background,
+            ),
+            (
+                "adv_direction",
+                "adv_direction_validation",
+                "direction",
+                "fix direction",
+                direction,
+            ),
+        ] {
+            let calls = stages
+                .iter()
+                .filter(|s| s.stage == stage)
+                .collect::<Vec<_>>();
+            assert_eq!(calls.len(), 1 + usize::from(invalid));
+            assert_eq!(
+                stages.iter().filter(|s| s.stage == validation).count(),
+                usize::from(invalid)
+            );
+            if invalid {
+                let detail = check_repair(calls[0], calls[0], calls[1], scope, instruction);
+                assert!(detail["error"].as_str().unwrap().contains("页码"));
+                assert!(detail.get("locked_edits").is_none());
+            }
+        }
+        let connection =
+            tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3")).unwrap();
+        let billed: String = connection
+            .query_row(
+                "SELECT usage_json FROM turns WHERE id=?1",
+                [&turn.turn_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let usage: Vec<nekos_contracts::Usage> = serde_json::from_str(&billed).unwrap();
+        let receipts = stages
+            .iter()
+            .filter(|s| s.usage.total_tokens > 0)
+            .map(|s| &s.usage)
+            .collect::<Vec<_>>();
+        assert_eq!(usage.iter().collect::<Vec<_>>(), receipts);
+    }
+}
+
+#[tokio::test]
+async fn premature_entrance_repairs_only_the_direction_and_saves_the_corrected_shots() {
     let (dir, db) = database().await;
     let id = create(&db).await;
-    let (bad, _) = binding(
+    let (binding, calls) = binding(
         dir.path(),
-        vec![json!({"changes":[{"page":1,"background":"shop-day"}]})],
-        vec![json!({"edits":[{"p":33,"op":"in","who":["红豆"]}],"expressions":[]})],
-        Failure::Neutral,
+        vec![json!({"changes":[]}); 2],
+        vec![
+            json!({"edits":[{"p":1,"op":"cut","who":["巧克力","香草"]}],"expressions":[]}),
+            json!({"edits":[{"p":1,"op":"cut","who":["桂","枫"]}],"expressions":[]}),
+            json!({
+                "edits":[{"p":1,"op":"cut","who":["桂"]},{"p":2,"op":"in","who":["枫"]}],
+                "expressions":[{"p":2,"who":"枫","target":"smile","phrase":null}]
+            }),
+        ],
         None,
     );
-    let make = |v| {
-        fixture_runtime_with_adv(
+    let writer = FakeWriter::new(vec![
+        Ok(draft("[巧克力和香草走到桌边。]")),
+        Ok(draft("枫：*笑*我先来。")),
+    ]);
+    let runtime = fixture_runtime_with_adv(
+        db.clone(),
+        writer.clone(),
+        FakeReviewClient::passing(2),
+        isolated_turn_prompts(),
+        Some(binding),
+    )
+    .unwrap();
+    runtime.run_turn(&id, "", "opening").await.unwrap();
+    let turn = runtime
+        .run_turn(&id, "桂，你们俩谁先来？", "pair")
+        .await
+        .unwrap();
+    assert_eq!(writer.writes.lock().unwrap().len(), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    let snapshot = runtime.session_snapshot(&id).await.unwrap();
+    let frames = json!(snapshot.adv.get(&turn.turn_id).unwrap().frames());
+    assert_eq!(frames[0]["actors"].as_array().unwrap().len(), 1);
+    assert_eq!(frames[0]["actors"][0]["id"], "cinnamon");
+    assert_eq!(frames[1]["actors"][1]["id"], "maple");
+    assert_eq!(frames[1]["actors"][1]["expression"]["initial"], "smile");
+    let attempt = db
+        .attempts(&id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|a| a.request_id == "pair")
+        .unwrap();
+    let stages = db.stages(&attempt.id).await.unwrap();
+    assert_eq!(
+        stages.iter().filter(|s| s.stage == "adv_selection").count(),
+        1
+    );
+    let directions = stages
+        .iter()
+        .filter(|s| s.stage == "adv_direction")
+        .collect::<Vec<_>>();
+    let detail = check_repair(
+        directions[0],
+        directions[0],
+        directions[1],
+        "direction",
+        "fix direction",
+    );
+    assert!(
+        detail["error"]
+            .as_str()
+            .unwrap()
+            .contains("第 1 页枫提前入镜")
+    );
+    assert!(
+        stages
+            .iter()
+            .any(|s| s.stage == "adv_decision" && s.output.contains("纠错 1 次后通过"))
+    );
+}
+
+#[tokio::test]
+async fn direction_and_expression_repairs_share_a_finite_budget_and_never_commit_invalid_results() {
+    for bad_expression in [false, true] {
+        let (dir, db) = database().await;
+        let id = create(&db).await;
+        let bad_shot = json!({"edits":[{"p":1,"op":"lift","who":["红豆"]}],"expressions":[]});
+        let mut replies = vec![bad_shot];
+        if bad_expression {
+            replies.push(
+                json!({"edits":[{"p":1,"op":"cut","who":["巧克力"]}],"expressions":"malformed"}),
+            );
+            replies.push(json!({"edits":[],"expressions":[{"p":1,"who":"巧克力","target":"smile","phrase":"不在原文"}]}));
+        } else {
+            replies.resize(3, replies[0].clone());
+        }
+        let (binding, calls) = binding(dir.path(), vec![json!({"changes":[]})], replies, None);
+        let runtime = fixture_runtime_with_adv(
             db.clone(),
             FakeWriter::successful(1),
             FakeReviewClient::passing(1),
             isolated_turn_prompts(),
-            Some(v),
+            Some(binding),
         )
-        .unwrap()
-    };
-    let runtime = make(bad);
-    let first = runtime.run_turn(&id, "", "first").await.unwrap();
-    let snap = runtime.session_snapshot(&id).await.unwrap();
-    let track = snap.adv.get(&first.turn_id).unwrap();
-    assert!(track.frames().is_none());
-    assert!(track.summary().contains("立绘分镜不可用"));
-    assert_eq!(
-        track.backgrounds().unwrap(),
-        vec![Some("/adv/shop-day.png")]
-    );
-    let stages = db
-        .stages(&db.attempts(&id).await.unwrap()[0].id)
+        .unwrap();
+        let error = runtime.run_turn(&id, "", "abort").await.unwrap_err();
+        let formatted = format!("{error:#}");
+        let (reason, exhaustion) = if bad_expression {
+            ("短语", "立绘分镜与表情合计纠错 2 次后仍未通过")
+        } else {
+            ("反应", "立绘分镜纠错 2 次后仍未通过")
+        };
+        assert!(
+            formatted.contains(reason) && formatted.contains(exhaustion),
+            "{formatted}"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert!(db.history(&id).await.unwrap().is_empty());
+        let attempt = db.attempts(&id).await.unwrap().remove(0);
+        assert_eq!(attempt.status.as_str(), "failed");
+        let stages = db.stages(&attempt.id).await.unwrap();
+        assert_eq!(
+            stages.iter().filter(|s| s.stage == "adv_selection").count(),
+            1
+        );
+        assert!(!stages.iter().any(|s| s.stage == "adv_decision"));
+        let requests = stages
+            .iter()
+            .filter(|s| s.stage == "adv_direction")
+            .collect::<Vec<_>>();
+        assert_eq!(requests.len(), 3);
+        let first = check_repair(
+            requests[0],
+            requests[0],
+            requests[1],
+            "direction",
+            "fix direction",
+        );
+        assert!(first.get("locked_edits").is_none());
+        let scope = if bad_expression {
+            "expressions"
+        } else {
+            "direction"
+        };
+        let last = check_repair(
+            requests[0],
+            requests[1],
+            requests[2],
+            scope,
+            "fix direction",
+        );
+        if bad_expression {
+            assert_eq!(
+                last["locked_edits"],
+                json!([{"p":1,"op":"cut","who":["巧克力"]}])
+            );
+            assert_eq!(
+                stages
+                    .iter()
+                    .filter(|s| s.stage == "adv_expression_validation")
+                    .count(),
+                2
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn cancellation_during_direction_or_its_repair_never_commits() {
+    for during_repair in [false, true] {
+        let (dir, db) = database().await;
+        let id = create(&db).await;
+        let started = Arc::new(Notify::new());
+        let replies = if during_repair {
+            vec![json!({"edits":[{"p":33,"op":"cut","who":[]}],"expressions":[]})]
+        } else {
+            vec![]
+        };
+        let (blocked, calls) = binding(
+            dir.path(),
+            vec![json!({"changes":[]})],
+            replies,
+            Some(started.clone()),
+        );
+        let runtime = fixture_runtime_with_adv(
+            db.clone(),
+            FakeWriter::successful(1),
+            FakeReviewClient::passing(1),
+            isolated_turn_prompts(),
+            Some(blocked),
+        )
+        .unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let turn = runtime.run_turn_cancellable(&id, "", "cancel", &|_| {}, Some(rx));
+        let (res, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(turn, async {
+                started.notified().await;
+                tx.send(()).unwrap();
+            })
+        })
         .await
         .unwrap();
-    assert!(
-        stages
-            .iter()
-            .any(|s| s.stage == "adv_direction_validation" && s.output.contains("分镜页码"))
-    );
-    let (strict, _) = binding(
-        dir.path(),
-        vec![json!({"changes":[]})],
-        vec![json!({"edits":[{"p":1,"op":"lift","who":["红豆"]}],"expressions":[]})],
-        Failure::Abort,
-        None,
-    );
-    assert!(
-        make(strict)
-            .run_turn(&id, "", "abort")
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("反应")
-    );
-    let started = Arc::new(Notify::new());
-    let (blocked, _) = binding(
-        dir.path(),
-        vec![json!({"changes":[]})],
-        vec![],
-        Failure::Neutral,
-        Some(started.clone()),
-    );
-    let runtime = make(blocked);
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let turn = runtime.run_turn_cancellable(&id, "", "cancel", &|_| {}, Some(rx));
-    let (res, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        tokio::join!(turn, async {
-            started.notified().await;
-            tx.send(()).unwrap();
-        })
-    })
-    .await
-    .unwrap();
-    assert!(res.unwrap_err().is::<TurnCancelled>());
-    assert_eq!(db.history(&id).await.unwrap().len(), 1);
+        assert!(res.unwrap_err().is::<TurnCancelled>());
+        assert!(db.history(&id).await.unwrap().is_empty());
+        assert_eq!(calls.load(Ordering::SeqCst), 1 + usize::from(during_repair));
+        let attempt = db.attempts(&id).await.unwrap().remove(0);
+        assert_eq!(attempt.status.as_str(), "cancelled");
+        if during_repair {
+            let stages = db.stages(&attempt.id).await.unwrap();
+            assert_eq!(
+                stages.iter().filter(|s| s.stage == "adv_direction").count(),
+                1
+            );
+            assert!(stages.iter().any(|s| s.stage == "adv_direction_validation"));
+        }
+    }
 }

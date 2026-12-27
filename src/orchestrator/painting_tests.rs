@@ -308,7 +308,7 @@ wait_seconds=10
 
 fn dependent_jobs() -> (Job, Job, Job) {
     use crate::components::{
-        adv::{Failure, Selection, Settings},
+        adv::{Repair, Selection, Settings},
         context::{StoryContext, TurnContext},
         writing::TurnDraft,
     };
@@ -329,21 +329,26 @@ fn dependent_jobs() -> (Job, Job, Job) {
         scene_context: "测试".into(),
         transcript: vec![],
     };
-    let binding = Settings::new("fixture".into(), Failure::Abort)
-        .with_painting(
-            Painting::new("model".into(), "low".into(), "art".into(), policy())
-                .check()
-                .unwrap(),
-        )
-        .bind(())
-        .unwrap();
+    let binding = Settings::new(
+        "fixture".into(),
+        Repair::new(std::num::NonZeroUsize::new(2).unwrap(), "repair".into())
+            .check()
+            .unwrap(),
+    )
+    .with_painting(
+        Painting::new("model".into(), "low".into(), "art".into(), policy())
+            .check()
+            .unwrap(),
+    )
+    .bind(())
+    .unwrap();
     let turn = TurnContext::new(&context, "", "request", "attempt");
     let draft = TurnDraft::new(1, "窗外".into()).check("主控").unwrap();
     let accept = |timeline: &Timeline, answer| {
         let (selection, req) = Selection::prepare(timeline, &turn, &draft, &binding)
             .unwrap()
             .unwrap();
-        selection.accept(answer, &req.schema).unwrap()
+        selection.accept(answer, &req.schema).unwrap().0
     };
     let base = accept(
         &timeline,
@@ -370,7 +375,7 @@ fn dependent_jobs() -> (Job, Job, Job) {
 
 fn forecast_and_arrival_pair() -> (Job, Job) {
     use crate::components::{
-        adv::{Failure, Selection, Settings},
+        adv::{Repair, Selection, Settings},
         context::{StoryContext, TurnContext},
         writing::TurnDraft,
     };
@@ -391,21 +396,26 @@ fn forecast_and_arrival_pair() -> (Job, Job) {
         scene_context: "测试".into(),
         transcript: vec![],
     };
-    let binding = Settings::new("fixture".into(), Failure::Abort)
-        .with_painting(
-            Painting::new("model".into(), "low".into(), "art".into(), policy())
-                .check()
-                .unwrap(),
-        )
-        .bind(())
-        .unwrap();
+    let binding = Settings::new(
+        "fixture".into(),
+        Repair::new(std::num::NonZeroUsize::new(2).unwrap(), "repair".into())
+            .check()
+            .unwrap(),
+    )
+    .with_painting(
+        Painting::new("model".into(), "low".into(), "art".into(), policy())
+            .check()
+            .unwrap(),
+    )
+    .bind(())
+    .unwrap();
     let turn = TurnContext::new(&context, "", "request", "attempt");
     let draft = TurnDraft::new(1, "窗外".into()).check("主控").unwrap();
     let accept = |timeline: &Timeline, answer| {
         let (selection, req) = Selection::prepare(timeline, &turn, &draft, &binding)
             .unwrap()
             .unwrap();
-        selection.accept(answer, &req.schema).unwrap()
+        selection.accept(answer, &req.schema).unwrap().0
     };
     let first = accept(
         &timeline,

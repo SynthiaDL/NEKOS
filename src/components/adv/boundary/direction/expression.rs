@@ -1,5 +1,5 @@
 //! Expression cues refer to visible text, never source byte offsets or animation time.
-use super::{Cast, Direction, Frame, SceneCut, Slot};
+use super::{Cast, Direction, Frame, Slot};
 use crate::components::adv::space;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -143,7 +143,6 @@ impl Direction {
         &'a self,
         decisions: &'a [Decision],
         frames: &[Frame],
-        changes: &[(usize, SceneCut)],
     ) -> Result<Decisions<'a>, String> {
         let cast = &self.assets.cast;
         let mut indexed = Decisions::new();
@@ -153,20 +152,11 @@ impl Direction {
                     .and_then(|p| usize::try_from(p).ok())
                     .and_then(|p| p.checked_sub(1))
                     .filter(|i| *i < frames.len())
-                    .ok_or_else(|| format!("表情页码 {} 越界", d.p))?;
-            let error = |reason: &str| format!("第 {} 页表情{reason}", d.p);
+                    .ok_or_else(|| format!("表情页码 {} 越界（{}）", d.p, d.who))?;
+            let error = |reason: &str| format!("第 {} 页表情{reason}（{}）", d.p, d.who);
             let actor = cast.actor(&d.who).ok_or_else(|| error("演员不在名册"))?;
             if !frames[i].contains(&actor.id) {
-                let mut reason = format!("第 {} 页表情演员不在镜内（{}）", d.p, actor.name);
-                if let Some((page, _)) = changes
-                    .iter()
-                    .rev()
-                    .find(|&&(page, kind)| page <= i + 1 && kind == SceneCut::Room)
-                {
-                    use std::fmt::Write;
-                    let _ = write!(reason, "，最近一次换地点在第 {page} 页");
-                }
-                return Err(reason);
+                return Err(error("演员不在镜内"));
             }
             if indexed.insert((i, &actor.id), d).is_some() {
                 return Err(error("演员重复"));
@@ -184,31 +174,21 @@ impl Direction {
     }
 
     // Validate the batch against final blocking before applying any of it.
-    // A malformed decision invalidates later decisions premised on it. Keep
-    // the camera and resolve the same continuation rules with no new cues.
+    // A malformed decision invalidates later decisions premised on it.
     pub(super) fn apply_expressions(
         &self,
         decisions: &[Decision],
-        changes: &[(usize, SceneCut)],
         frames: &mut [Frame],
-    ) -> Option<String> {
-        let (decisions, diagnostic) = match self.decisions(decisions, frames, changes) {
-            Ok(indexed) => (indexed, None),
-            Err(reason) => (Decisions::new(), Some(reason)),
-        };
+    ) -> Result<(), String> {
+        let decisions = self.decisions(decisions, frames)?;
         let cast = &self.assets.cast;
         let mut previous = &self.previous;
-        let mut rooms = changes
-            .iter()
-            .filter_map(|&(page, kind)| (kind == SceneCut::Room).then_some(page))
-            .peekable();
         for (i, frame) in frames.iter_mut().enumerate() {
-            let reset = rooms.next_if_eq(&(i + 1)).is_some();
             for actor in &mut frame.actors {
                 let mut initial = previous
                     .actors
                     .iter()
-                    .find(|s| !reset && s.id == actor.id)
+                    .find(|s| s.id == actor.id)
                     .map_or(cast.expressions.neutral.as_str(), |s| {
                         s.end_expression(cast)
                     });
@@ -232,6 +212,6 @@ impl Direction {
             }
             previous = frame;
         }
-        diagnostic
+        Ok(())
     }
 }

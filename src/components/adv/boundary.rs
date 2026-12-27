@@ -3,6 +3,7 @@ mod catalog;
 pub use catalog::Catalog;
 use std::sync::Arc;
 mod direction;
+mod protocol;
 mod scenery;
 use super::{Selection, turn_pages};
 use crate::components::{
@@ -14,28 +15,79 @@ pub use cast::{IdleFrame, IdlePortrait, IdleTimelines, Installation, Portraits};
 pub(crate) use direction::Direction;
 use nekos_contracts::{persistence::Document, state::Unchecked};
 use nekos_inference::types::SchemaValue;
+pub(crate) use protocol::{Decision, Protocol, Rejection, Scope};
 pub(super) use scenery::expanded_schema;
 pub use scenery::{Cache, Job, Painting, Policy};
 pub(crate) use scenery::{CacheSnapshot, ImageLease, ImageReference};
 use scenery::{EXPANDED, ExpandedTrack, Extension, Registry};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroUsize};
 
 const KIND: &str = "nekos.adv.backgrounds";
 const VERSION: u32 = 1;
 const UNLISTED: &str = "unlisted";
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Failure {
-    Neutral,
-    Abort,
+/// Bounded ADV protocol correction budget and instruction prompt.
+///
+/// ```compile_fail
+/// use nekos::components::adv::{Repair, Settings};
+/// use std::num::NonZeroUsize;
+/// fn unchecked_rejected() {
+///     let repair = Repair::new(NonZeroUsize::MIN, "fix".into());
+///     let _ = Settings::new("select".into(), repair);
+/// }
+/// ```
+#[derive(Clone)]
+pub struct Repair<State = Unchecked> {
+    attempts: NonZeroUsize,
+    instruction: String,
+    _state: State,
+}
+
+impl Repair {
+    pub fn new(attempts: NonZeroUsize, instruction: String) -> Self {
+        Self {
+            attempts,
+            instruction,
+            _state: Unchecked,
+        }
+    }
+    pub(crate) fn check_budget(attempts: NonZeroUsize) -> Result<()> {
+        if attempts.get() > 3 {
+            return Err(Error::InvalidConfiguration(
+                "protocol_repair_attempts must be in 1..=3".into(),
+            ));
+        }
+        Ok(())
+    }
+    pub fn check(self) -> Result<Repair<Checked>> {
+        Self::check_budget(self.attempts)?;
+        if self.instruction.trim().is_empty() {
+            return Err(Error::InvalidConfiguration(
+                "protocol_correction_file must not be blank".into(),
+            ));
+        }
+        Ok(Repair {
+            attempts: self.attempts,
+            instruction: self.instruction,
+            _state: Checked,
+        })
+    }
+}
+
+impl Repair<Checked> {
+    pub(crate) fn attempts(&self) -> usize {
+        self.attempts.get()
+    }
+    pub(crate) fn instruction(&self) -> &str {
+        &self.instruction
+    }
 }
 
 #[derive(Clone)]
 pub struct Settings<State = Unchecked> {
     instructions: String,
-    failure: Failure,
+    repair: Repair<Checked>,
     painting: Option<std::sync::Arc<Painting<Checked>>>,
     _state: State,
 }
@@ -57,14 +109,14 @@ pub(crate) struct Director<C> {
     pub(crate) client: C,
     pub(crate) portraits: std::sync::Arc<Portraits>,
     pub(crate) instructions: String,
-    pub(crate) failure: Failure,
+    pub(crate) repair: Repair<Checked>,
 }
 
 impl Settings {
-    pub fn new(instructions: String, failure: Failure) -> Self {
+    pub fn new(instructions: String, repair: Repair<Checked>) -> Self {
         Self {
             instructions,
-            failure,
+            repair,
             painting: None,
             _state: Unchecked,
         }
@@ -83,7 +135,7 @@ impl Settings {
         Ok(Binding {
             settings: Settings {
                 instructions: self.instructions,
-                failure: self.failure,
+                repair: self.repair,
                 painting: self.painting,
                 _state: Checked,
             },
@@ -99,7 +151,7 @@ impl<C> Binding<C> {
         mut self,
         client: C,
         instructions: String,
-        failure: Failure,
+        repair: Repair<Checked>,
         portraits: std::sync::Arc<Portraits>,
     ) -> Result<Self> {
         if instructions.trim().is_empty() {
@@ -111,7 +163,7 @@ impl<C> Binding<C> {
             client,
             portraits,
             instructions,
-            failure,
+            repair,
         });
         Ok(self)
     }
@@ -141,8 +193,8 @@ impl<C> Binding<C> {
     ) -> Option<&nekos_inference::backends::codex_app_server::images::ImageClient> {
         self.image_client.as_deref()
     }
-    pub fn failure(&self) -> Failure {
-        self.settings.failure
+    pub(crate) fn repair(&self) -> &Repair<Checked> {
+        &self.settings.repair
     }
     pub(super) fn instructions(&self) -> &str {
         &self.settings.instructions
@@ -159,7 +211,7 @@ impl<C> Binding<C> {
                 Some(d) => Some(Director {
                     client: f("adv.direction.client", d.client)?,
                     instructions: d.instructions,
-                    failure: d.failure,
+                    repair: d.repair,
                     portraits: d.portraits,
                 }),
             },
@@ -267,7 +319,30 @@ impl Track {
 
 impl Selection<'_> {
     pub(crate) fn accept(
-        self,
+        &self,
+        value: serde_json::Value,
+        schema: &serde_json::Value,
+    ) -> crate::Result<(CheckedTrack, Option<String>)> {
+        // The optional batch can never authorize a location or an image on its
+        // own after rejection. Reconstruct and validate the entire actual route,
+        // including its quota, references and privacy, before committing it.
+        match self.checked_track(value.clone(), schema) {
+            Ok(track) => Ok((track, None)),
+            Err(error) if self.painting.is_some() => {
+                let Some(route) = scenery::Expanded::arrivals_only(value, self.start) else {
+                    return Err(error);
+                };
+                let track = self.checked_track(route, schema)?;
+                Ok((
+                    track,
+                    Some(format!("本轮未采用地点预测，已保留实际判景。{error:#}")),
+                ))
+            }
+            Err(error) => Err(error),
+        }
+    }
+    fn checked_track(
+        &self,
         value: serde_json::Value,
         schema: &serde_json::Value,
     ) -> crate::Result<CheckedTrack> {
@@ -308,14 +383,6 @@ impl Selection<'_> {
 }
 
 impl CheckedTrack {
-    pub(crate) fn unavailable(timeline: &Timeline) -> Self {
-        Self {
-            data: Data::Unavailable {},
-            extension: None,
-            direction: None,
-            state: timeline.assets.clone(),
-        }
-    }
     pub(crate) fn documents(&self) -> persistence::Result<Vec<Document>> {
         let mut docs = vec![self.background_document()?];
         if let Some(record) = &self.direction {

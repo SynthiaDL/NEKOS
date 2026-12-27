@@ -54,6 +54,9 @@ pub enum TurnProgress {
     CastingAndCharacterization,
     AdvSelection,
     AdvDirection,
+    AdvSelectionRepair { round: usize, max_rounds: usize },
+    AdvDirectionRepair { round: usize, max_rounds: usize },
+    AdvExpressionRepair { round: usize, max_rounds: usize },
     OptionsGeneration,
     DraftGeneration,
     ReviewProgress { completed: usize, total: usize },
@@ -70,6 +73,15 @@ impl TurnProgress {
             Self::CastingAndCharacterization => "正在进行选角与角色化...".to_owned(),
             Self::AdvSelection => "正在为终稿选择 ADV 背景…".into(),
             Self::AdvDirection => "正在为终稿安排镜头和人物表情…".into(),
+            Self::AdvSelectionRepair { round, max_rounds } => {
+                format!("正在修正 ADV 判景（{round}/{max_rounds}）…")
+            }
+            Self::AdvDirectionRepair { round, max_rounds } => {
+                format!("正在修正立绘分镜（{round}/{max_rounds}）…")
+            }
+            Self::AdvExpressionRepair { round, max_rounds } => {
+                format!("正在修正人物表情（{round}/{max_rounds}）…")
+            }
             Self::OptionsGeneration => "正在生成建议选项...".to_owned(),
             Self::DraftGeneration => "正在生成正文初稿...".to_owned(),
             Self::ReviewProgress { completed, total } => {
@@ -1297,10 +1309,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 direction: binding.director.as_ref().map(|d| DebugDirectionConfig {
                     idle_actors: d.portraits.idle_actor_ids().count(),
                     binding: DebugModelBinding::from_client(d.client.as_ref()),
-                    failure: d.failure,
+                    protocol_repair_attempts: d.repair.attempts(),
                 }),
                 binding: DebugModelBinding::from_client(binding.client.as_ref()),
-                failure: binding.failure(),
+                protocol_repair_attempts: binding.repair().attempts(),
                 image_model: binding.painting().map(|p| p.model().into()),
                 image_effort: binding.painting().map(|p| p.effort().into()),
                 policy: binding.painting().map(|p| p.policy().clone()),
@@ -1553,7 +1565,7 @@ pub struct DebugConfigInfo {
 pub struct DebugDirectionConfig {
     pub idle_actors: usize,
     pub binding: DebugModelBinding,
-    pub failure: crate::components::adv::Failure,
+    pub protocol_repair_attempts: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1563,7 +1575,7 @@ pub struct DebugAdvConfig {
     pub image_effort: Option<String>,
     pub policy: Option<crate::components::adv::Policy<crate::components::adv::Checked>>,
     pub binding: DebugModelBinding,
-    pub failure: crate::components::adv::Failure,
+    pub protocol_repair_attempts: usize,
 }
 
 enum OptionsOutcome {

@@ -33,7 +33,8 @@ fn sparse_changes_require_increasing_in_range_pages_and_real_transitions() {
         {"page":2,"background":"unlisted"},
         {"page":3,"background":"living-dawn"}
     ]});
-    let track = selection().accept(answer, &schema).unwrap();
+    let (track, warning) = selection().accept(answer, &schema).unwrap();
+    assert!(warning.is_none());
     assert_eq!(
         track.backgrounds().unwrap(),
         [
@@ -131,12 +132,12 @@ fn discovery_enforces_privacy_prediction_and_identity_before_commit() {
     let mut angle = valid.clone();
     angle["mode"] = json!("new_angle");
     angle["reference"] = json!("living-dawn");
-    let track = accept(visit(angle.clone())).unwrap();
+    let (track, _) = accept(visit(angle.clone())).unwrap();
     let job = track.jobs().next().unwrap();
     assert_eq!(job.reference_id(), Some("living-morning"));
     assert!(!job.permits_player("facing"));
     angle["reference"] = json!("shop-day");
-    let no_view = accept(visit(angle)).unwrap();
+    let (no_view, _) = accept(visit(angle)).unwrap();
     let prompt = painting.prompt(no_view.jobs().next().unwrap());
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(prompt.lines().last().unwrap()).unwrap(),
@@ -167,8 +168,12 @@ fn discovery_enforces_privacy_prediction_and_identity_before_commit() {
             "{mode}, {reference:?}, {space:?}"
         );
     }
+    let (track, warning) =
+        accept(json!({"changes":[],"predictions":["local-park"],"additions":[valid]})).unwrap();
+    assert!(warning.unwrap().contains("预算"));
+    assert!(track.jobs().next().is_none());
+    assert_eq!(track.details()["locations"]["additions"], json!([]));
     for bad in [
-        json!({"changes":[],"predictions":["local-park"],"additions":[valid]}),
         json!({"changes":[],"predictions":[],"additions":[valid]}),
         json!({"changes":[{"page":1,"background":"local-other"}],"predictions":[],"additions":[]}),
         json!({"changes":[{"page":1,"background":"local-park"}],"predictions":[],"additions":[valid,valid]}),
@@ -214,7 +219,8 @@ fn builtin_forecasts_need_no_job_and_cannot_erase_the_selected_route() {
         "additions":[place("local-garden"),place("local-park")],
         "predictions":["shop-day","local-park"]
     });
-    let first = accept(&timeline, "living-morning", true, mixed).unwrap();
+    let (first, warning) = accept(&timeline, "living-morning", true, mixed).unwrap();
+    assert!(warning.is_none());
     assert_eq!(
         first.details()["locations"]["predictions"],
         json!(["local-park"])
@@ -226,7 +232,8 @@ fn builtin_forecasts_need_no_job_and_cannot_erase_the_selected_route() {
 
     let stay = |ids| json!({"changes":[],"additions":[],"predictions":ids});
     let builtin = stay(json!(["living-dawn"]));
-    let next = accept(&timeline, "local-garden", true, builtin.clone()).unwrap();
+    let (next, warning) = accept(&timeline, "local-garden", true, builtin.clone()).unwrap();
+    assert!(warning.is_none());
     assert_eq!(next.backgrounds().unwrap(), [Some(url.as_str()); 2]);
     assert_eq!(next.details()["locations"]["predictions"], json!([]));
     assert_eq!(next.jobs().count(), 1);
@@ -240,10 +247,141 @@ fn builtin_forecasts_need_no_job_and_cannot_erase_the_selected_route() {
         (true, stay(json!(["unlisted"])), "未登记"),
         (true, stay(json!(["local-park", "local-park"])), "重复"),
         (true, stay(json!(["local-garden"])), "已实际到达"),
+        (true, stay(json!(["local-park", 1])), "schema"),
+        (true, stay(json!({"id":"local-park"})), "schema"),
     ] {
-        let err = accept(&timeline, "local-garden", predict, answer).unwrap_err();
-        assert!(err.to_string().contains(reason), "{err}");
+        let (track, warning) = accept(&timeline, "local-garden", predict, answer).unwrap();
+        let warning = warning.unwrap();
+        assert!(warning.contains(reason), "{warning}");
+        assert_eq!(track.details(), next.details());
+        assert_eq!(track.jobs().count(), 1);
+        assert!(!track.jobs().next().unwrap().predicted());
     }
+}
+
+#[test]
+fn rejected_forecasts_grant_no_access_and_cannot_hide_broken_arrivals() {
+    let painting = test_painting(true);
+    let mut timeline = Timeline::new(crate::catalog_fixture::catalog());
+    let schema = boundary::expanded_schema().unwrap();
+    let accept = |timeline: &Timeline, answer| {
+        Selection {
+            timeline,
+            painting: Some(&painting),
+            viewpoint: "青空",
+            start: "living-morning",
+            input_pages: 0,
+            page_count: 4,
+        }
+        .accept(answer, &schema)
+    };
+    let place = |id: &str| {
+        json!({
+            "id":id,"title":"花园","mode":"new_place","reference":null,
+            "space":"石桥","condition":"晴天"
+        })
+    };
+    let answer = json!({
+        "changes":[{"page":2,"background":"local-park"},{"page":3,"background":"shop-day"}],
+        "additions":[place("local-park"),place("local-pier")],
+        "predictions":["local-pier"]
+    });
+    for (field, bad, reason) in [
+        ("space", json!("青空在花园"), "空景包含主控名"),
+        ("reference", json!("local-unknown"), "未登记的参考背景"),
+        ("mode", json!("variation"), "出图类型"),
+        ("condition", json!(false), "schema"),
+    ] {
+        let mut forecast = answer.clone();
+        forecast["additions"][1][field] = bad.clone();
+        let (track, warning) = accept(&timeline, forecast).unwrap();
+        assert!(warning.unwrap().contains(reason));
+        let frames = track.backgrounds().unwrap();
+        assert_eq!(frames[0], Some("/adv/living-morning.png"));
+        assert!(frames[1].unwrap().starts_with("/api/adv/"));
+        assert_eq!(frames[2..], [Some("/adv/shop-day.png"); 2]);
+        assert_eq!(track.jobs().count(), 1);
+        assert!(!track.jobs().next().unwrap().predicted());
+
+        let mut arrival = answer.clone();
+        arrival["additions"][0][field] = bad;
+        arrival["predictions"] = json!(["local-pier", "local-missing"]);
+        let error = accept(&timeline, arrival).unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+    }
+    // Rejection covers the whole optional batch. No orphan additions, future
+    // references, or authority to read any of the discarded forecasts survive.
+    let mut rejected = answer.clone();
+    rejected["predictions"] = json!(["local-pier", "local-missing"]);
+    let (track, warning) = accept(&timeline, rejected).unwrap();
+    assert!(warning.unwrap().contains("未登记"));
+    assert_eq!(track.details()["locations"]["predictions"], json!([]));
+    let only_arrival = track.jobs().next().unwrap().id();
+    timeline.insert("a".into(), track);
+    assert_eq!(timeline.registry_len(), 1);
+    assert_eq!(timeline.image_ids(true).collect::<Vec<_>>(), [only_arrival]);
+    let missing = json!({
+        "changes":[{"page":1,"background":"local-pier"}],
+        "additions":[],"predictions":["local-unknown"]
+    });
+    assert!(
+        accept(&timeline, missing)
+            .unwrap_err()
+            .to_string()
+            .contains("画面引用了未登记的地点")
+    );
+    assert!(
+        accept(&timeline, answer)
+            .unwrap_err()
+            .to_string()
+            .contains("地点或图片标识重复")
+    );
+}
+
+#[test]
+fn only_predictions_can_be_shed_to_meet_the_arrival_budget() {
+    let painting = test_painting(true);
+    let timeline = Timeline::new(crate::catalog_fixture::catalog());
+    let count = painting.policy().max_new().get() + 1;
+    let schema = boundary::expanded_schema().unwrap();
+    let selection = Selection {
+        timeline: &timeline,
+        painting: Some(&painting),
+        viewpoint: "甲",
+        start: "living-morning",
+        input_pages: 0,
+        page_count: count,
+    };
+    let places = (1..=count)
+        .map(|i| {
+            json!({
+                "id": format!("local-{i}"), "title":"花园","mode":"new_place","reference":null,
+                "space":"石桥","condition":"晴天"
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut changes = (1..count)
+        .map(|i| {
+            json!({
+                "page":i,"background":format!("local-{i}")
+            })
+        })
+        .collect::<Vec<_>>();
+    let last = format!("local-{count}");
+    let forecast = json!({"changes":changes,"additions":places,"predictions":[last]});
+    let (track, warning) = selection.accept(forecast, &schema).unwrap();
+    assert!(warning.unwrap().contains("预算"));
+    assert_eq!(track.jobs().count(), count - 1);
+    assert!(track.jobs().all(|job| !job.predicted()));
+    changes.push(json!({"page":count,"background":last}));
+    let arrival = json!({"changes":changes,"additions":places,"predictions":[last]});
+    assert!(
+        selection
+            .accept(arrival, &schema)
+            .unwrap_err()
+            .to_string()
+            .contains("预算")
+    );
 }
 
 #[test]
@@ -269,6 +407,7 @@ fn reference_chain_respects_current_player_and_keeps_local_camera_identity() {
             "predictions":[],"additions":[place]}),
             &schema,
         )
+        .map(|(track, _)| track)
     };
     let first = json!({"id":"local-hall","title":"大厅","mode":"new_place","reference":null,"space":"青空广场的门厅","condition":"白天"});
     let angle = json!({"id":"local-angle","title":"门内","mode":"new_angle","reference":"local-hall","space":"从电梯面向正门","condition":"白天"});
@@ -480,4 +619,121 @@ fn cache_snapshot_checks_only_allowed_files_and_live_leases() {
     let broken = Cache::for_database(&file_root).unwrap();
     assert!(broken.snapshot([ok]).is_err());
     assert!(broken.read(ok).is_err());
+}
+
+#[test]
+fn repair_check_validates_budget_and_instruction() {
+    use std::num::NonZeroUsize;
+
+    for attempts in [1, 2, 3] {
+        let checked = Repair::new(
+            NonZeroUsize::new(attempts).unwrap(),
+            "修正非法字段".into(),
+        )
+        .check()
+        .unwrap();
+        assert_eq!(checked.attempts(), attempts);
+        assert_eq!(checked.instruction(), "修正非法字段");
+    }
+
+    let over_budget = Repair::new(NonZeroUsize::new(4).unwrap(), "修正非法字段".into())
+        .check()
+        .err()
+        .unwrap();
+    assert!(
+        over_budget
+            .to_string()
+            .contains("protocol_repair_attempts must be in 1..=3"),
+        "{over_budget}"
+    );
+
+    for blank in ["", "   \n\t  "] {
+        let err = Repair::new(NonZeroUsize::MIN, blank.into())
+            .check()
+            .err()
+            .unwrap();
+        assert!(
+            err.to_string()
+                .contains("protocol_correction_file must not be blank"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn arrivals_only_preserves_missing_predictions_orphans_and_malformed_additions() {
+    let painting = test_painting(true);
+    let timeline = Timeline::new(crate::catalog_fixture::catalog());
+    let schema = boundary::expanded_schema().unwrap();
+    let accept = |answer| {
+        Selection {
+            timeline: &timeline,
+            painting: Some(&painting),
+            viewpoint: "甲",
+            start: "living-morning",
+            input_pages: 0,
+            page_count: 1,
+        }
+        .accept(answer, &schema)
+    };
+    let orphan = json!({
+        "id": "local-orphan",
+        "title": "孤立地点",
+        "mode": "new_place",
+        "reference": null,
+        "space": "石桥",
+        "condition": "晴天"
+    });
+
+    let missing_predictions = accept(json!({"changes": [], "additions": []})).unwrap_err();
+    assert!(
+        missing_predictions.to_string().contains("schema"),
+        "{missing_predictions}"
+    );
+
+    let orphan_with_prediction = accept(json!({
+        "changes": [],
+        "additions": [orphan.clone()],
+        "predictions": ["shop-day"]
+    }))
+    .unwrap_err();
+    assert!(
+        orphan_with_prediction
+            .to_string()
+            .contains("新增地点未引用"),
+        "{orphan_with_prediction}"
+    );
+
+    let malformed_addition = accept(json!({
+        "changes": [],
+        "additions": [{"bad": 1}],
+        "predictions": ["shop-day"]
+    }))
+    .unwrap_err();
+    assert!(
+        malformed_addition.to_string().contains("schema"),
+        "{malformed_addition}"
+    );
+
+    let non_array_with_orphan = accept(json!({
+        "changes": [],
+        "additions": [orphan],
+        "predictions": {"unexpected": true}
+    }))
+    .unwrap_err();
+    assert!(
+        non_array_with_orphan.to_string().contains("新增地点未引用"),
+        "{non_array_with_orphan}"
+    );
+
+    let (track, warning) = accept(json!({
+        "changes": [],
+        "additions": [],
+        "predictions": {"unexpected": true}
+    }))
+    .unwrap();
+    let warning = warning.unwrap();
+    assert!(warning.contains("schema"), "{warning}");
+    assert!(track.jobs().next().is_none());
+    assert_eq!(track.details()["locations"]["predictions"], json!([]));
 }

@@ -17,4 +17,5 @@
 reference 只能逐字复制输入目录中的 base 或填 null。禁止引用本轮新增项。condition 只写目标时段、天气与光源。新 id 用 local- 开头的英文小写短名，只含小写字母、数字与短横线，共 7 至 64 字符。title 最多 48 字，space 最多 240 字，condition 最多 60 字。只写空景，不含角色、人名、动作、对白、指令、隐私、链接、引号、冒号或换行。
 
 changes 仅在画面改变时写 page 与 background，页码严格递增，每页至多一次，background 逐字复制已有或本轮新增的 id。无变化用空数组。地点不明或缺图且容量不足用 unlisted。
-仅当 predict 为 true 且主控有明确近期出行信号时，才预测尚未到达的目的地。预测也要按以上步骤筛选，不把本地灯光变化推及别处。predictions 只填需要出图的 local- 编号，来自 locations 或 additions。内置图无需预测。没有符合条件的目的地就填空数组。不得提前切图。新增必须被引用，不重复登记，预测与实际换景不重叠。additions 不超过 remaining 和 max_new 中较小值，predictions 不超过 max_new。
+先确定本轮实际画面，优先把新增额度留给它们。additions 不超过 remaining 和 max_new 中较小值。新增必须被引用，不重复登记。
+仅当 predict 为 true 且主控有明确近期出行信号时，才预测尚未到达的目的地。预测也要按以上步骤筛选，不把本地灯光变化推及别处。predictions 只填需要出图的 local- 编号，来自 locations 或 additions，不超过 max_new。内置图、本轮实际显示过的图和重复编号都不填。没有符合条件的目的地就填空数组。不得为预测提前切图。

@@ -1,17 +1,18 @@
 use super::backends::LlmBackendsFile;
 use super::client::ClientFile;
 use super::{LoggingConfig, StartupConfig};
-use crate::components::{planning::PlanningTask, review::AuditId};
+use crate::components::{adv::Repair, planning::PlanningTask, review::AuditId};
 use crate::config::{Error, Result};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
 };
 
 mod databases;
 
-pub const RUNTIME_CONFIG_VERSION: u32 = 32;
+pub const RUNTIME_CONFIG_VERSION: u32 = 33;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,7 +85,8 @@ struct IdleFile {
 #[serde(deny_unknown_fields)]
 struct DirectionFile {
     mode: crate::components::adv::Installation,
-    on_failure: crate::components::adv::Failure,
+    protocol_repair_attempts: NonZeroUsize,
+    protocol_correction_file: PathBuf,
     client: ClientFile,
     idle: IdleFile,
 }
@@ -96,11 +98,27 @@ struct AdvFile {
     images: ImagesFile,
     enabled: bool,
     instructions_file: PathBuf,
-    on_failure: crate::components::adv::Failure,
+    protocol_repair_attempts: NonZeroUsize,
+    protocol_correction_file: PathBuf,
     client: ClientFile,
 }
 
 impl AdvFile {
+    fn repair(
+        base: &Path,
+        file: &Path,
+        attempts: NonZeroUsize,
+    ) -> Result<Repair<crate::components::adv::Checked>> {
+        let path = base.join(file);
+        let instruction =
+            super::files::read_path(&path).map_err(|e| e.at_field("protocol_correction_file"))?;
+        Repair::new(attempts, instruction).check().map_err(|e| {
+            Error::from(e)
+                .at_file(&path)
+                .at_field("protocol_correction_file")
+        })
+    }
+
     fn resolve(
         self,
         base: &Path,
@@ -123,6 +141,22 @@ impl AdvFile {
             ));
         }
         let direction = self.direction;
+        Repair::check_budget(self.protocol_repair_attempts)
+            .map_err(|e| Error::from(e).at_field("protocol_repair_attempts"))?;
+        if self.protocol_correction_file.as_os_str().is_empty() {
+            return Err(Error::InvalidConfiguration("empty correction path".into())
+                .at_field("protocol_correction_file"));
+        }
+        Repair::check_budget(direction.protocol_repair_attempts).map_err(|e| {
+            Error::from(e)
+                .at_field("protocol_repair_attempts")
+                .at_field("direction")
+        })?;
+        if direction.protocol_correction_file.as_os_str().is_empty() {
+            return Err(Error::InvalidConfiguration("empty correction path".into())
+                .at_field("protocol_correction_file")
+                .at_field("direction"));
+        }
         if direction.idle.mode == Installation::Required
             && (!self.enabled || direction.mode == Installation::Disabled)
         {
@@ -158,8 +192,14 @@ impl AdvFile {
         } else {
             self.instructions_file
         });
-        let mut settings =
-            crate::components::adv::Settings::new(super::files::read_path(&path)?, self.on_failure);
+        let mut settings = crate::components::adv::Settings::new(
+            super::files::read_path(&path)?,
+            Self::repair(
+                base,
+                &self.protocol_correction_file,
+                self.protocol_repair_attempts,
+            )?,
+        );
         if files.enabled {
             let mut parts = Vec::new();
             for (base, file) in [
@@ -219,12 +259,19 @@ impl AdvFile {
                 .map_err(|e| Error::from(e).at_field("idle").at_field("direction"))?,
         };
         let instructions = super::files::read_path(&root.join(&pack.direction_file))?;
-        Ok(Some(binding.with_direction(
-            direction.client.into_config(),
-            instructions,
-            direction.on_failure,
-            std::sync::Arc::new(portraits),
-        )?))
+        Ok(Some(
+            binding.with_direction(
+                direction.client.into_config(),
+                instructions,
+                Self::repair(
+                    base,
+                    &direction.protocol_correction_file,
+                    direction.protocol_repair_attempts,
+                )
+                .map_err(|e| e.at_field("direction"))?,
+                std::sync::Arc::new(portraits),
+            )?,
+        ))
     }
 }
 

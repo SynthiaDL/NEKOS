@@ -73,6 +73,7 @@ flowchart TD
     idle -. 同边界命中复用 .-> b1
     input --> b1 --> local --> char_rel --> handoff --> draft --> rev --> check
     check -- 否 --> adv --> commit --> post
+    adv -->|调用失败或纠错耗尽| abort
     check -- 是 --> fix --> verify --> vok
     vok -- 是 --> adv
     vok -- 否 --> budget

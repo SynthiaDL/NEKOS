@@ -24,7 +24,7 @@ fn first_page(
 }
 
 #[test]
-fn first_page_cuts_retain_blocking_across_builtin_and_private_lighting_changes() {
+fn first_page_background_changes_leave_references_canonical() {
     let mut timeline = Timeline::new(catalog());
     let new_image = |id: &str, reference: &str| {
         json!({
@@ -35,7 +35,7 @@ fn first_page_cuts_retain_blocking_across_builtin_and_private_lighting_changes()
     };
     let image = new_image("local-dark", "living-morning");
     let first = first_page(&timeline, "living-dawn", "local-dark", json!([image])).unwrap();
-    assert!(first.scene_cuts().is_empty());
+    assert_eq!(first.jobs().count(), 1);
     let same_turn = json!([image, new_image("local-night", "local-dark")]);
     assert_eq!(
         first_page(&timeline, "living-dawn", "local-dark", same_turn).unwrap_err(),
@@ -45,15 +45,6 @@ fn first_page_cuts_retain_blocking_across_builtin_and_private_lighting_changes()
     for target in ["living-dawn", "living-morning", "shop-day", "unlisted"] {
         let turn = first_page(&timeline, "local-dark", target, json!([])).unwrap();
         assert_eq!(turn.jobs().count(), 0);
-        assert_eq!(
-            turn.scene_cuts(),
-            if target.starts_with("living-") {
-                vec![]
-            } else {
-                vec![(1, SceneCut::Room)]
-            },
-            "{target}"
-        );
     }
     // Stored references must be canonical even when the alias exists.
     for id in ["living-dawn", "local-dark"] {
@@ -70,7 +61,7 @@ fn first_page_cuts_retain_blocking_across_builtin_and_private_lighting_changes()
         json!([new_image("local-night", "living-morning")]),
     )
     .unwrap();
-    assert!(next.scene_cuts().is_empty());
+    assert_eq!(next.jobs().count(), 1);
 }
 
 fn task(lines: &[&str]) -> Direction {
@@ -83,27 +74,19 @@ fn task(lines: &[&str]) -> Direction {
         viewpoint: "嘉祥".into(),
     }
 }
-fn accept(task: Direction, edits: Value, reset: &[(usize, SceneCut)]) -> Result<Value, String> {
+fn accept(task: &Direction, edits: Value) -> Result<Value, String> {
     let mut answer = json!({"expressions":[]});
     answer["edits"] = edits;
-    let (frames, diagnostic) = decide(task, answer, reset)?;
-    assert_eq!(diagnostic, None);
-    Ok(frames)
+    decide(task, answer).map_err(|e| e.to_string())
 }
-fn decide(
-    task: Direction,
-    response: Value,
-    reset: &[(usize, SceneCut)],
-) -> Result<(Value, Option<String>), String> {
-    let decoded = SchemaValue::new(response)
-        .check(&schema(&task.assets.cast), STAGE)
-        .map_err(|e| e.to_string())?;
-    let answer: Answer = decoded.decode().map_err(|e| e.to_string())?;
-    let (record, diagnostic) = task.compile(&answer, reset)?;
-    Ok((json!(record)["frames"].take(), diagnostic))
+
+fn decide(task: &Direction, response: Value) -> Result<Value, DirectionError> {
+    let directed = task.accept(response, &schema(&task.assets.cast))?;
+    Ok(json!(directed.0)["frames"].take())
 }
+
 #[test]
-fn changing_angles_accepts_new_order_and_preserves_each_actors_expression() {
+fn changes_of_angle_room_and_lighting_preserve_order_and_expression() {
     let mut timeline = Timeline::new(catalog());
     let reverse = json!({
         "visual":{"id":"local-reverse","title":"客厅反向","mode":"new_angle",
@@ -119,27 +102,20 @@ fn changing_angles_accepts_new_order_and_preserves_each_actors_expression() {
     let mut start = "living-dawn";
     let pair = json!(["巧克力", "香草"]);
     let swapped = json!(["香草", "巧克力"]);
-    let angle = Some(SceneCut::Angle);
-    for (turn, (target, additions, order, expected, left)) in [
-        ("living-morning", json!([]), Some(&pair), None, "chocola"),
-        (
-            "local-reverse",
-            json!([reverse]),
-            Some(&swapped),
-            angle,
-            "vanilla",
-        ),
-        ("local-night", json!([night]), Some(&pair), None, "vanilla"),
-        ("living-dawn", json!([]), Some(&pair), angle, "chocola"),
-        // Reuse a known camera and hold for a turn before reblocking.
-        ("local-reverse", json!([]), None, angle, "chocola"),
-        ("local-night", json!([]), Some(&swapped), None, "vanilla"),
+    for (turn, (target, additions, order)) in [
+        ("living-morning", json!([]), Some(&pair)),
+        ("local-reverse", json!([reverse]), Some(&swapped)),
+        ("local-night", json!([night]), Some(&swapped)),
+        ("living-dawn", json!([]), Some(&pair)),
+        ("local-reverse", json!([]), None),
+        ("local-night", json!([]), Some(&swapped)),
+        ("shop-day", json!([]), None),
+        ("unlisted", json!([]), Some(&swapped)),
     ]
     .into_iter()
     .enumerate()
     {
         let mut track = first_page(&timeline, start, target, additions).unwrap();
-        assert_eq!(track.scene_cuts(), expected.map(|cut| (1, cut)).as_slice());
         let mut scene = task(&["[巧克力和香草坐在桌旁。]"]);
         let expressions = if previous.actors.is_empty() {
             json!([{"p":1,"who":"巧克力","target":"smile","phrase":null},
@@ -152,7 +128,7 @@ fn changing_angles_accepts_new_order_and_preserves_each_actors_expression() {
         let edits = order.map_or_else(|| json!([]), |who| json!([{"p":1,"op":"cut","who":who}]));
         let answer = json!({"edits":edits, "expressions":expressions});
         let schema = schema(&scene.assets.cast);
-        assert_eq!(scene.accept(answer, &schema, &mut track).unwrap(), None);
+        scene.accept(answer, &schema).unwrap().apply(&mut track);
         let Some(Record::Directed { frames, .. }) = &track.direction else {
             panic!()
         };
@@ -162,7 +138,7 @@ fn changing_angles_accepts_new_order_and_preserves_each_actors_expression() {
             if order.is_some() { Cue::Cut } else { Cue::Hold }
         );
         assert_eq!(frame.actors.len(), 2);
-        assert_eq!(frame.actors[0].id, left);
+        assert_eq!(frame.actors[0].id, "chocola");
         if order.is_none() {
             assert_eq!(frame.actors, previous.actors);
         }
@@ -183,7 +159,7 @@ fn changing_angles_accepts_new_order_and_preserves_each_actors_expression() {
 }
 
 #[test]
-fn angle_changes_release_blocking_without_discarding_people_or_reactions() {
+fn holding_and_reacting_preserve_blocking_and_group_motion() {
     let lines = [
         "[巧克力、香草在门边。]",
         "[换个方向看。]",
@@ -199,58 +175,53 @@ fn angle_changes_release_blocking_without_discarding_people_or_reactions() {
         ),
         (json!([cut,{"p":2,"op":"look","who":["香草"]},swap]), "look"),
     ] {
-        let frames = accept(task(&lines), edits, &[(2, SceneCut::Angle)]).unwrap();
+        let frames = accept(&task(&lines), edits).unwrap();
         assert_eq!(frames[1]["cue"], cue);
         assert_eq!(frames[1]["actors"][0]["id"], "chocola");
-        assert_eq!(frames[2]["actors"][0]["id"], "vanilla");
+        assert_eq!(frames[2]["actors"][0]["id"], "chocola");
         assert_eq!(frames[2]["cue"], "cut");
     }
-    // These group sizes share a lens, so only the angle change forces a cut.
+    // These group sizes share a lens, so both transitions use physical motion.
     let lines = ["[巧克力、香草和枫在门边。]", "[桂进来了。]", "[桂离开了。]"];
     let edits = json!([
         {"p":1,"op":"cut","who":["巧克力","香草","枫"]},
         {"p":2,"op":"in","who":["桂"]},
         {"p":3,"op":"out","who":["桂"]}
     ]);
-    let same = accept(task(&lines), edits.clone(), &[]).unwrap();
-    assert_eq!(same[1]["cue"], "enter");
-    assert_eq!(same[2]["cue"], "exit");
-    let frames = accept(
-        task(&lines),
-        edits,
-        &[(2, SceneCut::Angle), (3, SceneCut::Angle)],
-    )
-    .unwrap();
+    let frames = accept(&task(&lines), edits).unwrap();
     assert_eq!(frames[1]["actors"].as_array().unwrap().len(), 4);
-    assert_eq!(frames[1]["cue"], "cut");
+    assert_eq!(frames[1]["cue"], "enter");
     assert_eq!(frames[2]["actors"], frames[0]["actors"]);
-    assert_eq!(frames[2]["cue"], "cut");
+    assert_eq!(frames[2]["cue"], "exit");
 }
 
 #[test]
-fn a_close_up_never_swaps_the_previous_pair_and_a_new_room_can() {
-    let mut prior = Frame::empty();
-    prior.set_cast(&catalog().cast, &["chocola", "vanilla"], false);
+fn a_close_up_preserves_order_until_an_explicit_empty_shot() {
+    let mut pair = Frame::empty();
+    pair.set_cast(&catalog().cast, &["chocola", "vanilla"], false);
     let mut history = Blocking::default();
-    history.remember(&prior);
-    prior.set_cast(&catalog().cast, &["vanilla"], true);
-    history.remember(&prior);
-    for (changes, left) in [
-        (vec![], "chocola"),
-        (vec![(1, SceneCut::Room)], "vanilla"),
-        (vec![(1, SceneCut::Angle)], "vanilla"),
-    ] {
-        let mut t = task(&["[香草和巧克力正等你。]"]);
-        t.previous = prior.clone();
-        t.blocking = history.clone();
-        let frames = accept(
-            t,
-            json!([{"p":1,"op":"cut","who":["香草","巧克力"]}]),
-            &changes,
-        )
-        .unwrap();
-        assert_eq!(frames[0]["actors"][0]["id"], left);
-    }
+    history.remember(&pair);
+    pair.set_cast(&catalog().cast, &["vanilla"], true);
+    history.remember(&pair);
+    let mut t = task(&[
+        "[香草和巧克力正等你。]",
+        "[空荡荡的门厅。]",
+        "[她们走过来。]",
+    ]);
+    t.previous = pair;
+    t.blocking = history;
+    let frames = accept(
+        &t,
+        json!([
+            {"p":1,"op":"cut","who":["香草","巧克力"]},
+            {"p":2,"op":"cut","who":[]},
+            {"p":3,"op":"cut","who":["香草","巧克力"]}
+        ]),
+    )
+    .unwrap();
+    assert_eq!(frames[0]["actors"][0]["id"], "chocola");
+    assert_eq!(frames[1]["camera"], "empty");
+    assert_eq!(frames[2]["actors"][0]["id"], "vanilla");
 }
 
 #[test]
@@ -265,7 +236,7 @@ fn changing_speaker_never_selects_an_actor_and_old_reaction_targets_expire() {
         .set_cast(&catalog().cast, &["chocola", "vanilla"], false);
     // A saved turn may still carry the previous speaker's selection.
     t.previous.actors[0].focus = false;
-    let frames = accept(t, json!([{"p":2,"op":"lift","who":["巧克力"]}]), &[]).unwrap();
+    let frames = accept(&t, json!([{"p":2,"op":"lift","who":["巧克力"]}])).unwrap();
     let all = json!([
         {"id":"chocola","x":31,"focus":true,"expression":{"initial":"neutral","after":null}},
         {"id":"vanilla","x":69,"focus":true,"expression":{"initial":"neutral","after":null}}
@@ -291,7 +262,7 @@ fn every_cast_size_survives_replay_and_departures_close_the_gaps() {
     }
     let mut lines = ["[她们向你挥了挥手。]"; 16];
     lines[0] = "[巧克力、香草、枫、桂、红豆、椰子、时雨和草莓依次来到柜台前。]";
-    let frames = accept(task(&lines), json!(edits), &[]).unwrap();
+    let frames = accept(&task(&lines), json!(edits)).unwrap();
     let record: Record = serde_json::from_value(json!({
         "status":"directed", "viewpoint":"嘉祥", "input_pages":0, "frames":frames
     }))
@@ -345,7 +316,7 @@ fn a_group_photo_can_cut_back_to_a_pair_without_summoning_absent_actors() {
         "[铃响了。]",
         "[双子走上前。]",
     ];
-    let frames = accept(task(&lines), edits.clone(), &[]).unwrap();
+    let frames = accept(&task(&lines), edits.clone()).unwrap();
     assert_eq!(frames[0]["actors"].as_array().unwrap().len(), 8);
     assert_eq!(frames[1]["actors"][4]["focus"], true);
     assert_eq!(frames[1]["cue"], "look");
@@ -353,19 +324,15 @@ fn a_group_photo_can_cut_back_to_a_pair_without_summoning_absent_actors() {
     assert_eq!(frames[2]["camera"], "normal");
     let mut t = task(&lines);
     t.viewpoint = "枫".into();
-    assert!(accept(t, edits.clone(), &[]).unwrap_err().contains("主控"));
+    assert!(accept(&t, edits.clone()).unwrap_err().contains("主控"));
     lines[0] = "[大家排好队。]";
-    assert!(
-        accept(task(&lines), edits, &[])
-            .unwrap_err()
-            .contains("提前")
-    );
+    assert!(accept(&task(&lines), edits).unwrap_err().contains("提前"));
 }
 
 #[test]
 fn sparse_actions_do_not_survive_page_boundaries() {
     let frames = accept(
-        task(&[
+        &task(&[
             "[红豆和椰子站在柜台。]",
             "红豆：*笑*好",
             "枫：*隔门*在吗",
@@ -374,11 +341,12 @@ fn sparse_actions_do_not_survive_page_boundaries() {
             "水无月时雨：*招手*哥哥。",
         ]),
         json!([
- {"op":"cut","p":1,"who":["红豆","椰子"]},
- {"op":"lift","p":2,"who":["红豆"]},
- {"op":"look","p":3,"who":["椰子"]},
- {"op":"in","p":6,"who":["时雨"]}]),
-        &[(5, SceneCut::Room)],
+            {"op":"cut","p":1,"who":["红豆","椰子"]},
+            {"op":"lift","p":2,"who":["红豆"]},
+            {"op":"look","p":3,"who":["椰子"]},
+            {"op":"cut","p":5,"who":[]},
+            {"op":"in","p":6,"who":["时雨"]}
+        ]),
     )
     .unwrap();
     assert_eq!(frames[1]["cue"], "lift");
@@ -413,7 +381,7 @@ fn malformed_edits_future_leaks_and_viewpoint_are_rejected() {
             "进场",
         ),
     ] {
-        let reason = accept(task(&["[枫走近。]", "香草：*问*你好。"]), answer, &[]).unwrap_err();
+        let reason = accept(&task(&["[枫走近。]", "香草：*问*你好。"]), answer).unwrap_err();
         assert!(reason.contains(error), "{reason}");
     }
     let mut t = task(&["[时雨。]"]);
@@ -425,7 +393,7 @@ fn malformed_edits_future_leaks_and_viewpoint_are_rejected() {
             .contains(&json!("时雨"))
     );
     assert!(
-        accept(t, json!([{"p":1,"op":"in","who":["时雨"]}]), &[])
+        accept(&t, json!([{"p":1,"op":"in","who":["时雨"]}]))
             .unwrap_err()
             .contains("主控")
     );
@@ -434,70 +402,79 @@ fn malformed_edits_future_leaks_and_viewpoint_are_rejected() {
         json!({"p":1,"op":"zoom","who":["红豆"]}),
         json!({"p":1,"op":"cut","who":[],"x":12}),
     ] {
-        assert!(accept(task(&["[红豆。]"]), json!([edit]), &[]).is_err());
+        assert!(accept(&task(&["[红豆。]"]), json!([edit])).is_err());
     }
 }
 #[test]
-fn crossing_rooms_clears_the_old_cast_but_keeps_new_arrivals() {
+fn entering_joins_the_existing_cast_until_an_explicit_cut() {
     let frames = accept(
-        task(&["[枫、椰子、桂。]", "[你走到香草身旁。]", "[她挥手。]"]),
+        &task(&["[枫、椰子、桂。]", "[你走到香草身旁。]", "[她挥手。]"]),
         json!([
           {"p":1,"op":"cut","who":["枫","椰子","桂"]},
           {"p":2,"op":"in","who":["香草"]},
           {"p":3,"op":"near","who":["香草"]}
         ]),
-        &[(2, SceneCut::Room)],
     )
     .unwrap();
     assert_eq!(frames[0]["camera"], "group");
-    assert_eq!(frames[1]["actors"].as_array().unwrap().len(), 1);
-    assert_eq!(frames[1]["cue"], "cut");
+    assert_eq!(frames[1]["actors"].as_array().unwrap().len(), 4);
+    assert_eq!(frames[1]["cue"], "enter");
     assert_eq!(frames[2]["camera"], "near");
+    assert_eq!(frames[2]["actors"][0]["id"], "vanilla");
 }
 #[test]
-fn accompanying_actor_needs_a_fresh_shot_on_both_legs_of_a_round_trip() {
-    let scene = || {
-        task(&[
-            "[椰子走到你身边。]",
-            "[你们一起出门。]",
-            "椰子：*笑*这边。",
-            "[你们一起回到店里。]",
-            "椰子：*点头*好了。",
-            "[香草走来。]",
-        ])
-    };
-    let rooms = [(2, SceneCut::Room), (4, SceneCut::Room)];
-    let cut = |p: usize| json!({"p":p,"op":"cut","who":["椰子"]});
-    let mut answer = json!({
-        "edits":[cut(1), {"p":6,"op":"cut","who":["香草"]}],
+fn accompanying_actor_stays_visible_on_both_legs_of_a_round_trip() {
+    let scene = task(&[
+        "[椰子走到你身边。]",
+        "[你们一起出门。]",
+        "椰子：*笑*这边。",
+        "[你们一起回到店里。]",
+        "椰子：*点头*好了。",
+        "[香草走来。]",
+    ]);
+    let answer = json!({
+        "edits":[{"p":1,"op":"cut","who":["椰子"]}, {"p":6,"op":"cut","who":["香草"]}],
         "expressions":[
             {"p":3,"who":"椰子","target":"smile","phrase":null},
             {"p":5,"who":"椰子","target":"surprise","phrase":null},
             {"p":6,"who":"香草","target":"smile","phrase":null}
         ]
     });
-    let (frames, diagnostic) = decide(scene(), answer.clone(), &rooms).unwrap();
-    let diagnostic = diagnostic.unwrap();
-    for detail in ["第 3 页", "椰子", "第 2 页"] {
-        assert!(diagnostic.contains(detail), "{diagnostic}");
-    }
-    assert_eq!(frames[2]["camera"], "empty");
-    assert_eq!(frames[5]["actors"][0]["expression"]["initial"], "neutral");
-
-    answer["edits"]
-        .as_array_mut()
-        .unwrap()
-        .splice(1..1, [cut(2), cut(4)]);
-    let (frames, diagnostic) = decide(scene(), answer, &rooms).unwrap();
-    assert_eq!(diagnostic, None);
-    for (i, expected) in [
-        "neutral", "neutral", "smile", "neutral", "surprise", "smile",
-    ]
-    .into_iter()
-    .enumerate()
+    let frames = decide(&scene, answer).unwrap();
+    for (i, expected) in ["neutral", "neutral", "smile", "smile", "surprise", "smile"]
+        .into_iter()
+        .enumerate()
     {
+        assert_eq!(
+            frames[i]["actors"][0]["id"],
+            if i == 5 { "vanilla" } else { "coconut" }
+        );
         assert_eq!(frames[i]["actors"][0]["expression"]["initial"], expected);
+        assert_eq!(
+            frames[i]["cue"],
+            if i == 0 || i == 5 { "cut" } else { "hold" }
+        );
     }
+}
+
+#[test]
+fn old_unavailable_direction_is_readable_and_ends_blocking_history() {
+    let mut timeline = Timeline::new(catalog());
+    let mut prior = Frame::empty();
+    prior.set_cast(&timeline.assets.cast, &["chocola", "vanilla"], false);
+    timeline.blocking.remember(&prior);
+    assert!(!timeline.blocking.order.is_empty());
+
+    let mut track = first_page(&timeline, "living-dawn", "shop-day", json!([])).unwrap();
+    let unavailable: Record = serde_json::from_value(json!({"status":"unavailable"})).unwrap();
+    unavailable
+        .check(&timeline.assets.cast, 0, &["[柜台旁。]".into()])
+        .unwrap();
+    track.direction = Some(unavailable);
+    assert!(track.frames().is_none());
+    assert!(track.summary().contains("立绘分镜不可用"));
+    timeline.insert("old".into(), track);
+    assert!(timeline.blocking.order.is_empty());
 }
 
 #[test]
@@ -551,8 +528,7 @@ fn expressions_follow_continuously_visible_actors_across_reblocking_only() {
             {"p":6,"who":"巧克力","target":"sad","phrase":null}
         ]
     });
-    let (frames, diagnostic) = decide(t, response, &[(6, SceneCut::Room)]).unwrap();
-    assert_eq!(diagnostic, None);
+    let frames = decide(&t, response).unwrap();
     let held = |target: &str| json!({"initial":target,"after":null});
     let face = |i: usize, slot: usize| &frames[i]["actors"][slot]["expression"];
     assert_eq!(frames[1]["cue"], "hold");
@@ -569,11 +545,11 @@ fn expressions_follow_continuously_visible_actors_across_reblocking_only() {
     assert_eq!(face(4, 0), &held("neutral"));
     assert_eq!(face(4, 1), &held("surprise"));
     assert_eq!(face(5, 0), &held("sad"));
-    assert_eq!(face(5, 1), &held("neutral"));
+    assert_eq!(face(5, 1), &held("surprise"));
 }
 
 #[test]
-fn invalid_semantic_batch_keeps_camera_but_never_applies_partial_reactions() {
+fn invalid_expression_batch_requires_repair_of_expressions_only() {
     let scene = || task(&["枫：*抬头*哈哈哈。", "香草：*问*怎么了？"]);
     let cut = json!({"p":1,"op":"cut","who":["枫"]});
     let next = json!({"p":2,"who":"枫","target":"sad","phrase":null});
@@ -594,17 +570,46 @@ fn invalid_semantic_batch_keeps_camera_but_never_applies_partial_reactions() {
         let mut bad = json!({"p":1,"who":"枫","target":"smile","phrase":null});
         *bad.get_mut(key).unwrap() = value;
         let response = json!({"edits":[cut],"expressions":[next,bad]});
-        let (frames, diagnostic) = decide(scene(), response, &[]).unwrap();
-        assert!(diagnostic.unwrap().contains(reason));
-        assert_eq!(frames[0]["cue"], "cut");
-        assert_eq!(frames[1]["actors"][0]["expression"]["initial"], "neutral");
+        let Err(DirectionError::Expression(message)) = decide(&scene(), response) else {
+            panic!("expected an expression error for {reason}");
+        };
+        assert!(message.contains(reason), "{message}");
     }
     for malformed in [
         json!({"edits":[cut]}),
         json!({"edits":[cut],"expressions":[{"p":1,"who":"枫","target":"smile"}]}),
         json!({"edits":[cut],"expressions":[{"p":1,"who":["枫"],"target":"smile","phrase":null}]}),
     ] {
-        assert!(decide(scene(), malformed, &[]).is_err());
+        assert!(matches!(
+            decide(&scene(), malformed),
+            Err(DirectionError::Expression(_))
+        ));
+    }
+}
+
+#[test]
+fn shot_errors_take_precedence_even_with_malformed_expressions() {
+    let scene = task(&["[枫走到你身边。]", "香草：*抬手*我也在。"]);
+    for expressions in [json!([]), json!([{"p":1}])] {
+        let response =
+            json!({"edits":[{"p":1,"op":"in","who":["香草"]}], "expressions":expressions});
+        let Err(DirectionError::Shot(error)) = scene.accept(response, &schema(&scene.assets.cast))
+        else {
+            panic!("invalid shot cannot be locked for expression repair");
+        };
+        for detail in ["第 1 页", "香草", "提前入镜"] {
+            assert!(error.to_string().contains(detail), "{error}");
+        }
+    }
+    for malformed in [
+        json!({"edits":null,"expressions":[]}),
+        json!({"edits":[],"expressions":null,"extra":1}),
+        json!(null),
+    ] {
+        assert!(matches!(
+            scene.accept(malformed, &schema(&scene.assets.cast)),
+            Err(DirectionError::Shot(_))
+        ));
     }
 }
 
@@ -626,18 +631,17 @@ fn signatures_and_anchors_use_the_readers_literal_and_formatted_lines() {
         json!(["A. 嘉祥", null, null, null, "水无月时雨", null, null, null])
     );
     let reaction = |i: usize, phrase: &str| {
-        let answer: Answer = serde_json::from_value(json!({
+        let answer = json!({
             "edits":[],
             "expressions":[{"p":i+1,"who":"香草","target":"smile","phrase":phrase}]
-        }))
-        .unwrap();
+        });
         let mut scene = task(&[]);
         scene.pages.clone_from(&t.pages);
         scene.input_pages = t.input_pages;
         scene
             .previous
             .set_cast(&catalog().cast, &["vanilla"], false);
-        scene.compile(&answer, &[]).unwrap().1.is_none()
+        decide(&scene, answer).is_ok()
     };
     for (i, good, bad) in [
         (0, "早安🌥️", "嘉祥"),
@@ -658,24 +662,22 @@ fn signatures_and_anchors_use_the_readers_literal_and_formatted_lines() {
 fn expressions_resolve_actor_aliases_and_reject_alias_duplicates() {
     let scene = || task(&["水无月时雨：*微笑*哥哥回来啦。"]);
     let cut = json!({"p":1,"op":"cut","who":["时雨"]});
-    let (frames, diagnostic) = decide(
-        scene(),
+    let frames = decide(
+        &scene(),
         json!({
             "edits":[cut],
             "expressions":[{"p":1,"who":"水无月时雨","target":"smile","phrase":null}]
         }),
-        &[],
     )
     .unwrap();
-    assert_eq!(diagnostic, None);
     assert_eq!(frames[0]["actors"][0]["id"], "shigure");
     assert_eq!(
         frames[0]["actors"][0]["expression"],
         json!({"initial":"smile","after":null})
     );
 
-    let (frames, diagnostic) = decide(
-        scene(),
+    let error = decide(
+        &scene(),
         json!({
             "edits":[cut],
             "expressions":[
@@ -683,14 +685,9 @@ fn expressions_resolve_actor_aliases_and_reject_alias_duplicates() {
                 {"p":1,"who":"水无月时雨","target":"sad","phrase":null}
             ]
         }),
-        &[],
     )
-    .unwrap();
-    assert!(diagnostic.unwrap().contains("重复"));
-    assert_eq!(
-        frames[0]["actors"][0]["expression"],
-        json!({"initial":"neutral","after":null})
-    );
+    .unwrap_err();
+    assert!(matches!(error, DirectionError::Expression(message) if message.contains("重复")));
 }
 
 #[test]
@@ -739,18 +736,22 @@ fn shared_cross_language_anchor_fixture_matches_rust_boundary() {
             case.line
         );
         let check_phrase = |phrase: &str| {
-            let answer: Answer = serde_json::from_value(json!({
+            let answer = json!({
                 "edits":[],
                 "expressions":[{"p":i+1,"who":"香草","target":"smile","phrase":phrase}]
-            }))
-            .unwrap();
+            });
             let mut scene = task(&[]);
             scene.pages.clone_from(&batch.pages);
             scene.input_pages = batch.input_pages;
             scene.previous.set_cast(cast, &["vanilla"], false);
-            let (record, diagnostic) = scene.compile(&answer, &[]).unwrap();
-            assert!(record.check(cast, batch.input_pages, &batch.pages).is_ok());
-            diagnostic.is_none()
+            match scene.accept(answer, &schema(cast)) {
+                Ok(Directed(record)) => {
+                    record.check(cast, batch.input_pages, &batch.pages).unwrap();
+                    true
+                }
+                Err(DirectionError::Expression(_)) => false,
+                Err(DirectionError::Shot(error)) => panic!("{error}"),
+            }
         };
         for phrase in &case.accept {
             assert!(

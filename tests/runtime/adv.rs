@@ -8,13 +8,14 @@ use super::support::{
 };
 use nekos::{
     components::{
-        adv::{Binding, Failure, Settings},
+        adv::{Binding, Checked, Repair, Settings},
         review::types::{VerificationResult, VerificationResultData},
         scenes::SceneFile,
         sessions,
     },
     orchestrator::{ImageState, TurnCancelled, TurnProgress},
 };
+use nekos_contracts::persistence::GenerationStage;
 use nekos_inference::types::{CacheFuture, ModelOutput, StructuredClient, StructuredRequest};
 use serde_json::{Value, json};
 use std::sync::{
@@ -26,6 +27,41 @@ struct Camera {
     responses: Vec<Value>,
     calls: Arc<AtomicUsize>,
     waiting: Option<Arc<tokio::sync::Notify>>,
+}
+
+fn repair(instruction: &str) -> Repair<Checked> {
+    Repair::new(std::num::NonZeroUsize::new(2).unwrap(), instruction.into())
+        .check()
+        .unwrap()
+}
+
+fn check_repair(
+    original: &GenerationStage,
+    previous: &GenerationStage,
+    correction: &GenerationStage,
+    scope: &str,
+    instruction: &str,
+) -> Value {
+    assert_eq!(correction.stage, original.stage);
+    assert_eq!(correction.usage, output::<_, ()>(()).usage);
+    assert_eq!(correction.duration_ms, 7);
+    let input =
+        |s: &GenerationStage| serde_json::from_str::<Value>(s.input.as_deref().unwrap()).unwrap();
+    let mut corrected = input(correction);
+    let detail = corrected
+        .as_object_mut()
+        .unwrap()
+        .remove("protocol_correction")
+        .unwrap();
+    assert_eq!(corrected, input(original));
+    assert_eq!(detail["scope"], scope);
+    assert_eq!(detail["instruction"], instruction);
+    assert!(!detail["error"].as_str().unwrap().is_empty());
+    assert_eq!(
+        detail["rejected_output"],
+        serde_json::from_str::<Value>(&previous.output).unwrap()
+    );
+    detail
 }
 
 impl StructuredClient for Camera {
@@ -52,7 +88,6 @@ impl StructuredClient for Camera {
 }
 
 fn camera(
-    failure: Failure,
     responses: Vec<Value>,
     waiting: Option<Arc<tokio::sync::Notify>>,
 ) -> (Binding<Box<dyn StructuredClient>>, Arc<AtomicUsize>) {
@@ -63,7 +98,7 @@ fn camera(
         waiting,
     };
     (
-        Settings::new("fixture selection".into(), failure)
+        Settings::new("fixture selection".into(), repair("fix background"))
             .bind(Box::new(client) as Box<dyn StructuredClient>)
             .unwrap(),
         calls,
@@ -91,7 +126,6 @@ async fn only_final_revision_is_charged_and_replay_follows_the_fork() {
     let (dir, storage) = database().await;
     let id = create(&storage).await;
     let (binding, calls) = camera(
-        Failure::Abort,
         vec![
             json!({"changes":[{"page":2,"background":"shop-day"}]}),
             json!({"changes":[{"page":1,"background":"unlisted"}]}),
@@ -198,71 +232,72 @@ async fn only_final_revision_is_charged_and_replay_follows_the_fork() {
 }
 
 #[tokio::test]
-async fn old_turns_are_neutral_and_invalid_changes_follow_the_configured_policy() {
-    for failure in [Failure::Neutral, Failure::Abort] {
-        let (_dir, storage) = database().await;
-        let id = create(&storage).await;
-        let off = fixture_runtime(
-            storage.clone(),
-            FakeWriter::successful(1),
-            FakeReviewClient::passing(1),
-            isolated_turn_prompts(),
-        )
+async fn old_turns_remain_neutral_but_failed_selection_repairs_never_advance_the_head() {
+    let (_dir, storage) = database().await;
+    let id = create(&storage).await;
+    let off = fixture_runtime(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeReviewClient::passing(1),
+        isolated_turn_prompts(),
+    )
+    .unwrap();
+    let old = off.run_turn(&id, "", "old").await.unwrap();
+    let (binding, calls) = camera(
+        [999, 888, 777]
+            .map(|p| json!({"changes":[{"page":p,"background":"shop-day"}]}))
+            .into(),
+        None,
+    );
+    let runtime = fixture_runtime_with_adv(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeReviewClient::passing(1),
+        isolated_turn_prompts(),
+        Some(binding),
+    )
+    .unwrap();
+    let result = runtime.run_turn(&id, "", "bad").await;
+    let snapshot = runtime.session_snapshot(&id).await.unwrap();
+    assert!(snapshot.adv.get(&old.turn_id).is_none());
+    let attempt = storage
+        .attempts(&id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|a| a.request_id == "bad")
         .unwrap();
-        let old = off.run_turn(&id, "", "old").await.unwrap();
-        let (binding, _) = camera(
-            failure,
-            vec![json!({"changes":[{"page":999,"background":"shop-day"}]})],
-            None,
+    let stages = storage.stages(&attempt.id).await.unwrap();
+    let selections = stages
+        .iter()
+        .filter(|s| s.stage == "adv_selection")
+        .collect::<Vec<_>>();
+    assert_eq!(selections.len(), 3);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    let input: Value = serde_json::from_str(selections[0].input.as_deref().unwrap()).unwrap();
+    assert_eq!(input["start"], "unlisted");
+    for pair in selections.windows(2) {
+        let detail = check_repair(
+            selections[0],
+            pair[0],
+            pair[1],
+            "selection",
+            "fix background",
         );
-        let runtime = fixture_runtime_with_adv(
-            storage.clone(),
-            FakeWriter::successful(1),
-            FakeReviewClient::passing(1),
-            isolated_turn_prompts(),
-            Some(binding),
-        )
-        .unwrap();
-        let result = runtime.run_turn(&id, "", "bad").await;
-        let snapshot = runtime.session_snapshot(&id).await.unwrap();
-        assert!(snapshot.adv.get(&old.turn_id).is_none());
-        let attempt = storage
-            .attempts(&id)
-            .await
-            .unwrap()
-            .into_iter()
-            .find(|a| a.request_id == "bad")
-            .unwrap();
-        let stages = storage.stages(&attempt.id).await.unwrap();
-        let input: Value = serde_json::from_str(
-            stages
-                .iter()
-                .find(|s| s.stage == "adv_selection")
-                .unwrap()
-                .input
-                .as_ref()
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(input["start"], "unlisted");
-        assert!(
-            stages
-                .iter()
-                .any(|s| s.stage == "adv_validation" && s.output.contains("换景页码"))
-        );
-        match failure {
-            Failure::Neutral => {
-                let track = snapshot.adv.get(&result.unwrap().turn_id).unwrap();
-                assert!(track.backgrounds().is_none());
-                assert_eq!(attempt.status.as_str(), "completed");
-            }
-            Failure::Abort => {
-                assert!(result.unwrap_err().to_string().contains("换景页码"));
-                assert_eq!(snapshot.story.session.last_turn_id, Some(old.turn_id));
-                assert_eq!(attempt.status.as_str(), "failed");
-            }
-        }
+        assert!(detail["error"].as_str().unwrap().contains("换景页码"));
+        assert!(detail.get("locked_edits").is_none());
     }
+    assert_eq!(
+        stages
+            .iter()
+            .filter(|s| s.stage == "adv_validation" && s.output.contains("换景页码"))
+            .count(),
+        3
+    );
+    assert!(!stages.iter().any(|s| s.stage == "adv_decision"));
+    assert!(format!("{:#}", result.unwrap_err()).contains("换景页码"));
+    assert_eq!(snapshot.story.session.last_turn_id, Some(old.turn_id));
+    assert_eq!(attempt.status.as_str(), "failed");
 }
 
 #[tokio::test]
@@ -270,7 +305,7 @@ async fn cancellation_during_selection_never_publishes_a_turn() {
     let (_dir, storage) = database().await;
     let id = create(&storage).await;
     let started = Arc::new(tokio::sync::Notify::new());
-    let (binding, _) = camera(Failure::Neutral, vec![], Some(started.clone()));
+    let (binding, _) = camera(vec![], Some(started.clone()));
     let runtime = fixture_runtime_with_adv(
         storage.clone(),
         FakeWriter::successful(1),
@@ -301,7 +336,7 @@ async fn cancellation_during_selection_never_publishes_a_turn() {
 async fn failed_call_is_traced_without_retry_or_stale_image() {
     let (_dir, storage) = database().await;
     let session = create(&storage).await;
-    let (binding, calls) = camera(Failure::Neutral, vec![], None);
+    let (binding, calls) = camera(vec![], None);
     let runtime = fixture_runtime_with_adv(
         storage.clone(),
         FakeWriter::successful(1),
@@ -313,27 +348,26 @@ async fn failed_call_is_traced_without_retry_or_stale_image() {
     let config = runtime.debug_config();
     let settings = config.adv.as_ref().unwrap();
     assert_eq!(settings.binding.model, "fake-camera");
-    assert_eq!(settings.failure, Failure::Neutral);
+    assert_eq!(settings.protocol_repair_attempts, 2);
     assert!(
         !serde_json::to_string(&config)
             .unwrap()
             .contains("fixture selection")
     );
-    let turn = runtime
+    assert!(
+        !serde_json::to_string(&config)
+            .unwrap()
+            .contains("fix background")
+    );
+    let error = runtime
         .run_turn(&session, "测试输入", "error")
         .await
-        .unwrap();
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("fixture transport failure"));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let snapshot = runtime.session_snapshot(&session).await.unwrap();
-    assert!(
-        snapshot
-            .adv
-            .get(&turn.turn_id)
-            .unwrap()
-            .backgrounds()
-            .is_none()
-    );
+    assert!(storage.history(&session).await.unwrap().is_empty());
     let attempts = storage.attempts(&session).await.unwrap();
+    assert_eq!(attempts[0].status.as_str(), "failed");
     let stages = storage.stages(&attempts[0].id).await.unwrap();
     let failure = stages
         .iter()
@@ -397,6 +431,79 @@ async fn read_authorized(
         .expect("asset should be authorized on branch")
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn invalid_forecasts_never_retry_or_replace_the_actual_route() {
+    let (dir, storage) = database().await;
+    let id = create(&storage).await;
+    let replies = [
+        json!({
+            "changes":[{"page":1,"background":"shop-day"}],
+            "additions":[], "predictions":["local-missing"]
+        }),
+        json!({
+            "changes":[{"page":1,"background":"living-dawn"}],
+            "additions":[{"id":"local-forecast"}], "predictions":["local-forecast"]
+        }),
+        json!({
+            "changes":[], "additions":[], "predictions":{"unexpected":true}
+        }),
+    ];
+    let camera = selector(replies.to_vec());
+    let calls = camera.calls.clone();
+    let (_fake, binding) = images::binding(
+        dir.path(),
+        &fixture_png(),
+        camera,
+        &nekos_test_fakes::ControlSpec::default(),
+        images::policy(),
+    );
+    let runtime = fixture_runtime_with_adv(
+        storage.clone(),
+        FakeWriter::successful(replies.len()),
+        FakeReviewClient::passing(replies.len()),
+        isolated_turn_prompts(),
+        Some(binding),
+    )
+    .unwrap();
+    for (i, (key, expected)) in [
+        ("unknown", "/adv/shop-day.png"),
+        ("incomplete", "/adv/living-dawn.png"),
+        ("malformed", "/adv/living-dawn.png"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let turn = runtime.run_turn(&id, "", key).await.unwrap();
+        let snapshot = runtime.session_snapshot(&id).await.unwrap();
+        let track = snapshot.adv.get(&turn.turn_id).unwrap();
+        assert_eq!(track.backgrounds().unwrap(), [Some(expected)]);
+        assert_eq!(track.jobs().count(), 0);
+        let locations = &track.details()["locations"];
+        assert_eq!(locations["predictions"], json!([]));
+        assert_eq!(locations["additions"], json!([]));
+        let attempts = storage.attempts(&id).await.unwrap();
+        let attempt = attempts.iter().find(|a| a.request_id == key).unwrap();
+        let stages = storage.stages(&attempt.id).await.unwrap();
+        let raw = stages.iter().find(|s| s.stage == "adv_selection").unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&raw.output).unwrap(),
+            replies[i]
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(raw.input.as_deref().unwrap()).unwrap()["locations"],
+            json!([])
+        );
+        assert!(
+            stages
+                .iter()
+                .any(|s| s.stage == "adv_prediction_validation")
+        );
+        assert!(!stages.iter().any(|s| s.stage == "adv_validation"));
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), replies.len());
+    runtime.shutdown().await;
 }
 
 #[tokio::test]
@@ -1338,7 +1445,7 @@ async fn reused_locations_respect_the_current_player_on_selection_and_manual_ret
     let (_fake, binding) = images::binding(
         dir.path(),
         &fixture_png(),
-        selector(vec![park, stay()]),
+        selector(vec![park, stay(), stay()]),
         &nekos_test_fakes::ControlSpec::default(),
         images::policy(),
     );
@@ -1360,12 +1467,12 @@ async fn reused_locations_respect_the_current_player_on_selection_and_manual_ret
         .retry_images(&session, &first.turn_id)
         .await
         .unwrap_err();
-    assert!(error.to_string().contains("主控名"));
+    assert!(format!("{error:#}").contains("主控名"));
     let error = runtime
         .run_turn_in(&mut session, "", "two", &|_| {}, None)
         .await
         .unwrap_err();
-    assert!(error.to_string().contains("主控名"));
+    assert!(format!("{error:#}").contains("主控名"));
     assert_eq!(storage.history(&id).await.unwrap().len(), 1);
     runtime.shutdown().await;
 }
@@ -1386,7 +1493,7 @@ async fn assembly_requires_transport_for_enabled_image_generation() {
     )
     .check()
     .unwrap();
-    let binding = Settings::new("discover".into(), Failure::Abort)
+    let binding = Settings::new("discover".into(), repair("fix background"))
         .with_painting(painting)
         .bind(Box::new(selector(vec![])) as Box<dyn StructuredClient>)
         .unwrap();

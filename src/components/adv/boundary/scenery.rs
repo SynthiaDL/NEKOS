@@ -245,7 +245,53 @@ pub(super) struct Expanded {
 pub(crate) fn expanded_schema() -> serde_json::Result<serde_json::Value> {
     serde_json::to_value(schemars::schema_for!(Expanded))
 }
+
+// A first-page change means the opening image is never shown.
+fn arrivals<'a>(start: &'a str, changes: &'a [Change]) -> impl Iterator<Item = &'a str> {
+    changes
+        .first()
+        .is_none_or(|change| change.page > 1)
+        .then_some(start)
+        .into_iter()
+        .chain(changes.iter().map(|change| change.background.as_str()))
+}
+
 impl Expanded {
+    // Only for a rejected model reply. Changes are authoritative: drop only
+    // definitions exclusively named by `predictions`, keeping every arrival,
+    // orphan, duplicate, or malformed entry so ordinary checks still reject
+    // an ambiguous or broken route.
+    pub(super) fn arrivals_only(
+        mut reply: serde_json::Value,
+        start: &str,
+    ) -> Option<serde_json::Value> {
+        let object = reply.as_object_mut()?;
+        let raw_predictions = object.get("predictions")?;
+        if let Some(items) = raw_predictions.as_array() {
+            if items.is_empty() {
+                return None;
+            }
+            let predicted: BTreeSet<String> = items
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            let changes = Vec::<Change>::deserialize(object.get("changes")?).ok()?;
+            let shown = arrivals(start, &changes).collect::<BTreeSet<_>>();
+            object
+                .get_mut("additions")?
+                .as_array_mut()?
+                .retain(|place| {
+                    !place
+                        .get("id")
+                        .and_then(|id| id.as_str())
+                        .is_some_and(|id| predicted.contains(id) && !shown.contains(id))
+                });
+        }
+        object.insert("predictions".into(), serde_json::json!([]));
+        Some(reply)
+    }
+
     pub(super) fn into_extension(
         self,
         policy: &Policy<Checked>,
@@ -295,7 +341,6 @@ impl Expanded {
                 additions,
                 predictions,
                 jobs: BTreeMap::new(),
-                start_camera: None,
             },
         ))
     }
@@ -449,9 +494,6 @@ pub(super) struct Extension {
     predictions: Vec<String>,
     #[serde(skip)]
     jobs: BTreeMap<String, Job>,
-    // A first-page cut may not schedule the preceding image.
-    #[serde(skip)]
-    start_camera: Option<Arc<Camera>>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -468,7 +510,6 @@ impl Extension {
         start: &str,
         changes: &[Change],
     ) -> std::result::Result<(), &'static str> {
-        self.start_camera = registry.places.get(start).map(|p| p.camera.clone());
         let mut fresh = BTreeMap::new();
         let mut assets = BTreeSet::new();
         for place in &self.additions {
@@ -484,17 +525,10 @@ impl Extension {
                 return Err("地点或图片标识重复");
             }
         }
-        let mut targets = BTreeMap::new();
-        let mut current = start;
-        for change in changes {
-            if change.page > 1 && current.starts_with("local-") {
-                targets.insert(current, false);
-            }
-            current = &change.background;
-        }
-        if current.starts_with("local-") {
-            targets.insert(current, false);
-        }
+        let mut targets = arrivals(start, changes)
+            .filter(|id| id.starts_with("local-"))
+            .map(|id| (id, false))
+            .collect::<BTreeMap<_, _>>();
         for id in &self.predictions {
             if targets.insert(id.as_str(), true).is_some() {
                 return Err("预测重复或已实际到达");
@@ -533,13 +567,6 @@ impl Extension {
     }
     pub(super) fn url(&self, id: &str) -> Option<&str> {
         self.jobs.get(id).map(|j| j.url.as_str())
-    }
-    pub(super) fn camera(&self, id: &str, start: &str) -> Option<&Camera> {
-        if id == start {
-            self.start_camera.as_deref()
-        } else {
-            self.jobs.get(id).map(|j| j.location.camera.as_ref())
-        }
     }
     pub(super) fn summarize(&self, summary: &mut String) {
         use std::fmt::Write;

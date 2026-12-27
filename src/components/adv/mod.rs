@@ -5,10 +5,12 @@ use crate::components::{
     writing::CheckedTurnDraft,
 };
 pub use boundary::{
-    Binding, Cache, Catalog, Checked, CheckedTrack, Failure, IdleFrame, IdlePortrait,
-    IdleTimelines, Installation, Job, Painting, Policy, Portraits, Settings, Timeline,
+    Binding, Cache, Catalog, Checked, CheckedTrack, IdleFrame, IdlePortrait, IdleTimelines,
+    Installation, Job, Painting, Policy, Portraits, Repair, Settings, Timeline,
 };
-pub(crate) use boundary::{CacheSnapshot, Direction, ImageLease, ImageReference};
+pub(crate) use boundary::{
+    CacheSnapshot, Decision, Direction, ImageLease, ImageReference, Protocol, Rejection, Scope,
+};
 use nekos_inference::types::{CallInput, CallOptions, StructuredRequest};
 
 // Mirrors the Web reader's paragraphs, including JS whitespace, CRLF and

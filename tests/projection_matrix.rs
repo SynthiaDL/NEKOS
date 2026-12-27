@@ -2138,16 +2138,28 @@ fn first_comedy_permission_only_reaches_writer_not_review_or_repetition() {
 
 #[test]
 fn adv_projects_only_current_pages_viewpoint_start_and_space_catalog() {
-    use nekos::components::adv::{Failure, Selection, Settings, Timeline};
+    use nekos::components::adv::{Repair, Selection, Settings, Timeline};
     let (_, _, mut story, draft) = rich_fixture();
     let dir = tempfile::tempdir().unwrap();
     let catalog = catalog_fixture::catalog();
     let portraits = adv_portraits::install(dir.path(), &catalog);
-    let binding = Settings::new("test selection".into(), Failure::Abort)
-        .bind(())
-        .unwrap()
-        .with_direction((), "PRIVATE_DIRECTION".into(), Failure::Abort, portraits)
-        .unwrap();
+    let binding = Settings::new(
+        "test selection".into(),
+        Repair::new(std::num::NonZeroUsize::new(2).unwrap(), "repair".into())
+            .check()
+            .unwrap(),
+    )
+    .bind(())
+    .unwrap()
+    .with_direction(
+        (),
+        "PRIVATE_DIRECTION".into(),
+        Repair::new(std::num::NonZeroUsize::new(2).unwrap(), "repair".into())
+            .check()
+            .unwrap(),
+        portraits,
+    )
+    .unwrap();
     let timeline = Timeline::new(catalog);
     let request = |story: &StoryContext, input: &str| {
         let turn = TurnContext::new(story, input, "request", "attempt");
@@ -2198,7 +2210,7 @@ fn adv_projects_only_current_pages_viewpoint_start_and_space_catalog() {
 
 #[test]
 fn location_discovery_excludes_art_prompts_and_story_history() {
-    use nekos::components::adv::{Failure, Painting, Policy, Selection, Settings, Timeline};
+    use nekos::components::adv::{Painting, Policy, Repair, Selection, Settings, Timeline};
     let (_, _, mut story, draft) = rich_fixture();
     story.session.scene_id = Some("la-soleil-friday".into());
     let config: toml::Value = toml::from_str(include_str!("fixtures/config/runtime.toml")).unwrap();
@@ -2220,10 +2232,15 @@ fn location_discovery_excludes_art_prompts_and_story_history() {
         )
         .check()
         .unwrap();
-        let binding = Settings::new("discover".into(), Failure::Neutral)
-            .with_painting(paint)
-            .bind(())
-            .unwrap();
+        let binding = Settings::new(
+            "discover".into(),
+            Repair::new(std::num::NonZeroUsize::new(2).unwrap(), "repair".into())
+                .check()
+                .unwrap(),
+        )
+        .with_painting(paint)
+        .bind(())
+        .unwrap();
         let (_, request) = Selection::prepare(&timeline, &turn, &draft, &binding)
             .unwrap()
             .unwrap();

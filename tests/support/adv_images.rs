@@ -1,4 +1,4 @@
-use nekos::components::adv::{Binding, Failure, Painting, Policy, Settings};
+use nekos::components::adv::{Binding, Painting, Policy, Repair, Settings};
 use nekos_inference::{backends::environment::CliEnvironment, types::StructuredClient};
 use nekos_test_fakes::{ControlSpec, FakeBackend, FakeCliFixture, sidecar_path};
 use std::path::Path;
@@ -41,16 +41,21 @@ pub fn binding_with_limit(
     )
     .check()
     .unwrap();
-    let binding = Settings::new("fixture discover".into(), Failure::Abort)
-        .with_painting(paint)
-        .bind(Box::new(selector) as Box<dyn StructuredClient>)
-        .unwrap()
-        .prepare_images(
-            env.prepare(&fake.binary_string(), "codex-app-server")
-                .unwrap(),
-            limit,
-        )
-        .unwrap();
+    let binding = Settings::new(
+        "fixture discover".into(),
+        Repair::new(std::num::NonZeroUsize::MIN, "repair discovery".into())
+            .check()
+            .unwrap(),
+    )
+    .with_painting(paint)
+    .bind(Box::new(selector) as Box<dyn StructuredClient>)
+    .unwrap()
+    .prepare_images(
+        env.prepare(&fake.binary_string(), "codex-app-server")
+            .unwrap(),
+        limit,
+    )
+    .unwrap();
     (fake, binding)
 }
 

@@ -1653,25 +1653,15 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     if let Some(adv) = &config.adv {
         writeln!(
             out,
-            "ADV 背景判定已启用，绑定 {}:{}，失败时{}",
-            adv.binding.backend,
-            adv.binding.model,
-            match adv.failure {
-                nekos::components::adv::Failure::Neutral => "保留正文并使用中性底色",
-                nekos::components::adv::Failure::Abort => "中止本轮",
-            }
+            "ADV 背景判定已启用，绑定 {}:{}，输出纠错上限 {} 次，调用失败或纠错耗尽时中止本轮",
+            adv.binding.backend, adv.binding.model, adv.protocol_repair_attempts
         )?;
         if let Some(d) = &adv.direction {
             writeln!(out, "  本地动态待机可用 {} 人", d.idle_actors)?;
             writeln!(
                 out,
-                "  立绘分镜 {}:{}，与判景并行，失败时{}。同次请求安排表情，表情语义无效时保留镜头",
-                d.binding.backend,
-                d.binding.model,
-                match d.failure {
-                    nekos::components::adv::Failure::Neutral => "保留背景和正文",
-                    nekos::components::adv::Failure::Abort => "中止本轮",
-                }
+                "  立绘分镜 {}:{}，与判景并行，镜头与表情合计最多纠错 {} 次。仅表情出错时锁定镜头，调用失败或纠错耗尽时中止本轮",
+                d.binding.backend, d.binding.model, d.protocol_repair_attempts
             )?;
         } else {
             writeln!(out, "  立绘分镜未启用或未安装本地素材")?;

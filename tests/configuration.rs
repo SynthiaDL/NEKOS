@@ -2412,6 +2412,12 @@ fn direction_requires_its_own_instructions_and_model_only_with_an_installed_edit
         p["portrait_directory"] = dir.path().display().to_string().into();
     });
     resolve(&file).unwrap().prepare().unwrap();
+    let mut bad = file.clone();
+    assert!(bad["adv"]["direction"]["protocol_correction_file"].is_str());
+    bad["adv"]["direction"]["protocol_correction_file"] = "missing-repair.txt".into();
+    assert!(format!("{:#}", resolve_diagnostic(&bad)).contains("missing-repair.txt"));
+    bad["adv"]["direction"]["mode"] = "disabled".into();
+    resolve(&bad).unwrap();
     file["adv"]["direction"]["client"]["model"] = "no-model".into();
     assert!(format!("{:#}", resolve_diagnostic(&file)).contains("adv.direction.client"));
     remove_field(&mut file["adv"]["direction"], "client");
@@ -2449,11 +2455,91 @@ fn adv_instructions_and_binding_are_resolved_only_when_enabled() {
     file["adv"]["client"]["model"] = "absent-model".into();
     let err = resolve_diagnostic(&file);
     assert!(format!("{err:#}").contains("adv.client"));
-    remove_field(&mut file["adv"], "on_failure");
-    let error = nekos::config::RuntimeConfigFile::parse(&toml::to_string(&file).unwrap())
-        .err()
-        .unwrap();
-    assert!(error.to_string().contains("on_failure"));
+}
+
+#[test]
+fn adv_correction_requires_separate_bounded_budgets_and_prompt_paths() {
+    fn section(file: &mut toml::Value, direction: bool) -> &mut toml::Value {
+        if direction {
+            &mut file["adv"]["direction"]
+        } else {
+            &mut file["adv"]
+        }
+    }
+    let file: toml::Value = toml::from_str(RUNTIME).unwrap();
+    let parse_error = |file: &toml::Value| {
+        nekos::config::RuntimeConfigFile::parse(&toml::to_string(file).unwrap())
+            .err()
+            .expect("invalid correction config accepted")
+            .to_string()
+    };
+    for direction in [false, true] {
+        for key in ["protocol_repair_attempts", "protocol_correction_file"] {
+            let mut bad = file.clone();
+            remove_field(section(&mut bad, direction), key);
+            let error = parse_error(&bad);
+            assert!(error.contains(key), "{error}");
+        }
+        let mut bad = file.clone();
+        section(&mut bad, direction)["protocol_repair_attempts"] = 0.into();
+        let error = parse_error(&bad);
+        assert!(error.contains("protocol_repair_attempts"), "{error}");
+        let (field_prefix, duplicate_prefix) = if direction {
+            (
+                "configuration field adv: configuration field direction: configuration field ",
+                "adv.direction.protocol_",
+            )
+        } else {
+            (
+                "configuration field adv: configuration field ",
+                "adv.protocol_",
+            )
+        };
+        section(&mut bad, direction)["protocol_repair_attempts"] = 4.into();
+        let error = format!("{:#}", resolve_diagnostic(&bad));
+        assert!(
+            error.contains(&format!("{field_prefix}protocol_repair_attempts"))
+                && !error.contains(duplicate_prefix),
+            "{error}"
+        );
+        section(&mut bad, direction)["protocol_repair_attempts"] = 1.into();
+        section(&mut bad, direction)["protocol_correction_file"] = "".into();
+        let error = format!("{:#}", resolve_diagnostic(&bad));
+        assert!(
+            error.contains(&format!("{field_prefix}protocol_correction_file"))
+                && !error.contains(duplicate_prefix),
+            "{error}"
+        );
+        let mut legacy = file.clone();
+        assert!(
+            section(&mut legacy, direction)
+                .as_table_mut()
+                .unwrap()
+                .insert("on_failure".into(), "neutral".into())
+                .is_none()
+        );
+        assert!(parse_error(&legacy).contains("on_failure"));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let blank = dir.path().join("blank-correction.txt");
+    std::fs::write(&blank, "  \n").unwrap();
+    let mut bad = file;
+    bad["adv"]["protocol_correction_file"] = blank.display().to_string().into();
+    let fixture = RuntimeFixture::new();
+    let disabled = fixture.parse(&toml::to_string(&bad).unwrap()).unwrap();
+    assert!(
+        disabled
+            .resolve(Path::new(common::RUNTIME_PATH))
+            .unwrap()
+            .adv()
+            .is_none()
+    );
+    bad["adv"]["enabled"] = true.into();
+    let error = format!("{:#}", resolve_diagnostic(&bad));
+    assert!(
+        error.contains("protocol_correction_file") && error.contains("blank-correction.txt"),
+        "{error}"
+    );
 }
 
 #[test]

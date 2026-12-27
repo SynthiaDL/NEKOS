@@ -168,6 +168,8 @@ async fn reference_follows_original_camera_pixels_and_branch_history() {
         variation("local-night", "living-dawn"),
         angle,
         night.clone(),
+        // The sibling still cannot use this camera after correction.
+        night.clone(),
         night,
     ]);
     let (fake, binding) =
@@ -225,7 +227,7 @@ async fn reference_follows_original_camera_pixels_and_branch_history() {
         .run_turn(&sibling.id, "", "unknown-reference")
         .await
         .unwrap_err();
-    assert!(error.to_string().contains("未登记的参考背景"), "{error}");
+    assert!(format!("{error:#}").contains("未登记的参考背景"), "{error}");
     assert_eq!(storage.history(&sibling.id).await.unwrap().len(), 1);
     runtime.shutdown().await;
     assert_eq!(

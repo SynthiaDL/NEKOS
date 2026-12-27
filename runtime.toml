@@ -1,4 +1,4 @@
-version = 32
+version = 33
 content = "content/nekopara/pack.toml"
 databases = { nekopara = ".nekos/nekos_v4.sqlite3" }
 
@@ -146,18 +146,21 @@ model = "gemini-4-hydrogen-low"
 reasoning_effort = "low"
 
 # Optional extra model call per accepted narrative in a bundled scene, including CLI play.
-# neutral saves the story without a picture on failure. abort rejects the turn.
+# Invalid output gets bounded correction. Backend errors and exhausted corrections abort the turn.
 [adv]
 enabled = true
 instructions_file = "prompts/adv/select.txt"
-on_failure = "neutral"
+protocol_repair_attempts = 2
+protocol_correction_file = "prompts/adv/selection-correction.txt"
 client = { backend = "antigravity", model = "gemini-4-hydrogen-low", reasoning_effort = "low" }
 
 # A second, parallel model call for the full local cast only. No PNGs are sent.
 # if_installed skips an absent set. required rejects absence. disabled skips loading.
 [adv.direction]
 mode = "if_installed"
-on_failure = "neutral"
+# Camera and expression corrections share this call's budget.
+protocol_repair_attempts = 2
+protocol_correction_file = "prompts/adv/direction-correction.txt"
 client = { backend = "antigravity", model = "gemini-4-hydrogen-low", reasoning_effort = "low" }
 
 # Optional local E-mote idle library per pack id.
