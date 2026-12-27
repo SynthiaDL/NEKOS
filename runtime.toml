@@ -29,7 +29,7 @@ init_timeout_seconds = 20
 turn_timeout_seconds = 90
 context_warn_ratio = 0.90
 context_error_ratio = 0.95
-model_context_windows = { "gemini-4-neon-low" = 512000, "gemini-4-hydrogen-low" = 512000 }
+model_context_windows = { "gemini-4-neon-low" = 512000, "gemini-helium-low" = 512000 }
 
 [llm_backends.codex_app_server]
 enabled = true
@@ -117,22 +117,22 @@ reasoning_effort = "medium"
 
 [planning.coupling]
 backend = "antigravity"
-model = "gemini-4-hydrogen-low"
+model = "gemini-helium-low"
 reasoning_effort = "low"
 
 [planning.foreground]
 backend = "antigravity"
-model = "gemini-4-hydrogen-low"
+model = "gemini-helium-low"
 reasoning_effort = "low"
 
 [planning.turn_assessment]
 backend = "antigravity"
-model = "gemini-4-hydrogen-low"
+model = "gemini-helium-low"
 reasoning_effort = "low"
 
 [planning.wish_generation]
 backend = "antigravity"
-model = "gemini-4-hydrogen-low"
+model = "gemini-helium-low"
 reasoning_effort = "low"
 
 [repetition]
@@ -142,7 +142,7 @@ reasoning_effort = "medium"
 
 [options]
 backend = "antigravity"
-model = "gemini-4-hydrogen-low"
+model = "gemini-helium-low"
 reasoning_effort = "low"
 
 # Optional extra model call per accepted narrative in a bundled scene, including CLI play.
@@ -152,7 +152,7 @@ enabled = true
 instructions_file = "prompts/adv/select.txt"
 protocol_repair_attempts = 2
 protocol_correction_file = "prompts/adv/selection-correction.txt"
-client = { backend = "antigravity", model = "gemini-4-hydrogen-low", reasoning_effort = "low" }
+client = { backend = "antigravity", model = "gemini-helium-low", reasoning_effort = "low" }
 
 # A second, parallel model call for the full local cast only. No PNGs are sent.
 # if_installed skips an absent set. required rejects absence. disabled skips loading.
@@ -161,7 +161,7 @@ mode = "if_installed"
 # Camera and expression corrections share this call's budget.
 protocol_repair_attempts = 2
 protocol_correction_file = "prompts/adv/direction-correction.txt"
-client = { backend = "antigravity", model = "gemini-4-hydrogen-low", reasoning_effort = "low" }
+client = { backend = "antigravity", model = "gemini-helium-low", reasoning_effort = "low" }
 
 # Optional local E-mote idle library per pack id.
 # required also requires ADV, direction and the complete static cast.

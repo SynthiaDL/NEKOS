@@ -748,6 +748,97 @@ fn maintained_markdown_relative_links_resolve() {
     }
 }
 
+fn path_relative_posix(path: &Path, base: &Path) -> Option<String> {
+    let rel = path.strip_prefix(base).ok()?;
+    let parts: Vec<String> = rel
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    Some(parts.join("/"))
+}
+
+fn find_docs_index_and_layout_violations(
+    docs_rel_paths: &[String],
+    indexed_docs_rel_paths: &BTreeSet<String>,
+) -> Vec<String> {
+    const ALLOWED_DEV_SUBDIRS: &[&str] = &["architecture", "behavior", "content", "decisions"];
+
+    let mut violations = Vec::new();
+    for rel in docs_rel_paths {
+        if rel == "README.md" {
+            continue;
+        }
+        let segments: Vec<&str> = rel.split('/').collect();
+        let valid_layout = match segments.as_slice() {
+            ["user" | "dev", _] => true,
+            ["dev", subdir, _] => ALLOWED_DEV_SUBDIRS.contains(subdir),
+            _ => false,
+        };
+        if !valid_layout {
+            violations.push(format!(
+                "docs/{rel}: unexpected docs layout (allowed: docs/user/*.md, docs/dev/*.md, or docs/dev/{{{}}}/*.md; standalone tool docs belong under their own tool directory)",
+                ALLOWED_DEV_SUBDIRS.join(",")
+            ));
+        }
+        if !indexed_docs_rel_paths.contains(rel) {
+            violations.push(format!(
+                "docs/{rel}: not linked from docs/README.md (every maintained docs Markdown file must be indexed in docs/README.md)"
+            ));
+        }
+    }
+    violations
+}
+
+#[test]
+fn docs_layout_and_readme_index_stay_complete() {
+    let root = repo_root();
+    let docs_dir = root
+        .join("docs")
+        .canonicalize()
+        .unwrap_or_else(|error| panic!("failed to canonicalize docs/: {error}"));
+    let docs_markdown = sorted_files_with_extension(&docs_dir, "md");
+    assert!(!docs_markdown.is_empty(), "expected docs/**/*.md files");
+
+    let docs_rel_paths: Vec<String> = docs_markdown
+        .iter()
+        .map(|path| {
+            let canon = path.canonicalize().unwrap_or_else(|error| {
+                panic!("failed to canonicalize {}: {error}", path.display())
+            });
+            path_relative_posix(&canon, &docs_dir).unwrap_or_else(|| {
+                panic!("expected {} to be inside docs/", canon.display())
+            })
+        })
+        .collect();
+
+    let readme_path = docs_dir.join("README.md");
+    let readme_content = std::fs::read_to_string(&readme_path)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", readme_path.display()));
+    let mut indexed_docs_rel_paths = BTreeSet::new();
+    for (_, raw_target) in extract_markdown_links(&readme_content) {
+        let Some(path_part) = normalize_relative_markdown_target(&raw_target) else {
+            continue;
+        };
+        if path_part.is_empty() {
+            continue;
+        }
+        let resolved = docs_dir.join(path_part);
+        if let Ok(canon_target) = resolved.canonicalize()
+            && let Some(rel) = path_relative_posix(&canon_target, &docs_dir)
+        {
+            indexed_docs_rel_paths.insert(rel);
+        }
+    }
+
+    let violations =
+        find_docs_index_and_layout_violations(&docs_rel_paths, &indexed_docs_rel_paths);
+    assert!(
+        violations.is_empty(),
+        "docs layout / docs/README.md index violations:\n{}",
+        violations.join("\n")
+    );
+}
+
 /// Match the exact file set packaged by `scripts/package-linux-gnu.sh`.
 fn is_bundled_release_path(rel_target: &Path) -> bool {
     const BUNDLED_FILES: &[&str] = &[
@@ -1637,10 +1728,11 @@ fn json_schema_types_forbid_doc_comment_leaks() {
 mod helper_tests {
     use super::{
         extract_markdown_links, find_cfg_test_pub_widenings, find_config_default_violations,
-        find_forbidden_public_validators, find_ident_occurrences,
-        find_json_schema_doc_comment_leaks, is_bundled_release_path, is_canonical_candidate_id,
-        normalize_relative_markdown_target,
+        find_docs_index_and_layout_violations, find_forbidden_public_validators,
+        find_ident_occurrences, find_json_schema_doc_comment_leaks, is_bundled_release_path,
+        is_canonical_candidate_id, normalize_relative_markdown_target,
     };
+    use std::collections::BTreeSet;
     use std::path::Path;
 
     #[test]
@@ -1811,5 +1903,53 @@ struct LeakyWire {
 ";
         let schema_hits = find_json_schema_doc_comment_leaks(schema_sample);
         assert_eq!(schema_hits.len(), 2, "{schema_hits:?}");
+    }
+
+    #[test]
+    fn docs_layout_and_index_guard_catches_unindexed_files_and_unexpected_subdirs() {
+        let docs: Vec<String> = [
+            "README.md",
+            "user/quickstart.md",
+            "dev/overview.md",
+            "dev/decisions/backend-isolation.md",
+            "dev/decisions/orphan-decision.md",
+            "dev/authoring/stray.md",
+            "dev/decisions/nested/deep.md",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let indexed: BTreeSet<String> = [
+            "user/quickstart.md",
+            "dev/overview.md",
+            "dev/decisions/backend-isolation.md",
+            "dev/authoring/stray.md",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+
+        let violations = find_docs_index_and_layout_violations(&docs, &indexed);
+        assert_eq!(violations.len(), 4, "{violations:?}");
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("docs/dev/decisions/orphan-decision.md") && v.contains("not linked"))
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("docs/dev/authoring/stray.md") && v.contains("unexpected docs layout"))
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("docs/dev/decisions/nested/deep.md") && v.contains("unexpected docs layout"))
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("docs/dev/decisions/nested/deep.md") && v.contains("not linked"))
+        );
     }
 }
