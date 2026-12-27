@@ -46,6 +46,13 @@ fn check_attachment(dir: &Path, shade: u8, mode: &str) {
     let visual: Value = serde_json::from_str(prompt.lines().last().unwrap()).unwrap();
     assert_eq!(visual["mode"], mode);
     assert_eq!(visual["space"].is_null(), mode == "variation");
+    if mode == "new_angle" {
+        assert_eq!(visual["reference_view"], "facing the table");
+        assert_eq!(visual["space"], "从桌边面向大门");
+    } else {
+        assert!(visual.get("reference_view").is_none());
+    }
+    assert!(visual.get("original_view").is_none());
     for private in ["秘密剧情", "嘉祥", "local-", "data:image/", ".png"] {
         assert!(!prompt.contains(private));
     }

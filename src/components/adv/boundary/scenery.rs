@@ -160,11 +160,20 @@ impl Painting<Checked> {
     }
     pub fn prompt(&self, job: &Job) -> String {
         let v = &job.location.place.visual;
-        format!(
-            "{}\n\n{}",
-            self.instructions,
-            serde_json::json!({"mode":v.mode,"space":v.space,"condition":v.condition})
-        )
+        let mut data = serde_json::json!({"mode":v.mode,"space":v.space,"condition":v.condition});
+        if let Some(source) = job.location.angle_source() {
+            if let Some(view) = source.view() {
+                data["reference_view"] = view.into();
+            }
+            // Preserve the original spatial anchors across successive turns
+            // without copying every intermediate camera into the prompt.
+            if let Some(original) = source.ancestors().last().and_then(Source::view)
+                && Some(original) != source.view()
+            {
+                data["original_view"] = original.into();
+            }
+        }
+        format!("{}\n\n{data}", self.instructions)
     }
 }
 
@@ -314,7 +323,23 @@ impl std::fmt::Debug for ImageReference {
 #[derive(Debug)]
 struct Source {
     image: ImageReference,
+    camera: Arc<Camera>,
     previous: Option<Arc<Location>>,
+}
+
+impl Source {
+    fn view(&self) -> Option<&str> {
+        // A local base's space is its checked empty-scene description.
+        // Built-in space labels can name residents and are selection-only.
+        match &self.image {
+            ImageReference::Builtin(_) => self.camera.view.as_deref(),
+            ImageReference::Local(_) => Some(&self.camera.space),
+        }
+    }
+
+    fn ancestors(&self) -> impl Iterator<Item = &Source> {
+        std::iter::successors(Some(self), |s| s.previous.as_ref()?.source.as_ref()).skip(1)
+    }
 }
 
 #[derive(Debug)]
@@ -325,6 +350,13 @@ struct Location {
 }
 
 impl Location {
+    fn angle_source(&self) -> Option<&Source> {
+        match self.place.visual.mode {
+            Mode::NewAngle => self.source.as_ref(),
+            Mode::NewPlace | Mode::Variation => None,
+        }
+    }
+
     fn resolve(
         place: &Place,
         registry: &Registry,
@@ -343,12 +375,12 @@ impl Location {
         let (camera, source) = match (v.mode, v.reference.as_deref(), v.space.as_deref()) {
             (Mode::NewPlace, None, Some(space)) => (new_camera(&v.id, space), None),
             (Mode::NewAngle, Some(id), Some(space)) => {
-                let (original, source) = registry.source(catalog, id)?;
-                (new_camera(&original.site, space), Some(source))
+                let source = registry.source(catalog, id)?;
+                (new_camera(&source.camera.site, space), Some(source))
             }
             (Mode::Variation, Some(id), None) => {
-                let (original, source) = registry.source(catalog, id)?;
-                (original, Some(source))
+                let source = registry.source(catalog, id)?;
+                (source.camera.clone(), Some(source))
             }
             _ => return Err("出图类型与参考背景或空间说明不匹配"),
         };
@@ -394,6 +426,10 @@ impl Job {
                     .as_ref()
                     .is_some_and(|space| space.contains(player))
                     && !visual.condition.contains(player)
+                    && !p
+                        .angle_source()
+                        .and_then(Source::view)
+                        .is_some_and(|view| view.contains(player))
             })
     }
     pub fn title(&self) -> &str {
@@ -541,31 +577,26 @@ impl Registry {
             .map(|p| &p.camera)
             .or_else(|| catalog.image(id).map(|i| &i.camera))
     }
-    fn source(
-        &self,
-        catalog: &Catalog,
-        id: &str,
-    ) -> std::result::Result<(Arc<Camera>, Source), &'static str> {
+    fn source(&self, catalog: &Catalog, id: &str) -> std::result::Result<Source, &'static str> {
         let camera = self.camera(catalog, id).ok_or("未登记的参考背景")?;
         if camera.base != id {
             return Err("参考背景不是该机位底图");
         }
-        let source = if let Some(local) = self.places.get(id) {
-            Source {
-                image: ImageReference::Local(local.place.asset),
-                previous: Some(local.clone()),
-            }
+        let previous = self.places.get(id);
+        let image = if let Some(local) = previous {
+            ImageReference::Local(local.place.asset)
         } else {
             let bytes = catalog
                 .image(id)
                 .and_then(|i| catalog.background(&i.url))
                 .ok_or("内置底图丢失")?;
-            Source {
-                image: ImageReference::Builtin(bytes),
-                previous: None,
-            }
+            ImageReference::Builtin(bytes)
         };
-        Ok((camera.clone(), source))
+        Ok(Source {
+            image,
+            camera: camera.clone(),
+            previous: previous.cloned(),
+        })
     }
     pub(super) fn add(&mut self, extension: &Extension) {
         for place in &extension.additions {

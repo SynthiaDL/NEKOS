@@ -2239,6 +2239,14 @@ fn location_discovery_excludes_art_prompts_and_story_history() {
         assert_eq!(dawn["base"], "living-morning");
         assert_eq!(dawn["site"], "living");
         assert_eq!(dawn["view"], "facing the table");
+        // Only the runtime may populate drawing references from the checked
+        // catalog and the branch's previously committed camera descriptions.
+        let visual = &request.schema["$defs"]["Visual"];
+        assert_eq!(visual["additionalProperties"], false);
+        for field in ["reference_view", "original_view"] {
+            assert!(visual["properties"].get(field).is_none());
+            assert!(!request.input.text().contains(field));
+        }
         assert!(!request.schema.to_string().contains("living-morning"));
         assert!(request.logical_context.as_ref().unwrap().history.is_empty());
         assert_eq!(request.instructions, "discover");

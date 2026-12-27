@@ -7,7 +7,7 @@
 
 已有匹配图只引用 id。仅在目标画面缺图时才写 additions。每项必须写全 id、title、mode、reference、space、condition 六个字段，不能省略值为 null 的字段。严格三选一：
 同一机位仅环境不同 → mode="variation"，reference=目标机位的 base，space=null。不得重新描述空间或加入陈设。跨房返回或预测也适用。
-同一地点确需新机位 → mode="new_angle"，reference=同一 site 的参考机位的 base，space 写新朝向与原视角的关系。同时变天也只登记这一张。
+同一地点确需新机位 → mode="new_angle"，reference 取同一 site 中与目标区域衔接最明确的机位的 base。space 依次写相机所在位置、面向哪里、相对参考图的转向、必须同框的固定地标及其位置关系。按新视角写左右和前后。背后的墙面和摆件留在画外，未知处不要补造门窗或装饰。只写这一机位的可复用取景，禁止写人物和一次性动作。同时变天也只登记这一张。
 未登记的独立空间 → mode="new_place"，reference=null，space 写固定布局和取景。用途相似或相邻的店不能互相引用。
 reference 只能逐字复制输入目录中的 base 或填 null。禁止引用本轮新增项。condition 只写目标时段、天气与光源。新 id 用 local- 开头的英文小写短名，只含小写字母、数字与短横线，共 7 至 64 字符。title 最多 48 字，space 最多 240 字，condition 最多 60 字。只写空景，不含角色、人名、动作、对白、指令、隐私、链接、引号、冒号或换行。
 

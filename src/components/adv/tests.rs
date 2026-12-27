@@ -127,6 +127,20 @@ fn discovery_enforces_privacy_prediction_and_identity_before_commit() {
     let valid = json!({"id":"local-park","title":"公园","mode":"new_place","reference":null,"space":"树下的石板路","condition":"清晨"});
     let visit = |place| json!({"changes":[{"page":1,"background":"local-park"}],"predictions":[],"additions":[place]});
     assert!(accept(visit(valid.clone())).is_ok());
+    let mut angle = valid.clone();
+    angle["mode"] = json!("new_angle");
+    angle["reference"] = json!("living-dawn");
+    let track = accept(visit(angle.clone())).unwrap();
+    let job = track.jobs().next().unwrap();
+    assert_eq!(job.reference_id(), Some("living-morning"));
+    assert!(!job.permits_player("facing"));
+    angle["reference"] = json!("shop-day");
+    let no_view = accept(visit(angle)).unwrap();
+    let prompt = painting.prompt(no_view.jobs().next().unwrap());
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(prompt.lines().last().unwrap()).unwrap(),
+        json!({"mode":"new_angle","space":"树下的石板路","condition":"清晨"})
+    );
     for field in ["reference", "space", "mode"] {
         let mut missing = valid.clone();
         missing.as_object_mut().unwrap().remove(field).unwrap();
@@ -201,12 +215,31 @@ fn reference_chain_respects_current_player_and_keeps_local_camera_identity() {
     let dark = json!({"id":"local-dark","title":"门内","mode":"variation","reference":"local-angle","space":null,"condition":"夜晚"});
     let morning = json!({"id":"local-dawn","title":"门内","mode":"variation","reference":"local-dark","space":null,"condition":"清晨"});
     let first = select(&timeline, "shop-day", "甲", first).unwrap();
+    let data = |track: &CheckedTrack| {
+        let prompt = painting.prompt(track.jobs().next().unwrap());
+        serde_json::from_str::<serde_json::Value>(prompt.lines().last().unwrap()).unwrap()
+    };
+    assert_eq!(
+        data(&first),
+        json!({"mode":"new_place","space":"青空广场的门厅","condition":"白天"})
+    );
     timeline.insert("a".into(), first);
     let angle = select(&timeline, "local-hall", "甲", angle).unwrap();
+    assert_eq!(
+        data(&angle),
+        json!({"mode":"new_angle","reference_view":"青空广场的门厅","space":"从电梯面向正门","condition":"白天"})
+    );
     let asset = angle.jobs().next().unwrap().id();
     timeline.insert("b".into(), angle);
     let dark = select(&timeline, "local-angle", "甲", dark).unwrap();
     timeline.insert("c".into(), dark);
+    let side = json!({"id":"local-side","title":"侧面","mode":"new_angle","reference":"local-dark","space":"从前台望向电梯","condition":"雨天"});
+    let side = select(&timeline, "local-dark", "甲", side).unwrap();
+    assert_eq!(
+        data(&side),
+        json!({"mode":"new_angle","reference_view":"从电梯面向正门","original_view":"青空广场的门厅","space":"从前台望向电梯","condition":"雨天"})
+    );
+    assert!(!side.jobs().next().unwrap().permits_player("青空"));
     let error = select(&timeline, "local-dark", "青空", morning.clone()).unwrap_err();
     assert!(error.to_string().contains("空景包含主控名"));
     let next = select(&timeline, "local-dark", "甲", morning).unwrap();
