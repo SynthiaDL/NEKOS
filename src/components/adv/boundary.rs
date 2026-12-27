@@ -12,7 +12,7 @@ use crate::components::{
     persistence,
 };
 pub use cast::{IdleFrame, IdlePortrait, IdleTimelines, Installation, Portraits};
-pub(crate) use direction::Direction;
+pub(crate) use direction::{Directed, Direction};
 use nekos_contracts::{persistence::Document, state::Unchecked};
 use nekos_inference::types::SchemaValue;
 pub(crate) use protocol::{Decision, Protocol, Rejection, Scope};

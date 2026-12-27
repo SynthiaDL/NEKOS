@@ -1,5 +1,5 @@
-//! Writer drafts, concurrent specialist audits, revisions and final verification.
-use super::{PlannedWorld, trace::AttemptTrace};
+//! Writer drafts, concurrent specialist audits, revisions, verification and ADV orchestration.
+use super::{GeneratedTurnArtifacts, LocalDiagnosticStage, PlannedWorld, trace::AttemptTrace};
 use crate::Result;
 use crate::components::context::{StoryContext, TurnContext};
 use crate::components::error::Error as ComponentError;
@@ -58,6 +58,7 @@ impl<'a> NarrativeTurn<'a> {
 }
 
 pub(super) struct TurnNarrativePipeline<'a, W, R> {
+    pub(super) adv: super::adv::AdvPipeline<'a>,
     pub(super) groups: &'a super::prewarm::ReviewGroups,
     pub(super) history: &'a [nekos_inference::types::ModelContent],
     pub(super) storage: &'a Storage,
@@ -100,7 +101,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         root_session_id: &str,
         plan: Option<PlannedWorld>,
         trace: &mut AttemptTrace<'_>,
-    ) -> Result<TurnNarrative> {
+    ) -> Result<GeneratedTurnArtifacts> {
         let scope = NarrativeTurn::new(
             context,
             input,
@@ -119,8 +120,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         let audit = self
             .audit_draft(&scope, &mut world_context, &draft, trace)
             .await?;
-        self.revise_and_verify(&scope, world_context, draft, audit, trace)
-            .await
+        Box::pin(self.revise_and_verify(&scope, world_context, draft, audit, trace)).await
     }
 
     async fn generate_draft(
@@ -170,9 +170,9 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         mut draft: Drafted,
         mut audit: Audited,
         trace: &mut AttemptTrace<'_>,
-    ) -> Result<TurnNarrative> {
+    ) -> Result<GeneratedTurnArtifacts> {
         let max_revision_rounds = self.workflow.max_revision_rounds;
-        let (final_result, response, revised, committed_history_prefix) = if let Some(
+        let (final_result, response, revised, committed_history_prefix, adv) = if let Some(
             requirements,
         ) =
             audit.report.repair.take()
@@ -224,7 +224,10 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                 let written = trace.capture(&diagnostic_name, written).await?;
                 log_writer_completion("revision", scope.attempt_id, Some(round), &written.output);
 
-                let checks = self
+                // ADV reads the candidate text only. The checks can adjust
+                // elapsed time on acceptance, but cannot rewrite these pages.
+                let mut adv = self.adv.start(&written.output.value)?;
+                let decision = self
                     .check_revision(
                         scope,
                         &world_context,
@@ -234,38 +237,53 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                             candidate: &written.output.value,
                             state: &state,
                         },
+                        adv.as_mut(),
                         trace,
                     )
-                    .await?;
-
-                match state.assess(
-                    written.output.value,
-                    checks.verification,
-                    checks.continuity,
-                    &mut world_context,
-                )? {
-                    RevisionDecision::Accepted(value) => {
-                        accepted = Some((value, written.response));
+                    .await
+                    .and_then(|checks| {
+                        state.assess(
+                            written.output.value,
+                            checks.verification,
+                            checks.continuity,
+                            &mut world_context,
+                        )
+                    });
+                match decision {
+                    Ok(RevisionDecision::Accepted(value)) => {
+                        accepted = Some((value, written.response, adv));
                         break;
                     }
-                    RevisionDecision::Rejected {
+                    Ok(RevisionDecision::Rejected {
                         source,
                         review,
                         candidate,
-                    } => {
+                    }) => {
+                        if let Some(run) = adv.take() {
+                            run.discard(round, trace).await?;
+                        }
                         if round == max_revision_rounds {
                             return Err(ComponentError::InvalidModelOutput(format!(
-                                    "{source} failed after {max_revision_rounds} revision rounds: {review}"
-                                ))
-                                .into());
+                                "{source} failed after {max_revision_rounds} revision rounds: {review}"
+                            ))
+                            .into());
                         }
                         state.retry(candidate, review);
                     }
+                    Err(error) => {
+                        if let Some(run) = adv.take()
+                            && let Err(trace_error) = run.abort(trace).await
+                            && !has_storage_error(&error)
+                        {
+                            return Err(trace_error);
+                        }
+                        return Err(error);
+                    }
                 }
             }
-            let (value, response) =
+            let (value, response, adv) =
                 accepted.expect("a passing verification sets the accepted revision");
-            (value, response, true, Vec::new())
+            (value, response, true, Vec::new(), adv)
         } else {
             let prefix = draft.session.unrevised_committed_prefix(scope.context);
             (
@@ -273,7 +291,27 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                 draft.response,
                 false,
                 prefix,
+                None,
             )
+        };
+        let (plan, proposal_rejections) = world_context.into_parts();
+        if !proposal_rejections.is_empty() {
+            trace
+                .record_local_stage(
+                    LocalDiagnosticStage::ProposalRejections,
+                    "proposal_feedback",
+                    serde_json::to_string(&proposal_rejections)?,
+                )
+                .await?;
+        }
+        let adv = match adv {
+            Some(run) => Some(run),
+            None if !revised => self.adv.start(&final_result)?,
+            None => None,
+        };
+        let adv = match adv {
+            Some(run) => Some(Box::pin(run.finish(trace)).await?),
+            None => None,
         };
         let writer_model = draft.session.into_history_model();
         let expression_labels = audit
@@ -281,15 +319,14 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             .into_iter()
             .filter(|c| c.matches(&final_result.narrative))
             .collect();
-        let (plan, proposal_rejections) = world_context.into_parts();
-        Ok(TurnNarrative {
+        Ok(GeneratedTurnArtifacts {
+            adv,
             writer_model,
             draft: final_result,
             response,
             revised,
             committed_history_prefix,
             expression_labels,
-            proposal_rejections,
             plan,
         })
     }
@@ -300,6 +337,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         world_context: &ReviewWorldContext,
         round: usize,
         check: auditing::RevisionCheckInput<'_>,
+        adv: Option<&mut super::adv::AdvRun<'_>>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<RevisionCheckResults> {
         use crate::components::review::requests::ReviewBaseClientRef;
@@ -314,25 +352,34 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             self.revision_continuity_client,
             self.groups.get(&ReviewBaseClientRef::RevisionContinuity),
         );
-        let (verification, continuity) = futures::join!(
-            auditing::verify(
-                &verifier,
-                &self.review.verification,
-                &self.review.prompts,
-                &turn,
-                world_context,
-                &check,
-                &mut verification_calls,
-            ),
-            auditing::check_revision_continuity(
-                &continuity_client,
-                &self.review.revision_continuity,
-                &turn,
-                world_context,
-                check.candidate,
-                &mut continuity_calls,
+        let checks = async {
+            futures::join!(
+                auditing::verify(
+                    &verifier,
+                    &self.review.verification,
+                    &self.review.prompts,
+                    &turn,
+                    world_context,
+                    &check,
+                    &mut verification_calls,
+                ),
+                auditing::check_revision_continuity(
+                    &continuity_client,
+                    &self.review.revision_continuity,
+                    &turn,
+                    world_context,
+                    check.candidate,
+                    &mut continuity_calls,
+                )
             )
-        );
+        };
+        let (verification, continuity) = match adv {
+            Some(run) => {
+                Box::pin(run.during(checks, round, self.workflow.max_revision_rounds, trace))
+                    .await?
+            }
+            None => checks.await,
+        };
         let verification_stage = if round == 1 {
             "verification".into()
         } else {
@@ -384,16 +431,13 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
     }
 }
 
-/// Generated turn narrative and associated state, ready for the outer workflow to commit.
-pub(super) struct TurnNarrative {
-    pub(super) plan: Option<PlannedWorld>,
-    pub(super) writer_model: String,
-    pub(super) proposal_rejections: Vec<crate::components::planning::RejectionRecord>,
-    pub(super) draft: CheckedTurnDraft,
-    pub(super) response: ModelContent,
-    pub(super) revised: bool,
-    pub(super) committed_history_prefix: Vec<ModelContent>,
-    pub(super) expression_labels: Vec<crate::components::expression_tasks::CandidateCache>,
+fn has_storage_error(error: &crate::Error) -> bool {
+    for cause in error.chain() {
+        if cause.is::<nekos_storage::Error>() {
+            return true;
+        }
+    }
+    false
 }
 
 fn log_writer_completion(

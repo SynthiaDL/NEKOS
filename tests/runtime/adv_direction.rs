@@ -1,6 +1,8 @@
 use super::*;
 use std::sync::OnceLock;
 use tokio::sync::{Barrier, Notify};
+#[path = "adv_concurrency.rs"]
+mod concurrency;
 #[path = "../support/adv_portraits.rs"]
 mod portraits;
 
@@ -49,6 +51,41 @@ impl StructuredClient for Studio {
     }
 }
 
+fn bind_pair(
+    dir: &std::path::Path,
+    background: impl StructuredClient + 'static,
+    foreground: impl StructuredClient + 'static,
+) -> Binding<Box<dyn StructuredClient>> {
+    Settings::new("scene".into(), repair("fix background"))
+        .bind(Box::new(background) as Box<dyn StructuredClient>)
+        .unwrap()
+        .with_direction(
+            Box::new(foreground),
+            "direct".into(),
+            repair("fix direction"),
+            portraits::install(dir, &crate::common::catalog_fixture::catalog()),
+        )
+        .unwrap()
+}
+
+fn assert_billed_receipts(dir: &std::path::Path, turn_id: &str, stages: &[GenerationStage]) {
+    let connection = tokio_rusqlite::rusqlite::Connection::open(dir.join("world.sqlite3")).unwrap();
+    let billed: String = connection
+        .query_row(
+            "SELECT usage_json FROM turns WHERE id=?1",
+            [turn_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let usage: Vec<nekos_contracts::Usage> = serde_json::from_str(&billed).unwrap();
+    let receipts = stages
+        .iter()
+        .filter(|s| s.usage.total_tokens > 0)
+        .map(|s| &s.usage)
+        .collect::<Vec<_>>();
+    assert_eq!(usage.iter().collect::<Vec<_>>(), receipts);
+}
+
 fn binding(
     dir: &std::path::Path,
     scenes: Vec<Value>,
@@ -73,16 +110,7 @@ fn binding(
         pause,
         schema: OnceLock::new(),
     };
-    let binding = Settings::new("scene".into(), repair("fix background"))
-        .bind(Box::new(scene) as Box<dyn StructuredClient>)
-        .unwrap()
-        .with_direction(
-            Box::new(director),
-            "direct".into(),
-            repair("fix direction"),
-            portraits::install(dir, &crate::common::catalog_fixture::catalog()),
-        )
-        .unwrap();
+    let binding = bind_pair(dir, scene, director);
     (binding, calls)
 }
 
@@ -748,22 +776,7 @@ async fn protocol_corrections_only_repeat_invalid_branches_and_bill_each_call_on
                 assert!(detail.get("locked_edits").is_none());
             }
         }
-        let connection =
-            tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3")).unwrap();
-        let billed: String = connection
-            .query_row(
-                "SELECT usage_json FROM turns WHERE id=?1",
-                [&turn.turn_id],
-                |row| row.get(0),
-            )
-            .unwrap();
-        let usage: Vec<nekos_contracts::Usage> = serde_json::from_str(&billed).unwrap();
-        let receipts = stages
-            .iter()
-            .filter(|s| s.usage.total_tokens > 0)
-            .map(|s| &s.usage)
-            .collect::<Vec<_>>();
-        assert_eq!(usage.iter().collect::<Vec<_>>(), receipts);
+        assert_billed_receipts(dir.path(), &turn.turn_id, &stages);
     }
 }
 

@@ -71,8 +71,8 @@ impl TurnProgress {
             Self::WorldUpdate => "正在推进后台行动与本轮现场…".into(),
             Self::WorldRecognition => "正在识别世界状态...".to_owned(),
             Self::CastingAndCharacterization => "正在进行选角与角色化...".to_owned(),
-            Self::AdvSelection => "正在为终稿选择 ADV 背景…".into(),
-            Self::AdvDirection => "正在为终稿安排镜头和人物表情…".into(),
+            Self::AdvSelection => "正在选择 ADV 背景…".into(),
+            Self::AdvDirection => "正在安排镜头和人物表情…".into(),
             Self::AdvSelectionRepair { round, max_rounds } => {
                 format!("正在修正 ADV 判景（{round}/{max_rounds}）…")
             }
@@ -844,6 +844,18 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             .as_deref()
             .map(|c| clients::BoundClient::new(c, lanes));
         let narrative = TurnNarrativePipeline {
+            adv: adv::AdvPipeline {
+                binding: self.clients.adv.as_ref(),
+                timeline: &snapshot.adv,
+                turn: crate::components::context::TurnContext::new(
+                    &snapshot.story,
+                    input,
+                    request_id,
+                    trace.attempt_id(),
+                ),
+                lanes,
+                progress,
+            },
             groups,
             history: &snapshot.writer_history,
             storage: &self.storage,
@@ -863,38 +875,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             review: &self.review,
             progress,
         };
-        let turn_narrative::TurnNarrative {
-            plan,
-            writer_model,
-            draft: final_result,
-            response: final_writer_response,
-            revised,
-            committed_history_prefix,
-            expression_labels,
-            proposal_rejections,
-        } = Box::pin(narrative.generate(&context, input, request_id, root_session_id, plan, trace))
-            .await?;
-        if !proposal_rejections.is_empty() {
-            trace
-                .record_local_stage(
-                    LocalDiagnosticStage::ProposalRejections,
-                    "proposal_feedback",
-                    serde_json::to_string(&proposal_rejections)?,
-                )
-                .await?;
-        }
-        let adv = Box::pin(self.direct_adv(snapshot, input, &final_result, lanes, progress, trace))
-            .await?;
-        Ok(GeneratedTurnArtifacts {
-            adv,
-            plan,
-            writer_model,
-            draft: final_result,
-            response: final_writer_response,
-            revised,
-            committed_history_prefix,
-            expression_labels,
-        })
+        Box::pin(narrative.generate(&context, input, request_id, root_session_id, plan, trace))
+            .await
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -145,7 +145,7 @@ backend = "antigravity"
 model = "gemini-helium-low"
 reasoning_effort = "low"
 
-# Optional extra model call per accepted narrative in a bundled scene, including CLI play.
+# Run once for an accepted first draft, or alongside checks for each revision, including CLI play.
 # Invalid output gets bounded correction. Backend errors and exhausted corrections abort the turn.
 [adv]
 enabled = true

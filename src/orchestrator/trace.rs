@@ -13,6 +13,7 @@ use std::borrow::Cow;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray)]
 pub enum LocalDiagnosticKind {
     AdvDecision,
+    AdvDiscarded,
     DramaDraw,
     RelationshipDraw,
     ProposalRejections,
@@ -27,6 +28,7 @@ impl LocalDiagnosticKind {
     pub fn parse(stage: &str) -> Option<Self> {
         match stage {
             "adv_decision" => Some(Self::AdvDecision),
+            "adv_discarded" => Some(Self::AdvDiscarded),
             "drama_draw" => Some(Self::DramaDraw),
             "relationship_draw" => Some(Self::RelationshipDraw),
             "proposal_rejections" => Some(Self::ProposalRejections),
@@ -44,6 +46,7 @@ impl LocalDiagnosticKind {
     pub const fn sample_stage_name(self) -> &'static str {
         match self {
             Self::AdvDecision => "adv_decision",
+            Self::AdvDiscarded => "adv_discarded",
             Self::DramaDraw => "drama_draw",
             Self::RelationshipDraw => "relationship_draw",
             Self::ProposalRejections => "proposal_rejections",
@@ -60,6 +63,7 @@ impl LocalDiagnosticKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum LocalDiagnosticStage<'a> {
     AdvDecision,
+    AdvDiscarded,
     DramaDraw,
     RelationshipDraw,
     ProposalRejections,
@@ -74,6 +78,7 @@ impl LocalDiagnosticStage<'_> {
     fn stage_name(self) -> Cow<'static, str> {
         match self {
             Self::AdvDecision => Cow::Borrowed("adv_decision"),
+            Self::AdvDiscarded => Cow::Borrowed("adv_discarded"),
             Self::DramaDraw => Cow::Borrowed("drama_draw"),
             Self::RelationshipDraw => Cow::Borrowed("relationship_draw"),
             Self::ProposalRejections => Cow::Borrowed("proposal_rejections"),

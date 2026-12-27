@@ -62,21 +62,21 @@ flowchart TD
     rev["并发审校与辅助检查\nAudits（含唯一 continuity）+ Repetition + ExpressionTasks"]
     check{"初稿是否需要返修？"}
     fix["正文返修（Writing::revise，最多 max_revision_rounds 轮）\n移除被否决提案，注入必修项与软调整授权"]
-    verify["并发终验与返修连续性检查\nVerification + RevisionContinuity（均须通过）"]
+    verify["并发终验、返修连续性检查及已启用的 ADV 演出"]
     vok{"终验与连续性\n均通过？"}
     budget{"已达\nmax_revision_rounds？"}
     abort["本轮失败报错（不推进 head）\n清理残缺物理会话并落盘 Failed"]
-    adv["绑定场景按配置对终稿执行 ADV 判景和立绘分镜"]
+    adv["等待当前稿的判景和分镜通过，未启用则跳过"]
     commit["原子提交 CommitBatch\n校验预期 head 与 context_revision\n一次写入终稿、规划文档、可选演出记录、用量并推进 head"]
     post["会话收尾（无返修 Reconcile / 有返修 Invalidate）\n交互式 REPL 回到等待输入后再触发下一轮空闲预热"]
 
     idle -. 同边界命中复用 .-> b1
     input --> b1 --> local --> char_rel --> handoff --> draft --> rev --> check
-    check -- 否 --> adv --> commit --> post
+    check -- 否 --> start["启动初稿的 ADV 演出"] --> adv --> commit --> post
     adv -->|调用失败或纠错耗尽| abort
     check -- 是 --> fix --> verify --> vok
     vok -- 是 --> adv
-    vok -- 否 --> budget
+    vok -- 否 --> discard["放弃这版演出"] --> budget
     budget -- 否 --> fix
     budget -- 是 --> abort
 ```

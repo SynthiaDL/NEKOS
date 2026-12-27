@@ -122,7 +122,7 @@ async fn create(storage: &nekos_storage::Storage) -> String {
 }
 
 #[tokio::test]
-async fn only_final_revision_is_charged_and_replay_follows_the_fork() {
+async fn adv_skips_the_original_draft_when_revising_and_replay_follows_the_fork() {
     let (dir, storage) = database().await;
     let id = create(&storage).await;
     let (binding, calls) = camera(

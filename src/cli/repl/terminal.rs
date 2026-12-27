@@ -817,7 +817,7 @@ fn print_stage_detail(
     }
     if let Some(kind) = LocalDiagnosticKind::parse(&stage.stage) {
         match kind {
-            LocalDiagnosticKind::AdvDecision => {
+            LocalDiagnosticKind::AdvDecision | LocalDiagnosticKind::AdvDiscarded => {
                 writeln!(out, "[ADV 演出]")?;
                 if let Ok(data) = serde_json::from_str::<serde_json::Value>(&stage.output)
                     && let Some(summary) = data["summary"].as_str()

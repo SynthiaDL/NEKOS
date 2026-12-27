@@ -9,7 +9,8 @@ pub use boundary::{
     Installation, Job, Painting, Policy, Portraits, Repair, Settings, Timeline,
 };
 pub(crate) use boundary::{
-    CacheSnapshot, Decision, Direction, ImageLease, ImageReference, Protocol, Rejection, Scope,
+    CacheSnapshot, Decision, Directed, Direction, ImageLease, ImageReference, Protocol, Rejection,
+    Scope,
 };
 use nekos_inference::types::{CallInput, CallOptions, StructuredRequest};
 

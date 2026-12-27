@@ -3929,6 +3929,42 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
     );
     assert!(!adv_ok.contains("\"track\""), "{adv_ok}");
 
+    let discarded = render_single(
+        "adv_discarded",
+        serde_json::json!({
+            "round": 1,
+            "pending": 0,
+            "summary": "第 1 版返修稿未通过，已放弃该版演出。"
+        })
+        .to_string(),
+    );
+    assert!(
+        discarded.contains("[ADV 演出]")
+            && discarded.contains("第 1 版返修稿未通过，已放弃该版演出。"),
+        "{discarded}"
+    );
+    assert!(!discarded.contains("\"pending\""), "{discarded}");
+
+    let discarded_pending = render_single(
+        "adv_discarded",
+        serde_json::json!({
+            "round": 1,
+            "pending": 1,
+            "summary": "第 1 版返修稿未通过，已放弃该版演出，停止等待 1 个在途请求。"
+        })
+        .to_string(),
+    );
+    assert!(
+        discarded_pending.contains("[ADV 演出]")
+            && discarded_pending
+                .contains("第 1 版返修稿未通过，已放弃该版演出，停止等待 1 个在途请求。"),
+        "{discarded_pending}"
+    );
+    assert!(
+        !discarded_pending.contains("\"pending\""),
+        "{discarded_pending}"
+    );
+
     let adv_degraded = render_single(
         "adv_decision",
         serde_json::json!({
