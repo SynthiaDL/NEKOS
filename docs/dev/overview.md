@@ -135,7 +135,7 @@ flowchart TD
 | **新增或调整审校项（Audit）** | [review.toml](../../content/nekopara/review.toml) + [runtime.toml](../../runtime.toml) + `prompts/review/`（如需新任务语义再改 `components/review/`） | 确认全局恰好存在一项 `continuity` 审校；核对 `world` 可见性、`history` 策略与 `prefix_scope` 前缀分组（同共享组须保持一致的 `history` 策略） |
 | **修改持久化文档格式或 SQL 布局** | 组件持久化边界 / `storage-schema/` + [storage-migrate/](../../storage-migrate/README.md) | 递增对应版本号；主程序严格拒绝旧格式；在 `storage-migrate` 新增步进式迁移（如 `migrate_vN_to_vM`）及回归测试 |
 | **新增或改动模型后端** | `inference/src/backends/` + `src/config/backends.rs` + `src/config/client.rs` + `src/cli/backend.rs` | 在 `runtime.toml` 显式声明 backend 段；CLI 后端须接入统一受管环境、进程树隔离、`backend inspect/auth` 与 `version.rs` 版本探测；不引入任何业务分支判断 |
-| **修改内置 Nekopara 人物指南/目录** | `prompts/` + [docs/reference/characterization-evidence.json](../reference/characterization-evidence.json) | 遵循[人物指南、事实与来源](authoring/characters.md)，运行 `cargo run -p nekos-tools --bin evidence -- check` |
+| **修改内置 Nekopara 人物指南/目录** | `prompts/` + [docs/reference/characterization-evidence.json](../reference/characterization-evidence.json) | 遵循[人物指南、事实与来源](content/characters.md)，运行 `cargo run -p nekos-tools --bin evidence -- check` |
 
 ---
 

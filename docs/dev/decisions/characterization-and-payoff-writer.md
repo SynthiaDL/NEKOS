@@ -1,6 +1,6 @@
 # 普通人物主动发起互动，由 Writer 选择伏笔切入
 
-用户已批准普通人物特质准入分流、由 Writer 自行选择回收切口和规划文档显式迁移。现行行为见[规划](../behavior/planning.md)和[写作与审校](../behavior/writing-and-review.md)。
+**已采纳（待完整链路实测复核）。** 用户已批准普通人物特质准入分流、由 Writer 自行选择回收切口和规划文档显式迁移。现行行为见[规划、选角与创作](../behavior/planning.md)与[写作、审校与辅助生成](../behavior/writing-and-review.md)。
 
 ## 需要解决的问题
 

@@ -1,6 +1,6 @@
 # 由 Writer 统一创作喜剧，按终稿识别连续笑点
 
-现行行为见[规划](../behavior/planning.md)和[写作与审校](../behavior/writing-and-review.md)。
+**已采纳。** 现行行为见[规划、选角与创作](../behavior/planning.md#喜剧首拍与连续笑点)与[写作、审校与辅助生成](../behavior/writing-and-review.md)。
 
 ## 首拍
 

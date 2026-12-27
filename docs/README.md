@@ -27,17 +27,18 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 | 改动前核对全系统不可打破的 12 条红线与守卫方式 | [核心不变量总表](dev/invariants.md) |
 | 审查改动时复核错误路径、判定严重度和编写验收断言 | [正确性审查清单](dev/correctness-review.md) |
 | 明确改动归属、Typestate 校验边界、显式配置与审批流程 | [开发规则与设计变更](dev/development.md) |
+| 判断桌面、平板和手机的设计取舍，设计共享控件并复核浏览器截图 | [设备定位](dev/frontend.md#设备定位与设计取舍) · [前端设计与验收规范](dev/frontend.md) |
 | 理解组件所有权、单 session 锁、控制流分层与启动装配 | [运行时与配置架构](dev/architecture/runtime.md) |
 | 理解 Web 服务权限、并发与测试 | [Web 服务](dev/architecture/web.md) |
-| 判断桌面、平板和手机的设计取舍，设计共享控件并复核浏览器截图 | [设备定位](dev/authoring/frontend.md#设备定位与设计取舍) · [前端设计与验收规范](dev/authoring/frontend.md) |
-| 预览角色立绘、讨论标注、分层试画、生成与选择底稿 | [立绘工作台与独立预览](dev/authoring/character-pipeline.md) |
 | 理解 CLI 交互契约、标准流边界、中断安全与四层代码分层 | [CLI 契约与交互架构](dev/architecture/cli.md) |
 | 理解事务、分支边界、幂等提交与显式迁移契约 | [持久化与分支边界](dev/architecture/persistence.md)、[迁移工具](../storage-migrate/README.md) |
 | 理解模型后端协议、隔离边界、`CacheStrategy`、Compaction 状态机与 `PrefixGroup` | [模型后端](dev/architecture/backends.md) |
 | 理解识别、选角、人物特质、独立关系与人物、剧情分路调度 | [规划、选角与创作](dev/behavior/planning.md) |
 | 理解正文生成、审校返修、重复修正、表达控制与建议选项 | [写作、审校与辅助生成](dev/behavior/writing-and-review.md) |
-| 维护内置 Nekopara 人物指南、原作证据库与专项回归评测 | [人物指南与来源](dev/authoring/characters.md)、[实验与评估](dev/authoring/evaluation.md) |
-| 查看已采纳架构决策的背景、否决方案与规则例外 | [后端隔离决策](dev/decisions/backend-isolation-proposal.md)、[现场与调度决策](dev/decisions/planning-settlement-and-scheduling.md)、[主动动机与回收切入决策](dev/decisions/characterization-and-payoff-writer.md)、[喜剧首拍与连续笑点决策](dev/decisions/comedy-writer-and-running-gag.md)、[待机人物愿望决策](dev/decisions/character-wish-proposal.md)、[CLI 通道资源所有权决策](dev/decisions/cli-lane-resource-ownership.md)、[预热会话所有权决策](dev/decisions/prewarm-session-ownership.md)、[本地动态待机与驱动校验决策](dev/decisions/emote-idle-assets.md) |
+| 维护内置 Nekopara 人物指南、原作证据库与专项回归评测 | [人物指南与来源](dev/content/characters.md)、[实验与评估](dev/content/evaluation.md) |
+| 预览角色立绘、讨论标注、分层试画、生成与选择底稿（离线美术工具） | [立绘工作台与独立预览](../tools/character/README.md) · [工作台决策](../tools/character/DECISIONS.md) |
+| 查看运行时、后端隔离、资源所有权与动态资源校验决策 | [后端隔离](dev/decisions/backend-isolation.md)、[存档租约与资源所有权](dev/decisions/session-and-cli-ownership.md)、[本地动态待机与驱动校验](dev/decisions/emote-idle-assets.md) |
+| 查看规划调度、人物动机、喜剧与待机愿望的机制决策 | [现场与调度](dev/decisions/planning-settlement-and-scheduling.md)、[主动动机与回收切入](dev/decisions/characterization-and-payoff-writer.md)、[喜剧首拍与连续笑点](dev/decisions/comedy-writer-and-running-gag.md)、[待机人物愿望](dev/decisions/character-wish.md) |
 
 ---
 
@@ -46,7 +47,7 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 | 目录 | 定位与内容 |
 | --- | --- |
 | `docs/user/` | 面向最终用户与进阶配置者的指南（不假设 LLM/Rust 背景，随发布包一并分发） |
-| `docs/dev/` | 面向开发者与 Agent 的系统全貌、不变量总表、开发规则、架构、行为、内置内容规范与决策记录 |
+| `docs/dev/` | 面向开发者与 Agent 的系统全貌、不变量、工程与前端验收规范、架构（`architecture/`）、业务行为（`behavior/`）、内置内容维护与评估（`content/`）及核心设计决策（`decisions/`） |
 | `docs/reference/` | 结构化来源证据库等参考数据（由 `cargo run -p nekos-tools --bin evidence` 校验） |
 
 **单一权威源（SSOT）原则**：文档只维护代码里无法直接读出的信息——用户操作流程、配置取舍、系统全貌、架构边界、业务不变量、设计决策与运维警告。凡代码、配置或命令帮助能直接回答的细节，均不抄入 Markdown：
@@ -57,7 +58,7 @@ NEKOS 文档按读者角色严格分为**用户文档（`docs/user/`）**与**�
 - 逐版本历史升级逻辑以 [storage-migrate](../storage-migrate/README.md) 源码与 Git 历史为准；
 - 跨组件世界投影的“应见 / 禁见”边界以 [tests/projection_matrix.rs](../tests/projection_matrix.rs) 为准。
 
-其他辅助入口：实验与审计工具见 [tools/README.md](../tools/README.md)，数据库迁移见 [storage-migrate/README.md](../storage-migrate/README.md)，作品包见 [NEKOPARA](../content/nekopara/README.md)，内置场景见 [场景说明](../content/nekopara/scenes/README.md)。
+其他辅助入口：实验与审计工具见 [tools/README.md](../tools/README.md)，立绘工作台见 [tools/character/README.md](../tools/character/README.md)，数据库迁移见 [storage-migrate/README.md](../storage-migrate/README.md)，作品包见 [NEKOPARA](../content/nekopara/README.md)，内置场景见 [场景说明](../content/nekopara/scenes/README.md)。
 
 ---
 
