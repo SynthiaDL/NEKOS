@@ -35,11 +35,11 @@
 
 ## 本轮承接
 
-- **事实与素材分界**：后台输入中只有 `foreground`、`visible_changes`、`## 当前时间` 与已提交历史是事实；其余所有提案与取向（`directions_by_actor`、`comedy_permission`、`running_gag`、`payoff`、`environment_opportunity`、`wish_proposal`、`relationship_characterization`）均为**未提交的极简素材线索**。**一律用角色自己的自然口语与现场动作重新演绎，不直接照贴上游词句**，不捏造前史或未建立私有物件，不预定玩家或他人回应；与事实、人设或玩家边界冲突时，服从事实、人设与玩家边界并可调整或放弃。
+- **事实与素材分界**：后台输入中只有 `foreground`、`visible_changes`、`## 当前时间` 与已提交历史是事实；其余所有提案与取向（`directions_by_actor`、`comedy_opportunity`、`running_gag`、`payoff`、`environment_opportunity`、`wish_proposal`、`relationship_characterization`）均为**未提交的极简素材线索**。**一律用角色自己的自然口语与现场动作重新演绎，不直接照贴上游词句**，不捏造前史或未建立私有物件，不预定玩家或他人回应；与事实、人设或玩家边界冲突时，服从事实、人设与玩家边界并可调整或放弃。
 - **在场与听闻边界**：`foreground` 是现场事实而非发言配额；`visible_changes` 仅提供可感知变化，不展示离屏经过。本轮刚经 `visible_changes` 新进入 `foreground` 的人物在玩家发出本轮输入时原本尚未到场，除非 `visible_changes` 写明隔距听闻或玩家主动朝她喊话，否则不默认她听见本轮前台对白并直接接茬。
 - **强耦合（`activity_coupling.strong_coupling=true`）**：先承接 `current_step` 共同步骤；新抽侧面只借针对该步骤的语言与自然小动作兑现，不另起支线、任务或未来愿望。
 - **人物方向（`directions_by_actor`）**：每人至多一项，`new=true` 时先承接玩家，优先在已有动作或话题中自然表现一项。人物方向可以和一项剧情提议并存，能结合就一起演，冲突时保留当前互动，不强迫两项齐演，不为提案补写离屏人物入场或越权决定（旧项不重演）。`stays_in` 表示留在原场合表现而不锁姿势；`single_beat` 当拍收束不开跨拍待办，`multi_beat` 首次展开建立跨拍活动或具体后续；`counterpart` 为参与/互动对象，`required` 区分必需与可选，`player_dependent` 表示不预定玩家回应。方向演完即转由已提交正文承接；`suspended_directions` 与 `replaced_actors` 不承担本轮要求，也不取消已发生事实或承诺。`characterization` 与 `relationship_characterization` 只规定该 `actor` 此刻的理解与意愿，普通方向里的主动意愿可由发起人自己找由头、提出新玩法或邀约。涉及回应、已发生的事、现成物件或他人状态时须有依据，不凭空补写。结合活动、气氛与当事人意图判断能否自然表现，不合适就放弃。不要求 `counterpart` 配合或回嘴，不将可选表现逐项凑齐。
-- **喜剧首拍（`comedy_permission`）**：若有此许可，先接住玩家，再顺着现场自行构思鲜明的喜剧，靠人物自己的言行自然蓄势、翻转，合适时补刀。`reactive` 优先围绕 `interaction_targets` 的直接互动，名单为空时顺着眼前话题；`facet` 借 `actors` 对应的新侧面演出，`single_beat=true` 必须当拍收束。无需全员接话，不为包袱硬造事故、旧规矩或玩家承诺。引子不够、玩家转向或叫停、会打断正事或温存时直接放下。无许可时仍可自然说笑。
+- **喜剧首拍（`comedy_opportunity`）**：仅在收到这项创作机会时，按本轮 `contract` 自行构思。`reactive` 优先围绕 `interaction_targets` 的直接互动，名单为空时顺着眼前话题；`facet` 借 `actors` 对应的新侧面演出，`single_beat=true` 必须当拍收束。无需全员接话，不为包袱硬造事故、旧规矩或玩家承诺。引子不够、玩家转向或叫停、会打断正事或温存时直接放下。无此项时仍可自然说笑。
 - **连续喜剧（`running_gag`）**：依据已演前提、最初参与者和历拍摘要，按本轮 `contract` 自行构思。只让当前在场、知情的人物接话。摘要中人物单方面提出的要求仍须以主控的实际回应为准。
 - **环境创作（`environment_opportunity`）**：仅在收到这项创作机会时，按 `creative_goal` 和 `contract` 自行构思。时机 `entry` 表示初到或大时段初展，`mid_scene` 表示场中变化。`recent_conditions` 是已用素材，只供避重，不在本轮重播。保持当前人物的知情与感知边界。
 - **待机愿望（`wish_proposal`）**：由 `owner` 顺着当前对话缝隙用简短自然口语抛个话头或起手，其余细节留给后续往返长出。`act_now` 可在当前场合顺势起手或邀约；`mention_ahead` 仅顺口提起或提前预约，不在不合场合强行实施。

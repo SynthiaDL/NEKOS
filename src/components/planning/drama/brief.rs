@@ -1,5 +1,4 @@
 //! Model projections exclude sampling pools and legacy progress fields by construction.
-use super::events::ComedyPermission;
 use super::{ActivityCoupling, Direction, DramaState, Evidence, SelectedFacet, Status};
 use serde::{Deserialize, Serialize};
 
@@ -198,8 +197,6 @@ pub struct ActorDirection<'a> {
 pub struct WriterBrief<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     directions_by_actor: Vec<ActorDirection<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    comedy_permission: Option<&'a ComedyPermission>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     suspended_directions: Vec<Vec<&'a str>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -218,7 +215,6 @@ pub struct WriterBrief<'a> {
 impl WriterBrief<'_> {
     pub fn is_empty(&self) -> bool {
         self.directions_by_actor.is_empty()
-            && self.comedy_permission.is_none()
             && self.suspended_directions.is_empty()
             && self.replaced_actors.is_empty()
             && self.payoff.is_none()
@@ -347,7 +343,6 @@ impl DramaState {
         );
         RawWriterBrief {
             directions_by_actor,
-            comedy_permission: self.creative.comedy_permission.as_ref(),
             suspended_directions,
             replaced_actors,
             payoff,
@@ -405,7 +400,6 @@ impl DramaState {
 
 struct RawWriterBrief<'a> {
     directions_by_actor: Vec<ActorDirection<'a>>,
-    comedy_permission: Option<&'a ComedyPermission>,
     suspended_directions: Vec<Vec<&'a str>>,
     replaced_actors: Vec<&'a str>,
     payoff: Option<PayoffBrief<'a>>,
@@ -417,7 +411,6 @@ struct RawWriterBrief<'a> {
 impl<'a> RawWriterBrief<'a> {
     fn is_empty(&self) -> bool {
         self.directions_by_actor.is_empty()
-            && self.comedy_permission.is_none()
             && self.suspended_directions.is_empty()
             && self.replaced_actors.is_empty()
             && self.payoff.is_none()
@@ -434,7 +427,6 @@ impl<'a> RawWriterBrief<'a> {
         );
         WriterBrief {
             directions_by_actor: self.directions_by_actor,
-            comedy_permission: self.comedy_permission,
             suspended_directions: self.suspended_directions,
             replaced_actors: self.replaced_actors,
             payoff: self.payoff,

@@ -934,12 +934,11 @@ fn creative_target_priority_and_wish_pressure_cooldown_scheduling() {
     );
     assert_eq!(after_react.last_trace.as_ref().unwrap()["skip"], "cooldown");
 
-    // 4a-bis. The assessed tone deterministically blocks Environment & Wish on RomanticIntimacy / SeriousCoordination / LightBanter / Riffable,
+    // 4a-bis. The assessed tone deterministically blocks Environment & Wish on RomanticIntimacy / SeriousCoordination / Riffable,
     // while QuietComfort allows Wish without triggering ReactiveComedy.
     for blocking_tone in [
         TurnToneCategory::RomanticIntimacy,
         TurnToneCategory::SeriousCoordination,
-        TurnToneCategory::LightBanter,
     ] {
         let mut s_tone = DramaState::default();
         s_tone.cooldown_remaining = 1;
@@ -1066,6 +1065,8 @@ fn wish_projection_catalog_rejection_and_t1_reconciliation() {
     });
     let wish_contracts = fixture::checked().writer_contracts().wish.unwrap();
     let writer_contracts = nekos::components::planning::WriterContracts {
+        facet_comedy: None,
+        reactive_comedy: None,
         running_gag: None,
         drama: None,
         environment: None,

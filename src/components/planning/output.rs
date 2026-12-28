@@ -79,11 +79,28 @@ fn is_empty_slice<T>(slice: &[T]) -> bool {
 /// Writer-facing contract strings resolved from checked planning configuration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WriterContracts {
+    pub facet_comedy: Option<super::drama::events::FacetComedyWriterContracts>,
+    pub reactive_comedy: Option<String>,
     pub running_gag: Option<super::drama::events::ComedyEscalationConfig>,
     pub drama: Option<super::drama::brief::DramaWriterContracts>,
     pub environment: Option<super::drama::events::EnvironmentConfig>,
     pub wish: Option<super::drama::events::WishWriterContracts>,
     pub relationship: Option<String>,
+}
+
+/// One turn's first-beat comedy opportunity for Writing, paired with its proximal contract.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ComedyOpportunityView<'a> {
+    Reactive {
+        interaction_targets: &'a [String],
+        contract: &'a str,
+    },
+    Facet {
+        actors: &'a [String],
+        single_beat: bool,
+        contract: &'a str,
+    },
 }
 
 /// Facts and dramatic opportunities intentionally made available to Writing.
@@ -96,6 +113,8 @@ pub struct WritingView<'a> {
     pub drama_directions: Option<super::drama::brief::WriterBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relationship_characterization: Option<RelationshipView<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comedy_opportunity: Option<ComedyOpportunityView<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub running_gag: Option<super::designer::RunningGagBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -435,6 +454,46 @@ impl WorldInputs {
                 })
             })
             .transpose()?;
+        let comedy_opportunity = drama
+            .and_then(|d| d.creative.comedy_permission.as_ref())
+            .map(|permission| match permission {
+                super::drama::events::ComedyPermission::Reactive {
+                    interaction_targets,
+                } => {
+                    let contract = contracts.reactive_comedy.as_deref().ok_or_else(|| {
+                        crate::components::error::Error::InvalidConfiguration(
+                            "missing reactive_comedy writer_contract for active comedy opportunity"
+                                .into(),
+                        )
+                    })?;
+                    Ok::<_, crate::Error>(ComedyOpportunityView::Reactive {
+                        interaction_targets: interaction_targets.as_slice(),
+                        contract,
+                    })
+                }
+                super::drama::events::ComedyPermission::Facet {
+                    actors,
+                    single_beat,
+                } => {
+                    let rules = contracts.facet_comedy.as_ref().ok_or_else(|| {
+                        crate::components::error::Error::InvalidConfiguration(
+                            "missing facet_comedy writer_contracts for active comedy opportunity"
+                                .into(),
+                        )
+                    })?;
+                    let contract = if *single_beat {
+                        rules.single_beat.as_str()
+                    } else {
+                        rules.multi_beat.as_str()
+                    };
+                    Ok::<_, crate::Error>(ComedyOpportunityView::Facet {
+                        actors: actors.as_slice(),
+                        single_beat: *single_beat,
+                        contract,
+                    })
+                }
+            })
+            .transpose()?;
         let wish_proposal = current_wish_view(drama, contracts.wish.as_ref())?;
         let running_gag = drama
             .filter(|d| d.creative.selected_comedy_beat.is_none())
@@ -458,6 +517,7 @@ impl WorldInputs {
             })
             .transpose()?;
         Ok(WritingView {
+            comedy_opportunity,
             running_gag,
             foreground: &self.background.foreground,
             visible_changes: self

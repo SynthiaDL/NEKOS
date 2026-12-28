@@ -2103,36 +2103,76 @@ fn dropping_payoff_keeps_the_concurrent_character_direction_in_writer_and_review
 }
 
 #[test]
-fn first_comedy_permission_only_reaches_writer_not_review_or_repetition() {
+fn first_comedy_opportunity_only_reaches_writer_not_review_or_repetition() {
     let (mut state, inputs, _, _) = rich_fixture();
     let cfg = planning_config::checked();
-    let mut drama = DramaState::default();
-    drama.creative.comedy_permission = Some(ComedyPermission::Reactive {
-        interaction_targets: vec!["红豆".into()],
-    });
-    state.drama = Some(drama);
-    let writer = serde_json::to_value(
-        inputs
-            .writing_view(Some(&state), 3, &cfg.writer_contracts())
-            .unwrap(),
-    )
-    .unwrap();
-    let permission = &writer["drama_directions"]["comedy_permission"];
-    assert_eq!(
-        permission,
-        &serde_json::json!({"kind":"reactive","interaction_targets":["红豆"]})
-    );
-    assert!(!writer.to_string().contains("gag_discovery_blocked"));
-    assert!(!writer.to_string().contains("punch"));
-    let proposals = catalog(state.drama.as_ref().unwrap(), 3);
-    assert!(proposals.is_empty());
-    let review = serde_json::to_value(state.review_view(3, &inputs.background().visible)).unwrap();
-    let repetition =
-        serde_json::to_value(PlanReview::repetition_view_for(Some(&state), &proposals, 3).unwrap())
-            .unwrap();
-    for view in [review, repetition] {
-        assert!(!view.to_string().contains("comedy_permission"));
-        assert!(!view.to_string().contains("interaction_targets"));
+    let contracts = cfg.writer_contracts();
+    for (permission, expected, secret) in [
+        (
+            ComedyPermission::Reactive {
+                interaction_targets: vec!["红豆".into()],
+            },
+            serde_json::json!({
+                "kind": "reactive",
+                "interaction_targets": ["红豆"],
+                "contract": "FIXTURE_REACTIVE_COMEDY_CONTRACT"
+            }),
+            "FIXTURE_REACTIVE_COMEDY_CONTRACT",
+        ),
+        (
+            ComedyPermission::Facet {
+                actors: vec!["红豆".into()],
+                single_beat: true,
+            },
+            serde_json::json!({
+                "kind": "facet",
+                "actors": ["红豆"],
+                "single_beat": true,
+                "contract": "FIXTURE_FACET_COMEDY_SINGLE"
+            }),
+            "FIXTURE_FACET_COMEDY_SINGLE",
+        ),
+        (
+            ComedyPermission::Facet {
+                actors: vec!["红豆".into()],
+                single_beat: false,
+            },
+            serde_json::json!({
+                "kind": "facet",
+                "actors": ["红豆"],
+                "single_beat": false,
+                "contract": "FIXTURE_FACET_COMEDY_MULTI"
+            }),
+            "FIXTURE_FACET_COMEDY_MULTI",
+        ),
+    ] {
+        let mut drama = DramaState::default();
+        drama.creative.comedy_permission = Some(permission);
+        state.drama = Some(drama);
+        let writer = serde_json::to_value(
+            inputs.writing_view(Some(&state), 3, &contracts).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(writer["comedy_opportunity"], expected);
+        assert!(writer.get("drama_directions").is_none());
+        assert!(!writer.to_string().contains("comedy_permission"));
+        assert!(!writer.to_string().contains("gag_discovery_blocked"));
+        assert!(!writer.to_string().contains("punch"));
+        let proposals = catalog(state.drama.as_ref().unwrap(), 3);
+        assert!(proposals.is_empty());
+        let review =
+            serde_json::to_value(state.review_view(3, &inputs.background().visible)).unwrap();
+        let repetition = serde_json::to_value(
+            PlanReview::repetition_view_for(Some(&state), &proposals, 3).unwrap(),
+        )
+        .unwrap();
+        let options = serde_json::to_value(state.options_view()).unwrap();
+        for view in [review, repetition, options] {
+            assert!(!view.to_string().contains("comedy_opportunity"));
+            assert!(!view.to_string().contains("comedy_permission"));
+            assert!(!view.to_string().contains("interaction_targets"));
+            assert!(!view.to_string().contains(secret));
+        }
     }
 }
 

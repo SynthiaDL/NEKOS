@@ -30,7 +30,7 @@ fn payoff_wire_requires_a_ready_hook_and_rejects_retired_openings() {
 fn turn_assessment_wire_is_flat_closed_and_requires_complete_evaluations() {
     let schema = schemars::schema_for!(TurnAssessmentVerdict).to_value();
     let wire = json!({
-        "tone_category": "light_banter",
+        "tone_category": "routine_neutral",
         "interaction_targets": ["a"],
         "trigger_kind": "mid_scene",
         "evaluations": [{"id": "one", "verdict": "expired"}]
@@ -79,15 +79,6 @@ fn turn_tone_verdict_enforces_strict_tone_category_schema() {
     assert!(verdict.tone_category.blocks_environment());
     assert!(verdict.tone_category.blocks_wish());
 
-    let valid_banter: TurnToneVerdict =
-        serde_json::from_value(json!({"interaction_targets": [], "tone_category": "light_banter"}))
-            .unwrap();
-    assert_eq!(valid_banter.tone_category, TurnToneCategory::LightBanter);
-    assert!(!valid_banter.tone_category.allows_reactive_comedy());
-    assert!(valid_banter.tone_category.allows_facet_comedy());
-    assert!(valid_banter.tone_category.blocks_environment());
-    assert!(valid_banter.tone_category.blocks_wish());
-
     let valid_comfort: TurnToneVerdict = serde_json::from_value(
         json!({"interaction_targets": [], "tone_category": "quiet_comfort"}),
     )
@@ -128,6 +119,7 @@ fn turn_tone_verdict_enforces_strict_tone_category_schema() {
         json!({"tone_category":"riffable"}),
         json!({"tone_category":"riffable","interaction_targets":null}),
         json!({"should_trigger": true, "interaction_targets": [], "tone_category": "riffable"}),
+        json!({"interaction_targets": [], "tone_category": "light_banter"}),
         json!({"interaction_targets": [], "tone_category": "unknown_tone"}),
         json!({"interaction_targets": [], "tone_category": "routine_neutral", "extra": 1}),
         json!({}),
@@ -589,13 +581,38 @@ fn planning_state_comedy_escalation_running_gags_and_rejections_round_trip() {
 }
 
 #[test]
-fn reactive_probability_and_continuation_contracts_are_checked_independently() {
+fn comedy_probabilities_and_writer_contracts_are_checked_independently() {
+    let mut facet = FacetComedyConfig {
+        enabled: true,
+        probability: 0.25,
+        writer_contracts: None,
+    };
+    assert!(facet.validate().is_err());
+    facet.enabled = false;
+    assert!(facet.validate().is_ok());
+    facet.enabled = true;
+    facet.writer_contracts = Some(FacetComedyWriterContracts {
+        single_beat: "single".into(),
+        multi_beat: "multi".into(),
+    });
+    assert!(facet.validate().is_ok());
+    facet.writer_contracts = Some(FacetComedyWriterContracts {
+        single_beat: " ".into(),
+        multi_beat: "multi".into(),
+    });
+    assert!(facet.validate().is_err());
+
     let mut reactive = ReactiveComedyConfig {
         enabled: true,
         probability: 0.5,
+        writer_contract: None,
     };
+    assert!(reactive.validate().is_err());
+    reactive.writer_contract = Some("reactive".into());
     assert!(reactive.validate().is_ok());
     reactive.enabled = false;
+    reactive.writer_contract = None;
+    assert!(reactive.validate().is_ok());
     reactive.probability = 1.1;
     assert!(reactive.validate().is_err());
     let mut escalation = ComedyEscalationConfig {

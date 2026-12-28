@@ -32,6 +32,7 @@ fn comedy_draw_is_stable_bounded_and_independent_of_candidate_selection() {
         let config = FacetComedyConfig {
             enabled: true,
             probability: 0.25,
+            writer_contracts: None,
         };
         let draw = FacetComedyDraws::prepare_eligible(&config, &seed, &selections);
         assert_eq!(
@@ -56,7 +57,8 @@ fn comedy_draw_is_stable_bounded_and_independent_of_candidate_selection() {
             !FacetComedyDraws::prepare_eligible(
                 &FacetComedyConfig {
                     enabled: true,
-                    probability: 0.0
+                    probability: 0.0,
+                    writer_contracts: None,
                 },
                 &seed,
                 &selections
@@ -67,7 +69,8 @@ fn comedy_draw_is_stable_bounded_and_independent_of_candidate_selection() {
             FacetComedyDraws::prepare_eligible(
                 &FacetComedyConfig {
                     enabled: true,
-                    probability: 1.0
+                    probability: 1.0,
+                    writer_contracts: None,
                 },
                 &seed,
                 &selections
@@ -78,6 +81,7 @@ fn comedy_draw_is_stable_bounded_and_independent_of_candidate_selection() {
             &FacetComedyConfig {
                 enabled: false,
                 probability: 1.0,
+                writer_contracts: None,
             },
             &seed,
             &selections,
@@ -88,6 +92,7 @@ fn comedy_draw_is_stable_bounded_and_independent_of_candidate_selection() {
             &FacetComedyConfig {
                 enabled: true,
                 probability: 1.0,
+                writer_contracts: None,
             },
             &seed,
             &[("a", "facet", false)],
@@ -99,6 +104,7 @@ fn comedy_draw_is_stable_bounded_and_independent_of_candidate_selection() {
             &FacetComedyConfig {
                 enabled: true,
                 probability: 1.0,
+                writer_contracts: None,
             },
             &seed,
             &selections,

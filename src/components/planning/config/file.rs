@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use strum::VariantArray;
 
-pub const PLANNING_CONFIG_VERSION: u32 = 24;
+pub const PLANNING_CONFIG_VERSION: u32 = 25;
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanningConfigFile {
@@ -336,11 +336,25 @@ struct RawEnvironment {
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawFacetComedy {
+    enabled: bool,
+    probability: f64,
+    writer_contracts_file: PathBuf,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawReactiveComedy {
+    enabled: bool,
+    probability: f64,
+    writer_contract_file: PathBuf,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawDesigner {
-    facet_comedy: crate::components::planning::drama::events::FacetComedyConfig,
+    facet_comedy: RawFacetComedy,
     setups: crate::components::planning::drama::events::SetupsConfig,
     payoff: crate::components::planning::drama::events::PayoffConfig,
-    reactive_comedy: crate::components::planning::drama::events::ReactiveComedyConfig,
+    reactive_comedy: RawReactiveComedy,
     comedy_escalation: RawComedyEscalation,
     environment: RawEnvironment,
     wish: RawWish,
@@ -454,6 +468,43 @@ fn wish(
             .resolve_file(base, load_files && r.enabled)?,
     })
 }
+fn facet_comedy(
+    base: &Path,
+    r: &RawFacetComedy,
+    load_files: bool,
+) -> Result<crate::components::planning::drama::events::FacetComedyConfig> {
+    Ok(
+        crate::components::planning::drama::events::FacetComedyConfig {
+            enabled: r.enabled,
+            probability: r.probability,
+            writer_contracts: if load_files && r.enabled {
+                let path = &r.writer_contracts_file;
+                Some(serde_json::from_str(&read(base, path)?).map_err(|e| {
+                    Error::InvalidConfiguration(e.to_string()).at_file(&base.join(path))
+                })?)
+            } else {
+                None
+            },
+        },
+    )
+}
+fn reactive_comedy(
+    base: &Path,
+    r: &RawReactiveComedy,
+    load_files: bool,
+) -> Result<crate::components::planning::drama::events::ReactiveComedyConfig> {
+    Ok(
+        crate::components::planning::drama::events::ReactiveComedyConfig {
+            enabled: r.enabled,
+            probability: r.probability,
+            writer_contract: if load_files && r.enabled {
+                Some(read(base, &r.writer_contract_file)?.trim().to_owned())
+            } else {
+                None
+            },
+        },
+    )
+}
 fn designer(
     base: &Path,
     r: &RawDesigner,
@@ -461,10 +512,10 @@ fn designer(
 ) -> Result<crate::components::planning::drama::events::CreativePlanningConfig> {
     Ok(
         crate::components::planning::drama::events::CreativePlanningConfig {
-            facet_comedy: r.facet_comedy.clone(),
+            facet_comedy: facet_comedy(base, &r.facet_comedy, load_files)?,
             setups: r.setups.clone(),
             payoff: r.payoff.clone(),
-            reactive_comedy: r.reactive_comedy.clone(),
+            reactive_comedy: reactive_comedy(base, &r.reactive_comedy, load_files)?,
             comedy_escalation: comedy_escalation(base, &r.comedy_escalation, load_files)?,
             environment: environment(base, &r.environment, load_files)?,
             wish: wish(base, &r.wish, load_files)?,

@@ -55,18 +55,47 @@ fn validate_backoff_schedule(field: &str, schedule: &[usize]) -> Result<()> {
     }
     Ok(())
 }
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FacetComedyWriterContracts {
+    pub single_beat: String,
+    pub multi_beat: String,
+}
+impl FacetComedyWriterContracts {
+    pub(crate) fn validate(&self) -> Result<()> {
+        if self.single_beat.trim().is_empty() || self.multi_beat.trim().is_empty() {
+            return Err(invalid(
+                "facet_comedy requires non-empty single_beat and multi_beat writer contracts",
+            ));
+        }
+        Ok(())
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FacetComedyConfig {
     pub enabled: bool,
     pub probability: f64,
+    pub writer_contracts: Option<FacetComedyWriterContracts>,
 }
 impl FacetComedyConfig {
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub(crate) fn validate_static(&self) -> Result<()> {
         if !self.probability.is_finite() || !(0.0..=1.0).contains(&self.probability) {
             return Err(invalid(
                 "facet_comedy.probability must be finite and in [0, 1]",
             ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.validate_static()?;
+        if self.enabled {
+            let contracts = self
+                .writer_contracts
+                .as_ref()
+                .ok_or_else(|| invalid("facet_comedy requires complete writer contracts"))?;
+            contracts.validate()?;
         }
         Ok(())
     }
@@ -76,13 +105,27 @@ impl FacetComedyConfig {
 pub struct ReactiveComedyConfig {
     pub enabled: bool,
     pub probability: f64,
+    pub writer_contract: Option<String>,
 }
 impl ReactiveComedyConfig {
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub(crate) fn validate_static(&self) -> Result<()> {
         if !self.probability.is_finite() || !(0.0..=1.0).contains(&self.probability) {
             return Err(invalid(
                 "reactive_comedy.probability must be finite and in [0, 1]",
             ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.validate_static()?;
+        if self.enabled
+            && self
+                .writer_contract
+                .as_deref()
+                .is_none_or(|contract| contract.trim().is_empty())
+        {
+            return Err(invalid("reactive_comedy requires a non-empty writer contract"));
         }
         Ok(())
     }
@@ -345,10 +388,10 @@ impl CreativePlanningConfig {
     }
 
     pub(crate) fn validate_static(&self) -> Result<()> {
-        self.facet_comedy.validate()?;
+        self.facet_comedy.validate_static()?;
         self.setups.validate_static()?;
         self.payoff.validate()?;
-        self.reactive_comedy.validate()?;
+        self.reactive_comedy.validate_static()?;
         self.comedy_escalation.validate_static()?;
         self.environment.validate_static()?;
         self.wish.validate_static()?;
@@ -518,7 +561,6 @@ impl TryFrom<ComedyOpeningWire> for ComedyOpening {
 #[serde(rename_all = "snake_case")]
 pub enum TurnToneCategory {
     Riffable,
-    LightBanter,
     RomanticIntimacy,
     QuietComfort,
     SeriousCoordination,
@@ -531,29 +573,20 @@ impl TurnToneCategory {
     }
 
     pub fn allows_facet_comedy(self) -> bool {
-        matches!(
-            self,
-            Self::Riffable | Self::LightBanter | Self::RoutineNeutral
-        )
+        matches!(self, Self::Riffable | Self::RoutineNeutral)
     }
 
     pub fn blocks_environment(self) -> bool {
         matches!(
             self,
-            Self::RomanticIntimacy
-                | Self::SeriousCoordination
-                | Self::Riffable
-                | Self::LightBanter
+            Self::RomanticIntimacy | Self::SeriousCoordination | Self::Riffable
         )
     }
 
     pub fn blocks_wish(self) -> bool {
         matches!(
             self,
-            Self::RomanticIntimacy
-                | Self::SeriousCoordination
-                | Self::Riffable
-                | Self::LightBanter
+            Self::RomanticIntimacy | Self::SeriousCoordination | Self::Riffable
         )
     }
 }

@@ -71,7 +71,9 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     assert!(!writer_input.contains("scale_weight"));
     assert!(!writer_input.contains("relation_weight"));
     assert!(!writer_input.contains("persona_facets\":\"mostly_"));
-    assert!(writer_input.contains("comedy_permission"));
+    assert!(writer_input.contains("comedy_opportunity"));
+    assert!(writer_input.contains("FIXTURE_FACET_COMEDY_MULTI"));
+    assert!(!writer_input.contains("comedy_permission"));
     assert!(!writer_input.contains("punch"));
     let fork = fork_before_validating_planning(&storage, &session.id, &second.turn_id)
         .await
@@ -717,9 +719,10 @@ async fn comedy_policy_change_invalidates_no_hit_preparation() {
         .unwrap();
     let before_writer = first_inputs.lock().unwrap()[0].clone();
     let after_writer = inputs.lock().unwrap()[0].clone();
-    assert!(!before_writer.contains("comedy_permission"));
+    assert!(!before_writer.contains("comedy_opportunity"));
     assert!(before_writer.contains("realization"));
-    assert!(after_writer.contains("comedy_permission"));
+    assert!(after_writer.contains("comedy_opportunity"));
+    assert!(after_writer.contains("FIXTURE_FACET_COMEDY_MULTI"));
     let committed = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap();
@@ -966,7 +969,7 @@ async fn natural_first_beat_prewarm_then_escalation_and_disable_release_the_slot
         .run_turn_in(&mut selected, "看看桌子", "start", &|_| {}, None)
         .await
         .unwrap();
-    assert!(!inputs.lock().unwrap()[0].contains("comedy_permission"));
+    assert!(!inputs.lock().unwrap()[0].contains("comedy_opportunity"));
     endpoint.facts.lock().unwrap().new_gag = Some(Box::new(new_gag(1)));
     let worker = runtime
         .prewarm_world_recognition(&mut selected)

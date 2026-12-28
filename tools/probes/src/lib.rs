@@ -85,6 +85,8 @@ impl<'a> WorldInputPrompts<'a> {
     ) -> Self {
         let writer_contracts = runtime.planner().as_ref().map_or_else(
             || nekos::components::planning::WriterContracts {
+                facet_comedy: None,
+                reactive_comedy: None,
                 running_gag: None,
                 drama: None,
                 environment: None,

@@ -688,6 +688,12 @@ fn fixture_creative_config()
         facet_comedy: FacetComedyConfig {
             enabled: false,
             probability: 0.25,
+            writer_contracts: Some(
+                crate::components::planning::drama::events::FacetComedyWriterContracts {
+                    single_beat: "facet single".into(),
+                    multi_beat: "facet multi".into(),
+                },
+            ),
         },
         setups: SetupsConfig {
             candidate_count: 5,
@@ -700,6 +706,7 @@ fn fixture_creative_config()
         reactive_comedy: ReactiveComedyConfig {
             enabled: false,
             probability: 1.0,
+            writer_contract: Some("reactive".into()),
         },
         comedy_escalation: ComedyEscalationConfig {
             enabled: false,
@@ -1382,7 +1389,7 @@ fn reactive_comedy_preserves_gate_skips_and_seeded_draw() {
 }
 
 #[test]
-fn facet_comedy_respects_turn_tone_and_light_banter_blocks_reactive_comedy() {
+fn facet_comedy_respects_turn_tone_and_routine_neutral_blocks_reactive_comedy() {
     use crate::components::planning::drama::events::{TurnToneCategory, TurnToneVerdict};
 
     const NOW: &str = "2026-09-06T08:00:00+09:00";
@@ -1451,37 +1458,35 @@ fn facet_comedy_respects_turn_tone_and_light_banter_blocks_reactive_comedy() {
         );
     }
 
-    for allowed_tone in [TurnToneCategory::LightBanter, TurnToneCategory::RoutineNeutral] {
-        let mut state = DramaState::default();
-        let verdict = TurnToneVerdict {
-            interaction_targets: vec![],
-            tone_category: allowed_tone,
-        };
-        let decision = state
-            .advance_round_state(
-                &ctx,
-                &base_assessment,
-                &foreground,
-                &candidates,
-                vec![],
-                advance::AdvanceGates {
-                    turn_tone: Some(&verdict),
-                    environment: None,
-                    wish: None,
-                    wish_seed_trace: None,
-                    scene_transition: false,
-                },
-            )
-            .unwrap();
-        assert!(
-            matches!(decision.target, Some(CreativeTarget::Comedy { .. })),
-            "facet comedy should be allowed under {allowed_tone:?}"
-        );
-        assert_eq!(
-            state.last_trace.as_ref().unwrap()["reactive_comedy"]["skip"],
-            "turn_tone_blocked"
-        );
-    }
+    let mut state = DramaState::default();
+    let verdict = TurnToneVerdict {
+        interaction_targets: vec![],
+        tone_category: TurnToneCategory::RoutineNeutral,
+    };
+    let decision = state
+        .advance_round_state(
+            &ctx,
+            &base_assessment,
+            &foreground,
+            &candidates,
+            vec![],
+            advance::AdvanceGates {
+                turn_tone: Some(&verdict),
+                environment: None,
+                wish: None,
+                wish_seed_trace: None,
+                scene_transition: false,
+            },
+        )
+        .unwrap();
+    assert!(
+        matches!(decision.target, Some(CreativeTarget::Comedy { .. })),
+        "facet comedy should be allowed under RoutineNeutral"
+    );
+    assert_eq!(
+        state.last_trace.as_ref().unwrap()["reactive_comedy"]["skip"],
+        "turn_tone_blocked"
+    );
 }
 
 #[test]

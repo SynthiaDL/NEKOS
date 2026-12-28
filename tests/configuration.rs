@@ -1306,6 +1306,14 @@ fn facet_comedy_configuration_is_explicit_and_validated_even_when_disabled() {
     let policy = &planning.drama().unwrap().event_designer().facet_comedy;
     assert!(policy.enabled);
     assert!((policy.probability - 0.25).abs() < f64::EPSILON);
+    assert_eq!(
+        policy.writer_contracts.as_ref().unwrap().single_beat,
+        "FIXTURE_FACET_COMEDY_SINGLE"
+    );
+    assert_eq!(
+        policy.writer_contracts.as_ref().unwrap().multi_beat,
+        "FIXTURE_FACET_COMEDY_MULTI"
+    );
     for enabled in [true, false] {
         let mut planning = source.clone();
         planning["drama_designer"]["event_designer"]["facet_comedy"]["enabled"] = enabled.into();
@@ -1320,7 +1328,7 @@ fn facet_comedy_configuration_is_explicit_and_validated_even_when_disabled() {
             resolve_planning(&planning).unwrap();
         }
     }
-    for field in ["probability", "enabled"] {
+    for field in ["probability", "enabled", "writer_contracts_file"] {
         let mut missing = source.clone();
         remove_field(
             &mut missing["drama_designer"]["event_designer"]["facet_comedy"],
@@ -1656,6 +1664,10 @@ fn reactive_comedy_and_writer_continuation_have_explicit_contracts_and_bounds() 
     let designer = runtime.drama_designer.as_ref().unwrap().event_designer();
     assert!(designer.reactive_comedy.enabled);
     assert!((designer.reactive_comedy.probability - 1.0).abs() < f64::EPSILON);
+    assert_eq!(
+        designer.reactive_comedy.writer_contract.as_deref(),
+        Some("FIXTURE_REACTIVE_COMEDY_CONTRACT")
+    );
     assert!(designer.comedy_escalation.enabled);
     assert_eq!(designer.comedy_escalation.soft_beats, 3);
     assert_eq!(designer.comedy_escalation.hard_max_beats, 5);
@@ -1683,6 +1695,12 @@ fn reactive_comedy_and_writer_continuation_have_explicit_contracts_and_bounds() 
         .unwrap()
         .insert("extra_key".into(), true.into());
     rejects_planning(&bad, "extra_key");
+    let mut missing = source.clone();
+    remove_field(
+        &mut missing["drama_designer"]["event_designer"]["reactive_comedy"],
+        "writer_contract_file",
+    );
+    rejects_planning(&missing, "writer_contract_file");
     let mut missing = source.clone();
     remove_field(
         &mut missing["drama_designer"]["event_designer"]["comedy_escalation"],

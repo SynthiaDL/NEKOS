@@ -415,6 +415,14 @@ impl PlanningConfig<ConfigChecked> {
     pub fn writer_contracts(&self) -> super::output::WriterContracts {
         let drama_cfg = self.drama().filter(|d| *d.enabled());
         super::output::WriterContracts {
+            facet_comedy: drama_cfg
+                .map(|d| &d.event_designer().facet_comedy)
+                .filter(|fc| fc.enabled)
+                .and_then(|fc| fc.writer_contracts.clone()),
+            reactive_comedy: drama_cfg
+                .map(|d| &d.event_designer().reactive_comedy)
+                .filter(|rc| rc.enabled)
+                .and_then(|rc| rc.writer_contract.clone()),
             running_gag: drama_cfg
                 .map(|d| &d.event_designer().comedy_escalation)
                 .filter(|c| c.enabled)

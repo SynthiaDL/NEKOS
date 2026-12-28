@@ -1,5 +1,5 @@
 # Independent planning scenario for offline tests. Keep role and policy choices explicit.
-version = 24
+version = 25
 
 [planner]
 enabled = true
@@ -108,6 +108,7 @@ appearance_penalty = 2
 [drama_designer.event_designer.facet_comedy]
 enabled = true
 probability = 0.25
+writer_contracts_file = "prompts/planning/facet-comedy-writer-contracts.json"
 
 [drama_designer.event_designer.setups]
 candidate_count = 5
@@ -120,6 +121,7 @@ backoff_schedule_turns = [3, 6, 12]
 [drama_designer.event_designer.reactive_comedy]
 enabled = true
 probability = 1.0
+writer_contract_file = "prompts/planning/reactive-comedy-writer-contract.md"
 
 [drama_designer.event_designer.comedy_escalation]
 enabled = true

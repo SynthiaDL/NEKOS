@@ -875,6 +875,12 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
         facet_comedy: FacetComedyConfig {
             enabled: false,
             probability: 0.25,
+            writer_contracts: Some(
+                crate::components::planning::drama::events::FacetComedyWriterContracts {
+                    single_beat: "facet single".into(),
+                    multi_beat: "facet multi".into(),
+                },
+            ),
         },
         setups: crate::components::planning::drama::events::SetupsConfig {
             candidate_count: 5,
@@ -887,6 +893,7 @@ fn fixture_creative_config() -> crate::components::planning::drama::events::Crea
         reactive_comedy: ReactiveComedyConfig {
             enabled: false,
             probability: 1.0,
+            writer_contract: Some("reactive".into()),
         },
         comedy_escalation: ComedyEscalationConfig {
             enabled: false,

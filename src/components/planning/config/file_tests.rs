@@ -36,6 +36,8 @@ fn planning_file_loads_explicit_policies_and_contracts() {
     assert_eq!(checked.protocol_correction(), "FIXTURE_PROTOCOL_CORRECTION");
     assert_eq!(checked.background.contract, "FIXTURE_BACKGROUND_CONTRACT");
     let contracts = checked.writer_contracts();
+    assert!(contracts.facet_comedy.is_some());
+    assert!(contracts.reactive_comedy.is_some());
     assert!(contracts.drama.is_some());
     assert!(contracts.environment.is_some());
     assert!(contracts.wish.is_some());
@@ -60,6 +62,14 @@ fn turn_assessment_is_loaded_for_each_consumer_and_skipped_without_one() {
             .unwrap();
         assert!(checked.enabled(task), "sole consumer {name}");
         assert!(checked.planner().instructions.contains_key(&task));
+        assert_eq!(
+            checked.writer_contracts().facet_comedy.is_some(),
+            name == "facet_comedy"
+        );
+        assert_eq!(
+            checked.writer_contracts().reactive_comedy.is_some(),
+            name == "reactive_comedy"
+        );
         assert_eq!(
             checked.writer_contracts().environment.is_some(),
             name == "environment"
@@ -104,6 +114,8 @@ fn disabled_optional_features_require_declared_file_keys_but_skip_reading_them()
     let base = fixture::base();
     let mut value = sample();
     let events = &mut value["drama_designer"]["event_designer"];
+    events["facet_comedy"]["enabled"] = false.into();
+    events["reactive_comedy"]["enabled"] = false.into();
     events["environment"]["enabled"] = false.into();
     events["wish"]["enabled"] = false.into();
     let wish = events["wish"].as_table_mut().unwrap();
@@ -116,6 +128,8 @@ fn disabled_optional_features_require_declared_file_keys_but_skip_reading_them()
         .as_table_mut()
         .unwrap()
         .insert("writer_contracts_file".into(), "missing-wish.json".into());
+    events["facet_comedy"]["writer_contracts_file"] = "missing-facet-comedy.json".into();
+    events["reactive_comedy"]["writer_contract_file"] = "missing-reactive-comedy.md".into();
     events["environment"]["writer_contracts_file"] = "missing-env.md".into();
     value["relationship_characterizations"]["enabled"] = false.into();
     value["relationship_characterizations"]["writer_contract_file"] = "missing-rel.md".into();
@@ -126,6 +140,8 @@ fn disabled_optional_features_require_declared_file_keys_but_skip_reading_them()
         .unwrap();
     let contracts = checked.writer_contracts();
     assert!(contracts.drama.is_some());
+    assert!(contracts.facet_comedy.is_none());
+    assert!(contracts.reactive_comedy.is_none());
     assert!(contracts.environment.is_none());
     assert!(contracts.wish.is_none());
     assert!(contracts.relationship.is_none());

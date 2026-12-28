@@ -960,6 +960,16 @@ fn draw(s: &DramaState, turn: usize, full: bool) -> String {
                 }
             }
         }
+        if trace.get("facet_comedy").is_none_or(Value::is_null)
+            && let Some(fc) = s
+                .creative
+                .opening_trace
+                .as_ref()
+                .and_then(|t| t.get("facet_comedy"))
+                .filter(|v| !v.is_null())
+        {
+            tree(&mut out, "facet_comedy", fc, 1);
+        }
     }
     out
 }
@@ -1153,9 +1163,13 @@ pub(super) fn draw_attempt_summary(raw: &Value) -> Option<String> {
         "wish",
         "realizations",
     ] {
-        if let Some(val) = trace.get(key)
-            && !val.is_null()
-        {
+        let val = trace.get(key).filter(|v| !v.is_null()).or_else(|| {
+            (key == "facet_comedy")
+                .then(|| raw.pointer("/creative/opening_trace/facet_comedy"))
+                .flatten()
+                .filter(|v| !v.is_null())
+        });
+        if let Some(val) = val {
             if matches!(key, "counterpart_weights" | "realizations")
                 && val.as_array().is_some_and(Vec::is_empty)
             {

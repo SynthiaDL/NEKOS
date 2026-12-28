@@ -286,3 +286,29 @@ fn motive_draw_explains_skips_in_attempt_and_committed_views() {
         }
     }
 }
+
+#[test]
+fn facet_comedy_opening_trace_renders_in_attempt_and_committed_draw_views() {
+    let mut s = DramaState::default();
+    let trace = json!({"turn": 75, "plot": "facet_comedy"});
+    let opening = json!({
+        "phase": "facet_comedy",
+        "facet_comedy": {
+            "enabled": true,
+            "probability": 0.25,
+            "requested": true,
+            "facets": [{"actor": "桂", "facet_id": "cinnamon_3", "eligible": true, "roll": 0.09, "requested": true}]
+        }
+    });
+    s.last_trace = Some(trace.clone());
+    s.creative.opening_trace = Some(opening.clone());
+    let attempt_raw = json!({"last_trace": trace, "creative": {"opening_trace": opening}});
+    for summary in [
+        draw_attempt_summary(&attempt_raw).unwrap(),
+        format(Some(&s), 75, Some(&DramaAction::Draw)).unwrap(),
+    ] {
+        assert!(summary.contains("侧面喜剧抽签"), "{summary}");
+        assert!(summary.contains("cinnamon_3"), "{summary}");
+        assert!(summary.contains("0.09"), "{summary}");
+    }
+}
