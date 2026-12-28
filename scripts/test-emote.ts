@@ -46,14 +46,18 @@ test('表情主轨仅对已核对的型号可用，公开清单只带语义词�
     p => Object.assign(p.expressions.overrides, { chocola: { smile: '𠮷'.repeat(129) } }),
     p => p.expressionTracks.models.chocola = 'vanilla-test',
     p => p.expressionTracks.models.chocola = 'chocola-../sample',
-    p => p.expressionTracks.lift.timeline = '笑み',
-    p => p.expressionTracks.lift.timeline = ' ',
-    p => p.expressionTracks.lift.fallbackFrames = 1,
-    p => p.expressionTracks.lift.fallbackFrames = 256,
-    p => p.expressionTracks.lift.fallbackHeight = 0,
-    p => p.expressionTracks.lift.fallbackHeight = 31,
-    p => Object.assign(p.expressionTracks.lift, {extra: 1}),
-    p => p.expressionTracks.lift = Object.assign(Object.create(p.expressionTracks.lift), {a: 1, b: 2, c: 3}),
+    p => p.expressionTracks.lifts[0].actors.pop(),
+    p => p.expressionTracks.lifts[0].actors.push('vanilla'),
+    p => p.expressionTracks.lifts[0].actors[0] = 'unknown',
+    p => p.expressionTracks.lifts.push({actors: [], motion: p.expressionTracks.lifts[0].motion}),
+    p => p.expressionTracks.lifts[0].motion.timeline = '笑み',
+    p => p.expressionTracks.lifts[0].motion.timeline = ' ',
+    p => p.expressionTracks.lifts[0].motion.fallbackFrames = 1,
+    p => p.expressionTracks.lifts[0].motion.fallbackFrames = 256,
+    p => p.expressionTracks.lifts[0].motion.fallbackHeight = 0,
+    p => p.expressionTracks.lifts[0].motion.fallbackHeight = 31,
+    p => Object.assign(p.expressionTracks.lifts[0].motion, {extra: 1}),
+    p => p.expressionTracks.lifts[0].motion = Object.assign(Object.create(p.expressionTracks.lifts[0].motion), {a: 1, b: 2, c: 3}),
     p => p.expressionTracks.tracks.smile = '通常_待機',
     p => p.expressionTracks.tracks.smile = '\ufeff笑み',
     p => p.expressionTracks.tracks.smile = '笑み\ufeff',
@@ -77,6 +81,46 @@ test('表情主轨仅对已核对的型号可用，公开清单只带语义词�
     change(data)
     assert.throws(() => readPortraitManifest(data), /立绘/)
   }
+})
+
+test('微跳按绑定解析到每个型号，拒绝重复分组、无效曲线、等待冲突与错误归因漂移', () => {
+  const native = fixture.expressionTracks.lifts[0]
+  const packet = (actors: string[], heightsMilli: number[]) => ({...fixture,
+    expressionTracks: {...fixture.expressionTracks, lifts: [
+      {...native, actors: native.actors.slice(1)}, {actors, motion: {heightsMilli}}
+    ]}
+  })
+  const heights = [0, 2500, 1000, 0, 0]
+  const mixed = packet(['chocola'], heights)
+  const {binding} = readPortraitManifest(mixed)
+  assert.deepEqual(binding?.lifts.get('chocola'), {heightsMilli: heights})
+  assert.deepEqual(binding?.lifts.get('vanilla'), native.motion)
+  assert.throws(() => readPortraitManifest(packet(['vanilla', 'chocola'], heights)), /微跳角色/)
+  assert.throws(() => readPortraitManifest(packet(['chocola'], [0, 8, 2, 4, 0])), /微跳动作/)
+
+  // Missing models must report the models/tracks/eyes check rather than blaming lifts.
+  const missingModel = structuredClone(mixed)
+  assert(Reflect.deleteProperty(missingModel.expressionTracks.models, 'chocola'))
+  assert.throws(() => readPortraitManifest(missingModel), /型号、表情主轨或特殊眼型映射无效/)
+
+  // Inherited prototype `timeline` on a curve lift must not be treated as a native track.
+  const protoCurve = Object.assign(Object.create({timeline: fixture.expressionTracks.tracks.smile}), {heightsMilli: heights})
+  const withProto = {...fixture, expressionTracks: {...fixture.expressionTracks, lifts: [
+    {...native, actors: native.actors.slice(1)}, {actors: ['chocola'], motion: protoCurve}
+  ]}}
+  assert.deepEqual(readPortraitManifest(withProto).binding?.lifts.get('chocola'), {heightsMilli: heights})
+
+  // Mixed Curve + Native cast rejects `waiting` colliding with a native lift timeline.
+  const {models} = fixture.expressionTracks
+  const idle = Object.fromEntries(Object.entries(models).map(([actor, model]) =>
+    [actor, {model, eyeX: 500, eyeY: 400, scale: 1.2}]))
+  const webModels = new Set(Object.entries(models).filter(([actor]) => actor !== 'shigure').map(([, model]) => model))
+  const settings = {idle, ears: {}, bottom: 1700, waiting: '等待差分', shigure: {test: '制服a'}}
+  assert.equal(Object.keys(validateEmoteSettings(settings, mixed, webModels).idle).length, 8)
+  assert.throws(
+    () => validateEmoteSettings({...settings, waiting: native.motion.timeline}, mixed, webModels),
+    /等待差分与微跳主轨重复/,
+  )
 })
 
 test('安装前按实际输出字节检查压缩型号、驱动和 UTF-8 清单，越界不写入', t => {
@@ -452,9 +496,9 @@ test('交付验收：仓库跟踪的 emote.json 与立绘清单一致且通过�
     .map(([, model]) => model))
   const validated = validateEmoteSettings(rawSettings, rawCast, webModels)
   assert.equal(Object.keys(validated.idle).length, 8)
+  assert.equal(binding.lifts.size, 8)
   assert.ok(Object.keys(validated.ears).length > 0)
   assert.throws(() => validateEmoteSettings({...rawSettings, unknownKey: 1}, rawCast, webModels), /待机配置无效/)
-  assert.throws(() => validateEmoteSettings({...rawSettings, waiting: binding.lift.timeline}, rawCast, webModels), /等待差分与微跳主轨重复/)
 })
 
 test('导入仅接受单个同名 PSB，验证文件头、ZIP 长度、校验和与目录', () => {
@@ -591,7 +635,7 @@ test('校验待机定位映射与型号归属边界', () => {
 })
 
 test('导入前按 ASCII 转义后的 x-nekos-idle-frame 字节预算校验响应头上限', () => {
-  const lift = fixture.expressionTracks.lift
+  const lift = fixture.expressionTracks.lifts[0].motion
   const timelines = { main: '通常_待機', waiting: '目パチ🐱', lift }
   const header = validateIdleFrameHeader(
     'chocola',

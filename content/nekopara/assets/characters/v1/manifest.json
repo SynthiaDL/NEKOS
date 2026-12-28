@@ -108,7 +108,19 @@
     }
   },
   "expressionTracks": {
-    "lift": { "timeline": "ピョン", "fallbackHeight": 8, "fallbackFrames": 35 },
+    "lifts": [
+      { "actors": ["chocola", "azuki", "cinnamon", "maple"], "motion": { "heightsMilli": [
+        0, 591, 1165, 1555, 1801, 2026, 2371, 2916, 3623, 4403, 5197, 5980,
+        6718, 7407, 8157, 9128, 10350, 11721, 13106, 14305, 15000, 14915, 14070, 12774,
+        11345, 9953, 8685, 7564, 6451, 5119, 3544, 1962, 698, 0, 0, 0
+      ] } },
+      { "actors": ["vanilla", "coconut"], "motion": { "heightsMilli": [
+        0, 512, 952, 1220, 1393, 1540, 1682, 1835, 2016, 2236, 2479, 2728,
+        2976, 3219, 3456, 3716, 4055, 4475, 4918, 5360, 5754, 6000, 5961, 5844,
+        5649, 5377, 5026, 4597, 4091, 3506, 2844, 2104, 1286, 571, 143, 0
+      ] } },
+      { "actors": ["shigure", "fraise"], "motion": { "timeline": "ピョン", "fallbackHeight": 8, "fallbackFrames": 35 } }
+    ],
     "models": {
       "chocola": "chocola-maid",
       "vanilla": "vanilla-maid",

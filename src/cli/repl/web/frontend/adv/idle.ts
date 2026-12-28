@@ -1,5 +1,5 @@
 import { bodyPoseAxes, createDevice, prepareDriver, type Device, type IdleFrame, type IdleTimelines, type Player, type BodyPose } from './emote.ts'
-import { isLift, isSpecialEyeSlot, isTimelineName, MAX_FRAME_HEADER_BYTES } from './idle-format.ts'
+import { isCurveLift, isLift, isSpecialEyeSlot, isTimelineName, MAX_FRAME_HEADER_BYTES } from './idle-format.ts'
 import { portraits } from './portraits.ts'
 import { portraitUrl } from './direction.ts'
 import { sourceOf } from './images.ts'
@@ -57,12 +57,13 @@ export function readFrame(header: string | null, actorId: string): IdleFrame {
   }
   const { main, waiting, lift } = names
   if (!isTimelineName(main) || !isTimelineName(waiting)) throw new TypeError('待机定位无效')
-  if (!Object.hasOwn(names, 'lift') || !isLift(lift) || lift.timeline === waiting) throw new TypeError('微跳映射无效')
+  if (!Object.hasOwn(names, 'lift') || !isLift(lift) || (!isCurveLift(lift) && lift.timeline === waiting)) throw new TypeError('微跳映射无效')
   const tracks = plainObject(frame.expressions)
   const {labels, neutral, eyes: eyeCatalog} = portraits.expressions
   const ids = Object.keys(labels)
   if (Object.keys(tracks).length !== ids.length || !Object.hasOwn(tracks, neutral) || tracks[neutral] !== main) throw new TypeError('表情映射无效')
-  const used = new Set([waiting, lift.timeline])
+  const used = new Set([waiting])
+  if (!isCurveLift(lift)) used.add(lift.timeline)
   const expressions = Object.fromEntries(ids.map(id => {
     if (!Object.hasOwn(tracks, id)) throw new TypeError('表情映射无效')
     const name = tracks[id]

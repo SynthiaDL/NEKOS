@@ -151,6 +151,154 @@ fn full_snapshot_success_and_ascii_header_json() {
 }
 
 #[test]
+fn lift_groups_cover_the_cast_once_and_project_only_the_selected_motion() {
+    let catalog = crate::catalog_fixture::catalog();
+    let root = tempfile::tempdir().unwrap();
+    let (digest, base_manifest, _) = build_valid_library(root.path(), &catalog);
+    let path = root.path().join("cast.json");
+    let mut layout: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/fixtures/config/assets/characters/v1-internal/manifest.json"
+    ))
+    .unwrap();
+    let groups = layout
+        .pointer_mut("/expressionTracks/lifts")
+        .unwrap()
+        .as_array_mut()
+        .unwrap();
+    let id = groups[0]["actors"].as_array_mut().unwrap().remove(0);
+    assert_eq!(id, "chocola");
+    let motion = json!({"heightsMilli": [0, 500, 2000, 750, 0, 0]});
+    groups.push(json!({"actors": [id], "motion": motion}));
+    fs::write(&path, layout.to_string()).unwrap();
+    let cast = Cast::<Unchecked>::read(&path).unwrap();
+    let lib =
+        Library::snapshot_with_driver_sha384(root.path(), catalog.id(), &cast, &digest).unwrap();
+    let lift = |id: &str| {
+        let frame: Value = serde_json::from_str(&lib.actors[id].frame.header_json()).unwrap();
+        frame["timelines"]["lift"].clone()
+    };
+    assert_eq!(lift("chocola"), motion);
+    assert_eq!(
+        lift("vanilla"),
+        layout["expressionTracks"]["lifts"][0]["motion"]
+    );
+
+    let mut waiting_clash = base_manifest;
+    waiting_clash["timelines"]["waiting"] = json!("跳ぶ");
+    write_manifest(root.path(), &waiting_clash);
+    let err = Library::snapshot_with_driver_sha384(root.path(), catalog.id(), &cast, &digest)
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("timelines 与表情映射"), "{err}");
+
+    let mut max_curve = vec![0u16; 256];
+    max_curve[1] = 30_000;
+    let mut at_limit = layout.clone();
+    *at_limit
+        .pointer_mut("/expressionTracks/lifts/1/motion/heightsMilli")
+        .unwrap() = json!(max_curve);
+    fs::write(&path, at_limit.to_string()).unwrap();
+    assert!(Cast::<Unchecked>::read(&path).is_ok());
+
+    let mut too_long_curve = vec![0u16; 257];
+    too_long_curve[1] = 1;
+    for (field, value) in [
+        ("actors", json!([])),
+        ("actors", json!(["unknown"])),
+        ("actors", json!(["chocola", "vanilla"])),
+        ("actors", json!(["chocola", "chocola"])),
+        ("motion/heightsMilli", json!([0, 0])),
+        ("motion/heightsMilli", json!([0, 0, 0])),
+        ("motion/heightsMilli", json!([1, 2, 0])),
+        ("motion/heightsMilli", json!([0, 30001, 0])),
+        ("motion/heightsMilli", json!([0, 2, 1, 3, 0])),
+        ("motion/heightsMilli", json!([0, 2, 2, 0])),
+        ("motion/heightsMilli", json!([0, 3, 2, 2, 0])),
+        ("motion/heightsMilli", json!([0, 3, 1])),
+        ("motion/heightsMilli", json!([0, 3, 0, 2, 0])),
+        ("motion/heightsMilli", json!(too_long_curve)),
+    ] {
+        let mut bad = layout.clone();
+        *bad.pointer_mut(&format!("/expressionTracks/lifts/1/{field}"))
+            .unwrap() = value;
+        fs::write(&path, bad.to_string()).unwrap();
+        let err = Cast::<Unchecked>::read(&path).err().unwrap();
+        assert!(
+            err.to_string().contains("expressionTracks.lifts"),
+            "{field}: {err}"
+        );
+    }
+
+    let mut missing_actor = layout.clone();
+    missing_actor["expressionTracks"]["lifts"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    fs::write(&path, missing_actor.to_string()).unwrap();
+    let err = Cast::<Unchecked>::read(&path).err().unwrap();
+    assert!(err.to_string().contains("expressionTracks.lifts"), "{err}");
+
+    let mut empty_lifts = layout.clone();
+    empty_lifts["expressionTracks"]["lifts"] = json!([]);
+    fs::write(&path, empty_lifts.to_string()).unwrap();
+    let err = Cast::<Unchecked>::read(&path).err().unwrap();
+    assert!(err.to_string().contains("expressionTracks.lifts"), "{err}");
+
+    for (label, pointer, value) in [
+        (
+            "curve_extra_field",
+            "/expressionTracks/lifts/1/motion",
+            json!({"heightsMilli": [0, 500, 0], "extra": 1}),
+        ),
+        (
+            "mixed_lift_variants",
+            "/expressionTracks/lifts/1/motion",
+            json!({"heightsMilli": [0, 500, 0], "timeline": "跳ぶ", "fallbackHeight": 6, "fallbackFrames": 30}),
+        ),
+        (
+            "native_extra_field",
+            "/expressionTracks/lifts/0/motion",
+            json!({"timeline": "跳ぶ", "fallbackHeight": 6, "fallbackFrames": 30, "extra": 1}),
+        ),
+        (
+            "native_fallback_frames_u8_overflow",
+            "/expressionTracks/lifts/0/motion/fallbackFrames",
+            json!(256),
+        ),
+        (
+            "lift_group_extra_field",
+            "/expressionTracks/lifts/1",
+            json!({"actors": ["chocola"], "motion": {"heightsMilli": [0, 500, 0]}, "extra": 1}),
+        ),
+    ] {
+        let mut bad = layout.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        fs::write(&path, bad.to_string()).unwrap();
+        let err = Cast::<Unchecked>::read(&path).err().unwrap();
+        assert!(
+            matches!(err, Error::InvalidConfiguration(_)),
+            "{label}: {err}"
+        );
+    }
+
+    // Missing or extra models must blame models/tracks/eyes rather than lifts.
+    let mut missing_model = layout.clone();
+    assert!(
+        missing_model["expressionTracks"]["models"]
+            .as_object_mut()
+            .unwrap()
+            .remove("chocola")
+            .is_some()
+    );
+    fs::write(&path, missing_model.to_string()).unwrap();
+    let err = Cast::<Unchecked>::read(&path).err().unwrap();
+    assert!(
+        err.to_string().contains("型号、主轨或特殊眼型映射无效"),
+        "{err}"
+    );
+}
+
+#[test]
 fn expression_directory_rejects_unknown_bindings_and_incomplete_mappings() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("cast.json");
@@ -177,42 +325,42 @@ fn expression_directory_rejects_unknown_bindings_and_incomplete_mappings() {
             "expressions",
         ),
         (
-            "/expressionTracks/lift/timeline",
+            "/expressionTracks/lifts/0/motion/timeline",
             json!("笑み"),
             "expressionTracks",
         ),
         (
-            "/expressionTracks/lift/timeline",
+            "/expressionTracks/lifts/0/motion/timeline",
             json!(""),
             "expressionTracks",
         ),
         (
-            "/expressionTracks/lift/timeline",
+            "/expressionTracks/lifts/0/motion/timeline",
             json!(" 跳ぶ"),
             "expressionTracks",
         ),
         (
-            "/expressionTracks/lift/timeline",
+            "/expressionTracks/lifts/0/motion/timeline",
             json!("\u{feff}跳ぶ"),
             "expressionTracks",
         ),
         (
-            "/expressionTracks/lift/timeline",
+            "/expressionTracks/lifts/0/motion/timeline",
             json!("a".repeat(129)),
             "expressionTracks",
         ),
         (
-            "/expressionTracks/lift/fallbackHeight",
+            "/expressionTracks/lifts/0/motion/fallbackHeight",
             json!(0),
             "expressionTracks",
         ),
         (
-            "/expressionTracks/lift/fallbackHeight",
+            "/expressionTracks/lifts/0/motion/fallbackHeight",
             json!(31),
             "expressionTracks",
         ),
         (
-            "/expressionTracks/lift/fallbackFrames",
+            "/expressionTracks/lifts/0/motion/fallbackFrames",
             json!(1),
             "expressionTracks",
         ),
@@ -489,7 +637,7 @@ fn idle_frame_header_size_limit_and_early_track_validation() {
     let timelines = IdleTimelines {
         main: "通常_待機".into(),
         waiting: "loop".into(),
-        lift: Lift {
+        lift: Lift::Native {
             timeline: "hop".into(),
             fallback_height: 6,
             fallback_frames: 30,

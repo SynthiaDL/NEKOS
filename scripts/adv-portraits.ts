@@ -2,7 +2,7 @@
 // Keep the schema compiler out of the browser bundle.
 import { Ajv, type AnySchema } from 'ajv'
 import type { PortraitCatalog } from '../src/cli/repl/web/frontend/adv/portraits.ts'
-import { isLift, isTimelineName, SPECIAL_EYE_SLOTS, type Lift } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
+import { isCurveLift, isLift, isTimelineName, SPECIAL_EYE_SLOTS, type Lift } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
 
 function object(properties: Record<string, AnySchema>, required = Object.keys(properties)) {
   return { type: 'object', properties, required, additionalProperties: false }
@@ -172,14 +172,13 @@ type ExpressionTracks = {
   models: Record<string, string>
   tracks: Record<string, string>
   eyes: Record<string, Record<string, number>>
-  lift: Lift
+  lifts: {actors: string[], motion: unknown}[]
 }
 const validTracks = ajv.compile<ExpressionTracks>(object({
-  lift: object({
-    timeline: {type: 'string'},
-    fallbackHeight: {type: 'integer', minimum: 1, maximum: 30},
-    fallbackFrames: {type: 'integer', minimum: 2, maximum: 255}
-  }),
+  lifts: {type: 'array', items: object({
+    actors: {type: 'array', minItems: 1, items: actorId},
+    motion: {}
+  })},
   models: {type: 'object', additionalProperties: {type: 'string', maxLength: 100, pattern: '^[a-z]+(?:-[a-z0-9]+)+$'}},
   tracks: {type: 'object', additionalProperties: {type: 'string'}},
   eyes: {
@@ -203,7 +202,7 @@ export function readPortraitManifest(input: unknown) {
   const portraits = checkPortraitCatalog(layout)
   if (expressionTracks === null) return {portraits, binding: null}
   if (!validTracks(expressionTracks)) throw Error('立绘表情映射 ' + ajv.errorsText(validTracks.errors))
-  const {models, tracks, eyes, lift} = expressionTracks
+  const {models, tracks, eyes} = expressionTracks
   const labels = Object.keys(portraits.expressions.labels)
   const eyeActors = Object.entries(portraits.expressions.eyes.actors)
   const eyesValid = Object.keys(eyes).length === eyeActors.length && eyeActors.every(([actorId, expected]) => {
@@ -218,12 +217,22 @@ export function readPortraitManifest(input: unknown) {
       return true
     })
   })
-  if (!isLift(lift) || Object.values(tracks).includes(lift.timeline) ||
-      Object.keys(models).length !== portraits.actors.length ||
+  if (Object.keys(models).length !== portraits.actors.length ||
       portraits.actors.some(({id}) => !Object.hasOwn(models, id) || !models[id].startsWith(id + '-')) ||
       Object.keys(tracks).length !== labels.length ||
       labels.some(id => !Object.hasOwn(tracks, id) || !isTimelineName(tracks[id])) ||
       new Set(Object.values(tracks)).size !== labels.length ||
       !eyesValid) throw Error('立绘清单型号、表情主轨或特殊眼型映射无效')
-  return {portraits, binding: expressionTracks}
+  const lifts = new Map<string, Lift>()
+  for (const {actors, motion} of expressionTracks.lifts) {
+    if (!isLift(motion) || (!isCurveLift(motion) && Object.values(tracks).includes(motion.timeline))) {
+      throw Error('立绘清单微跳动作无效')
+    }
+    for (const id of actors) {
+      if (!Object.hasOwn(models, id) || lifts.has(id)) throw Error('立绘清单微跳角色重复或未知 ' + id)
+      lifts.set(id, motion)
+    }
+  }
+  if (lifts.size !== Object.keys(models).length) throw Error('立绘清单缺少微跳角色')
+  return {portraits, binding: {models, tracks, eyes, lifts}}
 }

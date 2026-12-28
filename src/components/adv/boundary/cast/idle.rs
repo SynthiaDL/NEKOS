@@ -24,11 +24,55 @@ pub struct IdleTimelines {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Lift {
-    timeline: String,
-    fallback_height: u8,
-    fallback_frames: u8,
+#[serde(untagged, deny_unknown_fields, rename_all_fields = "camelCase")]
+enum Lift {
+    Native {
+        timeline: String,
+        fallback_height: u8,
+        fallback_frames: u8,
+    },
+    Curve {
+        heights_milli: Vec<u16>,
+    },
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct LiftGroup {
+    actors: Vec<String>,
+    motion: Lift,
+}
+
+impl Lift {
+    fn matches_tracks(&self, tracks: &BTreeMap<String, String>) -> bool {
+        match self {
+            Self::Native {
+                timeline,
+                fallback_height,
+                fallback_frames,
+            } => {
+                timeline_name(timeline)
+                    && !tracks.values().any(|name| name == timeline)
+                    && (1..=30).contains(fallback_height)
+                    && *fallback_frames >= 2
+            }
+            Self::Curve { heights_milli: h } => {
+                if !(3..=256).contains(&h.len()) || h[0] != 0 || h[1] == 0 || h.last() != Some(&0) {
+                    return false;
+                }
+                let mut falling = false;
+                // One ascent and descent. A settled tail can keep the original duration.
+                for pair in h.windows(2) {
+                    let (a, b) = (pair[0], pair[1]);
+                    if b > 30_000 || (b > a && falling) || (b == a && b != 0) {
+                        return false;
+                    }
+                    falling |= b < a;
+                }
+                true
+            }
+        }
+    }
 }
 
 impl IdleTimelines {
@@ -245,14 +289,37 @@ fn check_timeline_name(value: &str, field: &str, manifest_path: &Path) -> Result
 }
 
 impl RawTimelines {
-    fn check(self, manifest_path: &Path, lift: &Lift) -> Result<IdleTimelines> {
+    fn check(
+        self,
+        manifest_path: &Path,
+        binding: &ExpressionTracks,
+        neutral: &str,
+    ) -> Result<BTreeMap<String, IdleTimelines>> {
         check_timeline_name(&self.main, "main", manifest_path)?;
         check_timeline_name(&self.waiting, "waiting", manifest_path)?;
-        Ok(IdleTimelines {
-            main: self.main,
-            waiting: self.waiting,
-            lift: lift.clone(),
-        })
+        if binding.tracks[neutral] != self.main
+            || binding.tracks.values().any(|name| *name == self.waiting)
+            || binding.lifts.iter().any(|group| matches!(&group.motion, Lift::Native { timeline, .. } if *timeline == self.waiting))
+        {
+            return Err(Error::InvalidConfiguration(format!(
+                "本地待机清单 {} 的 timelines 与表情映射不符",
+                manifest_path.display()
+            )));
+        }
+        let mut actors = BTreeMap::new();
+        for group in &binding.lifts {
+            for id in &group.actors {
+                actors.insert(
+                    id.clone(),
+                    IdleTimelines {
+                        main: self.main.clone(),
+                        waiting: self.waiting.clone(),
+                        lift: group.motion.clone(),
+                    },
+                );
+            }
+        }
+        Ok(actors)
     }
 }
 
@@ -283,12 +350,12 @@ pub(super) struct ExpressionTracks {
     models: BTreeMap<String, String>,
     tracks: BTreeMap<String, String>,
     eyes: BTreeMap<String, BTreeMap<String, u8>>,
-    lift: Lift,
+    lifts: Vec<LiftGroup>,
 }
 
 impl ExpressionTracks {
     pub(super) fn check(&self, cast: &Cast<Unchecked>, path: &Path) -> Result<()> {
-        let mut names = BTreeSet::from([&self.lift.timeline]);
+        let mut names = BTreeSet::new();
         let eyes_valid = self.eyes.keys().eq(cast.expressions.eyes.actors.keys())
             && self.eyes.iter().all(|(actor_id, slots)| {
                 let expected = &cast.expressions.eyes.actors[actor_id];
@@ -300,10 +367,7 @@ impl ExpressionTracks {
                         })
                     })
             });
-        if !timeline_name(&self.lift.timeline)
-            || !(1..=30).contains(&self.lift.fallback_height)
-            || self.lift.fallback_frames < 2
-            || self.models.len() != cast.actors.len()
+        if self.models.len() != cast.actors.len()
             || cast
                 .actors
                 .iter()
@@ -317,6 +381,21 @@ impl ExpressionTracks {
         {
             return Err(Error::InvalidConfiguration(format!(
                 "立绘清单 {} 的 expressionTracks 型号、主轨或特殊眼型映射无效",
+                path.display()
+            )));
+        }
+        let mut assigned = BTreeSet::new();
+        if !self.lifts.iter().all(|group| {
+            !group.actors.is_empty()
+                && group.motion.matches_tracks(&self.tracks)
+                && group
+                    .actors
+                    .iter()
+                    .all(|id| self.models.contains_key(id) && assigned.insert(id))
+        }) || assigned.len() != self.models.len()
+        {
+            return Err(Error::InvalidConfiguration(format!(
+                "立绘清单 {} 的 expressionTracks.lifts 微跳动作或角色分组无效",
                 path.display()
             )));
         }
@@ -364,7 +443,7 @@ struct SnapshotContext<'a> {
     models: &'a BTreeMap<String, serde_json::Value>,
     cast: &'a Cast,
     binding: &'a ExpressionTracks,
-    timelines: &'a IdleTimelines,
+    timelines: BTreeMap<String, IdleTimelines>,
 }
 
 impl SnapshotContext<'_> {
@@ -385,7 +464,7 @@ impl SnapshotContext<'_> {
                 eye_y: selection.eye_y,
                 scale: selection.scale,
             },
-            self.timelines.clone(),
+            self.timelines[id].clone(),
             &self.binding.tracks,
             eyes,
             manifest_path,
@@ -534,19 +613,10 @@ impl Library {
                 manifest_path.display()
             ))
         })?;
-        let timelines = manifest.timelines.check(&manifest_path, &binding.lift)?;
-        if timelines.lift.timeline == timelines.waiting
-            || binding.tracks[&cast.expressions.neutral] != timelines.main
-            || binding
-                .tracks
-                .values()
-                .any(|name| *name == timelines.waiting)
-        {
-            return Err(Error::InvalidConfiguration(format!(
-                "本地待机清单 {} 的 timelines 与表情映射不符",
-                manifest_path.display()
-            )));
-        }
+        let timelines =
+            manifest
+                .timelines
+                .check(&manifest_path, binding, &cast.expressions.neutral)?;
         let max_anchor_y = cast.max_anchor_y();
         let height = cast.canvas.height;
         if manifest.bottom <= max_anchor_y
@@ -591,7 +661,7 @@ impl Library {
             models: &manifest.models,
             cast,
             binding,
-            timelines: &timelines,
+            timelines,
         };
         let mut actors = BTreeMap::new();
         for actor in &cast.actors {

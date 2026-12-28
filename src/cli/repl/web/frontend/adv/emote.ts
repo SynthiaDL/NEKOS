@@ -1,4 +1,5 @@
-import type { Lift } from './idle-format.ts'
+import { isCurveLift, type Lift } from './idle-format.ts'
+import { liftHeight } from './lift.ts'
 
 // The locally installed FreeMote SDK exposes C bindings. One heap and one
 // WebGL context serve the whole stage, including shots with eight actors.
@@ -291,8 +292,8 @@ export async function createDevice(url: string, source: {width: number, height: 
         const canEye = variables.has('face_eye_open')
         let currentEye: number | null = null
         let lastAperture: number | undefined
-        const {timeline, fallbackHeight, fallbackFrames} = frame.timelines.lift
-        const native = main.has(timeline)
+        const lift = frame.timelines.lift
+        const timeline = !isCurveLift(lift) && main.has(lift.timeline) ? lift.timeline : undefined
         const canLift = variables.has('move_UD')
         let jump: {elapsed: number, length: number} | undefined
         function startLift() {
@@ -300,8 +301,8 @@ export async function createDevice(url: string, source: {width: number, height: 
           // native models to clear the held pose when playback is skipped.
           if (lost || gl.isContextLost() || !canLift) return false
           if (jump) resetLift()
-          let length = fallbackFrames
-          if (native) {
+          let length: number
+          if (timeline !== undefined) {
             driver.EmotePlayer_PlayTimeline(id, timeline, 1)
             if (!driver.EmotePlayer_IsTimelinePlaying(id, timeline)) return false
             length = driver.EmotePlayer_GetTimelineTotalFrameCount(id, timeline)
@@ -309,12 +310,14 @@ export async function createDevice(url: string, source: {width: number, height: 
               resetLift()
               return false
             }
+          } else {
+            length = isCurveLift(lift) ? lift.heightsMilli.length - 1 : lift.fallbackFrames
           }
           jump = {elapsed: 0, length}
           return true
         }
         function resetLift() {
-          if (native && driver.EmotePlayer_IsTimelinePlaying(id, timeline)) {
+          if (timeline !== undefined && driver.EmotePlayer_IsTimelinePlaying(id, timeline)) {
             driver.EmotePlayer_StopTimeline(id, timeline)
           }
           driver.EmotePlayer_SetVariable(id, 'move_UD', 0, 0, 0)
@@ -393,9 +396,9 @@ export async function createDevice(url: string, source: {width: number, height: 
           }
           if (jump) {
             jump.elapsed += frames
-            if (!native) {
-              const progress = Math.min(jump.elapsed / jump.length, 1)
-              driver.EmotePlayer_SetVariable(id, 'move_UD', -fallbackHeight * Math.sin(Math.PI * progress) ** 2, 0, 0)
+            if (timeline === undefined) {
+              const height = liftHeight(lift, jump.elapsed)
+              driver.EmotePlayer_SetVariable(id, 'move_UD', height ? -height : 0, 0, 0)
             }
           }
           driver.EmotePlayer_Update(id, frames)

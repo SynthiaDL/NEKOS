@@ -15,7 +15,10 @@
     }
   },
   "expressionTracks": {
-    "lift": { "timeline": "跳ぶ", "fallbackHeight": 6, "fallbackFrames": 30 },
+    "lifts": [
+      { "actors": ["chocola", "vanilla", "azuki", "cinnamon", "maple", "coconut", "fraise", "shigure"],
+        "motion": { "timeline": "跳ぶ", "fallbackHeight": 6, "fallbackFrames": 30 } }
+    ],
     "models": {
       "chocola": "chocola-test",
       "vanilla": "vanilla-test",

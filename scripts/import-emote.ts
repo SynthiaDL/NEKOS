@@ -15,7 +15,7 @@ import { planEars, readEarDonors, validateEarRules, type EarDonor, type EarRule 
 import { readPsb } from './emote-psb.ts'
 import { planExpressions } from './emote-retime.ts'
 import { readPortraitManifest } from './adv-portraits.ts'
-import { isTimelineName, MAX_FRAME_HEADER_BYTES, type Lift } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
+import { isCurveLift, isTimelineName, MAX_FRAME_HEADER_BYTES, type Lift } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
 
 const pack = 'nekopara'
 const root = resolve(import.meta.dirname, '..')
@@ -288,12 +288,11 @@ export function validateEmoteSettings(
   }
   const { portraits: cast, binding } = readPortraitManifest(rawCast)
   if (!binding) throw Error('立绘清单仅支持静态立绘')
-  const { tracks, models: reviewed, eyes, lift } = binding
+  const { tracks, models: reviewed, eyes, lifts } = binding
   const bottom = validateBottom(rawSettings.bottom, cast)
   const timelines = validateTimelines({ main: tracks[cast.expressions.neutral], waiting: rawSettings.waiting })
   const expressions = Object.values(tracks)
   if (expressions.includes(timelines.waiting)) throw Error('等待差分与表情主轨重复')
-  if (lift.timeline === timelines.waiting) throw Error('等待差分与微跳主轨重复')
   const castIds = new Set(cast.actors.map(a => a.id))
   const idleIds = Object.keys(rawSettings.idle)
   if (castIds.size === 0 || castIds.size !== cast.actors.length ||
@@ -303,6 +302,8 @@ export function validateEmoteSettings(
   const idle: Record<string, Idle> = {}
   for (const id of castIds) {
     idle[id] = validateIdleFrame(id, rawSettings.idle[id], reviewed[id], cast.canvas)
+    const lift = lifts.get(id)!
+    if (!isCurveLift(lift) && lift.timeline === timelines.waiting) throw Error('等待差分与微跳主轨重复')
     validateIdleFrameHeader(id, idle[id], {...timelines, lift}, tracks, Object.hasOwn(eyes, id) ? eyes[id] : {})
   }
   const shigure: [string, string][] = []

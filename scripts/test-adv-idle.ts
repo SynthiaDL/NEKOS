@@ -4,6 +4,7 @@ import test, { type TestContext } from 'node:test'
 import manifestFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with { type: 'json' }
 import { readPortraitManifest } from './adv-portraits.ts'
 import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
+import { liftHeight } from '../src/cli/repl/web/frontend/adv/lift.ts'
 import { isLift } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
 import { createIdleSession, readFrame, type DeviceFactory, type IdleFrame } from '../src/cli/repl/web/frontend/adv/idle.ts'
 import { createDevice, prepareDriver, type BodyPose, type Device } from '../src/cli/repl/web/frontend/adv/emote.ts'
@@ -11,7 +12,7 @@ import { createDevice, prepareDriver, type BodyPose, type Device } from '../src/
 const { portraits: layoutFixture, binding: layoutBinding } = readPortraitManifest(manifestFixture)
 
 const base = 'http://localhost:3000/'
-const lift = layoutBinding!.lift
+const lift = manifestFixture.expressionTracks.lifts[0].motion
 const noLift = {startLift: () => false, stopLift() {}, lifting: false}
 const validFrame: IdleFrame = {
   eyeX: 600,
@@ -165,6 +166,24 @@ async function flushAsync() {
 function psbResponseFor(urlOrActor: string) {
   return psbResponse(frameFor(urlOrActor.includes('/') ? actorIdFromUrl(urlOrActor) : urlOrActor))
 }
+
+test('微跳按绝对帧插值，丢帧不补播、超过终点归零，拒绝混合和多峰曲线', () => {
+  const curve = {heightsMilli: [0, 500, 2000, 750, 0, 0]}
+  const packet = (motion: unknown) => JSON.stringify({
+    ...validFrame, timelines: {...validFrame.timelines, lift: motion}
+  })
+  assert.deepEqual(readFrame(packet(curve), 'chocola').timelines.lift, curve)
+  assert.deepEqual([-1, Number.NaN, 0, .5, 1.5, 2, 3.75, 4, 5, 100].map(f => liftHeight(curve, f)),
+    [0, 0, 0, .25, 1.25, 2, .1875, 0, 0, 0])
+  assert.equal(liftHeight(lift, Number.NaN), 0)
+  assert.equal(isLift({heightsMilli: [0, Symbol(), 0]}), false)
+  for (const heightsMilli of [[0, 0], [1, 5, 0], [0, 3, 1], [0, 0, 0], [0, -1, 0],
+    [0, 2.5, 0], [0, 30001, 0], [0, 3, 3, 0], [0, 2, 1, 3, 0], [0, 1, 0, 2, 0],
+    [0, 1, ...Array(255).fill(0)]]) {
+    assert.throws(() => readFrame(packet({heightsMilli}), 'chocola'), /微跳映射无效/)
+  }
+  assert.throws(() => readFrame(packet({...curve, ...lift}), 'chocola'), /微跳映射无效/)
+})
 
 test('readFrame 校验命名 JSON 字段范围与时间轴名称，拒绝旧数组和非法控制字符', () => {
   const asciiHeader = psbResponse().headers.get('x-nekos-idle-frame')
@@ -1389,6 +1408,30 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
 
   broken = false
   names.push(lift.timeline)
+  // A configured curve has exclusive ownership even when a native track exists.
+  const sampled = device.open(validPsb(), {
+    ...customFrame, timelines: {...customFrame.timelines, lift: {heightsMilli: [0, 500, 2000, 750, 0, 0]}}
+  }, target)
+  sampled.draw(0, null, null, true, 0)
+  assert(sampled.startLift())
+  sampled.draw(25, 'smile', null, false, 2, {head_LR: 3})
+  assert.equal(vertical.at(-1), -1.25)
+  sampled.silence()
+  assert.equal(vertical.at(-1), -1.25)
+  sampled.draw(25, 'surprise', null, false, 0)
+  assert.equal(vertical.at(-1), -.75)
+  sampled.draw(25, 'surprise', null, false, 0)
+  assert(Object.is(vertical.at(-1), 0))
+  assert(sampled.lifting && !playing.has(lift.timeline))
+  sampled.stopLift()
+  assert(!sampled.lifting)
+  assert.equal(vertical.at(-1), 0)
+  assert(sampled.startLift())
+  sampled.draw(100, null, null, false, 0)
+  assert(!sampled.lifting)
+  assert.equal(vertical.at(-1), 0)
+  assert(!timelines.some(([name]) => name === lift.timeline))
+  sampled.finish()
   const jumper = device.open(validPsb(), customFrame, target)
   jumper.draw(0, null, null, true, 0)
   // Unplayable, looping or zero-length lift timelines roll back and return false.

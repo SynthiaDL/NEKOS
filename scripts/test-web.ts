@@ -565,14 +565,20 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   }))
   assert.deepEqual(await sampleIdle(),frozen,label)
  }
- async function checkLift(view:string){
-  const actor=page.locator('#adv .adv-actor[data-actor=chocola] canvas:not([hidden])')
-  await actor.waitFor({state:'visible'})
+ async function checkLift(view:string,action:'advance'|'replay'){
+  const selector='#adv .adv-actor[data-actor=chocola] canvas:not([hidden])'
+  await page.locator(selector).waitFor({state:'visible'})
+  if(action==='advance'){
+   await page.locator('#adv [data-action=back]').click()
+   await until(c=>c.adv.dataset.page==='1-0'&&c.adv.dataset.complete==='true')
+  }
   // Measure the top of the ink inside a stationary canvas. CSS translation
   // alone cannot pass this test, and a second outer hop must also fail.
-  const trace=await actor.evaluateHandle((canvas:HTMLCanvasElement)=>{
-   const layer=canvas.parentElement!
+  const trace=await page.evaluateHandle(({action,selector})=>{
    const adv=document.getElementById('adv')!
+   adv.querySelector<HTMLElement>('[data-action='+action+']')!.click()
+   const canvas=document.querySelector<HTMLCanvasElement>(selector)!
+   const layer=canvas.parentElement!
    const copy=document.createElement('canvas')
    copy.width=320
    copy.height=480
@@ -584,7 +590,6 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
     for(let i=3;i<data.length;i+=4)if(data[i]>=128)return Math.floor(i/4/copy.width)
     throw Error('Empty actor')
    }
-   adv.querySelector<HTMLButtonElement>('[data-action=replay]')!.click()
    const start=top()
    const sample={start,peak:start,last:start,translated:false,done:false}
    function tick(){
@@ -596,25 +601,26 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
    }
    requestAnimationFrame(tick)
    return sample
-  })
+  },{action,selector})
   let result:{start:number,peak:number,last:number,translated:boolean,done:boolean}
   try{
    await poll(()=>trace.evaluate(s=>s.start-s.peak>=3||s.done),'model lift')
-   await screenshot(view+'-lift')
+   await screenshot(view+'-'+action+'-lift')
    await poll(()=>trace.evaluate(s=>s.done),'model settled')
    result=await trace.jsonValue()
   }finally{
    await trace.dispose()
   }
   assert(!result.translated && result.start-result.peak>=3 && Math.abs(result.start-result.last)<=2,JSON.stringify(result))
-  await screenshot(view+'-landed')
+  await screenshot(view+'-'+action+'-landed')
  }
  if(dynamic){
   await sprite.waitFor({state:'visible',timeout:15000})
   await expectMotion('idle motion')
   await screenshot('idle-vanilla')
   await page.locator('[data-speed]').selectOption('instant')
-  await checkLift('mobile')
+  await checkLift('mobile','advance')
+  await checkLift('mobile','replay')
   await page.locator('#adv [data-action=replay]').click()
   await until(c=>c.adv.dataset.complete==='true')
   // Reading pauses when the text is hidden. Sample both sides of that
@@ -681,7 +687,8 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await background('shop-day');
  await desktop(1440,900);
  if(dynamic){
-  await checkLift('desktop')
+  await checkLift('desktop','advance')
+  await checkLift('desktop','replay')
   const listener=page.locator('#adv .adv-actor[data-actor=chocola] canvas:not([hidden])')
   await listener.waitFor({state:'visible'})
   const sampleListener=()=>listener.evaluate((canvas:HTMLCanvasElement)=>{
