@@ -201,6 +201,34 @@ export function choreography(previous: Page, page: Page) {
   const moving = page.actors.filter(
     (a) => !reframed(a.id) && position(prior, a.id) !== undefined && position(prior, a.id) !== a.x
   )
+  const crossingPass = (
+    move: Move,
+    targetX: number,
+    path: number,
+    refLens: number,
+    roster: readonly { id: string; x: number }[]
+  ) => {
+    const dir = edge(move, targetX)
+    if (dir === 0) return 0
+    const crossed = roster.filter(
+      (a) =>
+        a.id !== move.who &&
+        !enters.some((e) => e.who === a.id) &&
+        !exits.some((e) => e.who === a.id) &&
+        (dir > 0 ? a.x > targetX : a.x < targetX)
+    )
+    if (!crossed.length) return 0
+    const offscreenX = dir > 0 ? 100 + halfSpan(refLens) : -halfSpan(refLens)
+    const approxX = mix(targetX, offscreenX, path)
+    if (dir > 0) {
+      const boundary = Math.min(...crossed.map((a) => a.x))
+      const clear = Math.min(12, (boundary - targetX) * 0.5)
+      return approxX >= boundary - clear ? -1 : 0
+    }
+    const boundary = Math.max(...crossed.map((a) => a.x))
+    const clear = Math.min(12, (targetX - boundary) * 0.5)
+    return approxX <= boundary + clear ? -1 : 0
+  }
   const exitWalk = (m: Move) => enterWalkMs(m, position(prior, m.who)!, priorLens)
   const exitTotal = (m: Move) => (start.nearPlayer.includes(m.who) ? CLOSE_EXIT_WALK_DELAY_MS : 0) + exitWalk(m)
   const exitTime = exits.length ? Math.max(...exits.map((m, idx) => idx * STAGGER_MS + exitTotal(m))) : 0
@@ -316,7 +344,7 @@ export function choreography(previous: Page, page: Page) {
       path = walkInPath(t)
       const steps = Math.max(2, Math.round(dur / 520))
       dip = walkBob(t, steps, 0.85)
-      pass = t < 1 ? -1 : 0
+      pass = crossingPass(enter, x, path, lens, page.actors)
     } else if (exit) {
       const startMs = pre + exits.indexOf(exit) * STAGGER_MS
       const closeExit = start.nearPlayer.includes(id)
@@ -327,7 +355,7 @@ export function choreography(previous: Page, page: Page) {
       path = walkOutPath(t)
       const steps = Math.max(2, Math.round(walkDur / 520))
       dip = walkBob(t, steps, 0.85)
-      pass = t === 0 ? 0 : -1
+      pass = t === 0 ? 0 : crossingPass(exit, x, path, priorLens, prior.actors)
     } else if (from === undefined || to === undefined || reframed(id)) {
       opacity = old ? 1 - windowAt(ms, pre, FADE_MS) : windowAt(ms, outEnd, FADE_MS)
     } else if (swap) {

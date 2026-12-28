@@ -2272,6 +2272,38 @@ test('进退、让位、换位、转头与姿态时长按跨度自适应，消�
   assert.equal(holdPlan.sample('maple',720).pose.body_UD,24)
 })
 
+test('外侧无穿越进退保持 groupLayer 不在落地瞬间弹层，真正穿越留场者时仍从后方经过',()=>{
+  // Outer-edge entry (like fraise entering at x=94 from right beside cinnamon at x=80):
+  // never crosses a staying actor, so layer stays 0 throughout (no sudden pop at t=1).
+  const five=staged(undefined,{chocola:10,vanilla:30,azuki:50,coconut:70,cinnamon:90},'cut',[],{},5)
+  const six=staged(five,{chocola:10,vanilla:30,azuki:50,coconut:66,cinnamon:80,fraise:94},'enter',[move('enter','fraise',null,'auto')],{},6)
+  const enterPlan=choreography(five,six)!
+  for(let ms=0;ms<=enterPlan.duration;ms+=50){
+    assert.equal(enterPlan.sample('fraise',ms).layer,0,`fraise should not pop behind/front at ${ms}ms`)
+  }
+  // Outer-edge exit (fraise leaving right from x=94): stays layer 0 throughout (no frame-1 pop behind cinnamon).
+  const backToFive=staged(six,{chocola:10,vanilla:30,azuki:50,coconut:66,cinnamon:80},'exit',[move('exit','fraise',null,'right')],{},6)
+  const exitPlan=choreography(six,backToFive)!
+  for(let ms=0;ms<=exitPlan.duration;ms+=50){
+    assert.equal(exitPlan.sample('fraise',ms).layer,0,`fraise exit should stay layer 0 at ${ms}ms`)
+  }
+  // Crossing entry (entering from right to x=25 while cinnamon stays at x=80): passes behind cinnamon while crossing.
+  const rightStay=staged(undefined,{cinnamon:80},'cut',[],{},2)
+  const crossIn=staged(rightStay,{maple:25,cinnamon:80},'enter',[move('enter','maple',null,'right')],{},2)
+  const crossPlan=choreography(rightStay,crossIn)!
+  assert.equal(crossPlan.sample('maple',0).layer,-1)
+  assert.equal(crossPlan.sample('maple',Math.round(crossPlan.duration*0.2)).layer,-1)
+  assert.equal(crossPlan.sample('maple',crossPlan.duration).layer,0)
+
+  // Tight crowd crossing (gap=12cqw, entering from right to x=69 past cinnamon at x=81):
+  // switches back to layer 0 during final step and must finish at layer 0 (never stuck at -1).
+  const tightStay=staged(undefined,{cinnamon:81},'cut',[],{},8)
+  const tightIn=staged(tightStay,{maple:69,cinnamon:81},'enter',[move('enter','maple',null,'right')],{},8)
+  const tightPlan=choreography(tightStay,tightIn)!
+  assert.equal(tightPlan.sample('maple',0).layer,-1)
+  assert.equal(tightPlan.sample('maple',tightPlan.duration).layer,0)
+})
+
 test('lean_hold 保留朝向不跨中线翻转，起身和带倾身退场沿原朝向回正',()=>{
   const cast={vanilla:20,maple:31}
   const base=staged(undefined,cast,'cut',[],{},2)
