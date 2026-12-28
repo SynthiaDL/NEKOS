@@ -20,6 +20,15 @@ const MAX_FRAME_HEADER_BYTES: usize = 8 * 1024;
 pub struct IdleTimelines {
     main: String,
     waiting: String,
+    lift: Lift,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Lift {
+    timeline: String,
+    fallback_height: u8,
+    fallback_frames: u8,
 }
 
 impl IdleTimelines {
@@ -229,12 +238,13 @@ fn check_timeline_name(value: &str, field: &str, manifest_path: &Path) -> Result
 }
 
 impl RawTimelines {
-    fn check(self, manifest_path: &Path) -> Result<IdleTimelines> {
+    fn check(self, manifest_path: &Path, lift: &Lift) -> Result<IdleTimelines> {
         check_timeline_name(&self.main, "main", manifest_path)?;
         check_timeline_name(&self.waiting, "waiting", manifest_path)?;
         Ok(IdleTimelines {
             main: self.main,
             waiting: self.waiting,
+            lift: lift.clone(),
         })
     }
 }
@@ -260,12 +270,16 @@ fn model_id(actor: &str, model: &str) -> bool {
 pub(super) struct ExpressionTracks {
     models: BTreeMap<String, String>,
     tracks: BTreeMap<String, String>,
+    lift: Lift,
 }
 
 impl ExpressionTracks {
     pub(super) fn check(&self, cast: &Cast<Unchecked>, path: &Path) -> Result<()> {
-        let mut names = BTreeSet::new();
-        if self.models.len() != cast.actors.len()
+        let mut names = BTreeSet::from([&self.lift.timeline]);
+        if !timeline_name(&self.lift.timeline)
+            || !(1..=30).contains(&self.lift.fallback_height)
+            || self.lift.fallback_frames < 2
+            || self.models.len() != cast.actors.len()
             || cast
                 .actors
                 .iter()
@@ -484,15 +498,19 @@ impl Library {
                 manifest.pack
             )));
         }
-        let timelines = manifest.timelines.check(&manifest_path)?;
         let binding = cast.expression_tracks.as_ref().ok_or_else(|| {
             Error::InvalidConfiguration(format!(
                 "立绘清单仅支持静态立绘，不能加载本地待机库 {}",
                 manifest_path.display()
             ))
         })?;
-        if binding.tracks[&cast.expressions.neutral] != timelines.main
-            || binding.tracks.values().any(|name| *name == timelines.waiting)
+        let timelines = manifest.timelines.check(&manifest_path, &binding.lift)?;
+        if timelines.lift.timeline == timelines.waiting
+            || binding.tracks[&cast.expressions.neutral] != timelines.main
+            || binding
+                .tracks
+                .values()
+                .any(|name| *name == timelines.waiting)
         {
             return Err(Error::InvalidConfiguration(format!(
                 "本地待机清单 {} 的 timelines 与表情映射不符",

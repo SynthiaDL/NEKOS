@@ -74,6 +74,7 @@
     }
   },
   "expressionTracks": {
+    "lift": { "timeline": "ピョン", "fallbackHeight": 8, "fallbackFrames": 35 },
     "models": {
       "chocola": "chocola-maid",
       "vanilla": "vanilla-maid",
@@ -153,57 +154,49 @@
       "anchorY": 176,
       "crop": 1670,
       "maxHeightCqw": 140,
-      "headroom": "single",
-      "glanceCqw": 0.9
+      "headroom": "single"
     },
     "pair": {
       "anchorY": 368,
       "crop": 1320,
       "maxHeightCqw": 149,
-      "headroom": "standard",
-      "glanceCqw": 0.9
+      "headroom": "standard"
     },
     "group": {
       "anchorY": 148,
       "crop": 1816,
       "maxHeightCqw": 118,
-      "headroom": "standard",
-      "glanceCqw": 0.9
+      "headroom": "standard"
     },
     "five": {
       "anchorY": 148,
       "crop": 1840,
       "maxHeightCqw": 104,
-      "headroom": "standard",
-      "glanceCqw": 0.5
+      "headroom": "standard"
     },
     "six": {
       "anchorY": 148,
       "crop": 1992,
       "maxHeightCqw": 83,
-      "headroom": "standard",
-      "glanceCqw": 0.5
+      "headroom": "standard"
     },
     "seven": {
       "anchorY": 148,
       "crop": 2100,
       "maxHeightCqw": 72,
-      "headroom": "wide",
-      "glanceCqw": 0.5
+      "headroom": "wide"
     },
     "eight": {
       "anchorY": 148,
       "crop": 2280,
       "maxHeightCqw": 61,
-      "headroom": "wide",
-      "glanceCqw": 0.5
+      "headroom": "wide"
     },
     "near": {
       "anchorY": 370,
       "crop": 1172,
       "maxHeightCqw": 178,
-      "headroom": "close",
-      "glanceCqw": 0.9
+      "headroom": "close"
     }
   },
   "layouts": [

@@ -27,8 +27,17 @@ enum Op {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, strum::VariantArray, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Action {
-    Look,
     Lift,
+}
+
+// The current save format retains the original director's decision for diagnostics.
+// Only active actions may be requested or projected into a new performance.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum RecordedAction {
+    Look,
+    #[serde(untagged)]
+    Active(Action),
 }
 
 #[derive(Deserialize)]
@@ -163,7 +172,7 @@ impl<'a> DirectionFrame<'a> {
     }
 
     pub fn action(&self) -> Option<Action> {
-        self.0.action
+        self.0.active_action()
     }
 
     pub fn story_motion(&self) -> &'static str {
@@ -184,7 +193,7 @@ impl<'a> DirectionFrame<'a> {
 struct Slot {
     id: String,
     x: u8,
-    // Retain the stored field for replay. Only Look and Lift use a single target.
+    // Stored reactions, including retired ones, require exactly one target.
     focus: bool,
     // Only explicitly migrated idle-only records have null expressions.
     #[serde(deserialize_with = "Option::deserialize")]
@@ -197,10 +206,17 @@ pub(super) struct Frame {
     camera: Camera,
     cue: Cue,
     #[serde(deserialize_with = "Option::deserialize")]
-    action: Option<Action>,
+    action: Option<RecordedAction>,
 }
 
 impl Frame {
+    fn active_action(&self) -> Option<Action> {
+        match self.action? {
+            RecordedAction::Active(action) => Some(action),
+            RecordedAction::Look => None,
+        }
+    }
+
     fn empty() -> Self {
         Self {
             actors: vec![],
@@ -363,7 +379,7 @@ impl Record {
             Self::Directed { frames, .. } => {
                 let visible = frames.iter().filter(|f| !f.actors.is_empty()).count();
                 let close = frames.iter().filter(|f| f.camera == Camera::Near).count();
-                let actions = frames.iter().filter(|f| f.action.is_some()).count();
+                let actions = frames.iter().filter_map(Frame::active_action).count();
                 let reactions = frames
                     .iter()
                     .flat_map(|f| &f.actors)
@@ -711,7 +727,7 @@ impl Direction {
                             action.who
                         ))
                     })?;
-                frame.action = Some(action.op);
+                frame.action = Some(RecordedAction::Active(action.op));
                 for slot in &mut frame.actors {
                     slot.focus = slot.id == actor.id;
                 }

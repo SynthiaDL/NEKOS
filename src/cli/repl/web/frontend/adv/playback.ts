@@ -164,7 +164,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
   const ids = new Set(pages.map(p => p.id))
   const { words, art, onEnd, onEarlier } = ui
   let index: number, glyphs: ReturnType<typeof prepareLine>, elapsed: number, cursor: number, duration: number
-  let paint: (progress: number) => void, complete: boolean | undefined, visibleCount: number
+  let paint: (progress: number, restoring: boolean, paused: boolean) => void, complete: boolean | undefined, visibleCount: number
   let frame = 0, last = 0, auto = false, idle = 0, stopped = false, wasPaused = false
   let furthest = 0, restoreScroll: number | undefined
   let deferredReply: number | undefined
@@ -261,8 +261,8 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
       measure()
     }
     glyphs.advance(dt, visibleCount)
-    paint(duration ? Math.min(elapsed / duration, 1) : 1)
-    const done = visibleCount === glyphs.length && elapsed >= duration
+    paint(duration ? Math.min(elapsed / duration, 1) : 1, restoring, ui.paused())
+    const done = visibleCount === glyphs.length && elapsed >= duration && !animation?.lifting()
     if (complete !== done) {
       complete = done
       ui.onComplete(done)
@@ -271,6 +271,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
   }
 
   function finish() {
+    animation?.stopLift()
     if (!glyphs.started) last = performance.now()
     elapsed = duration
     cursor = glyphs.length
@@ -311,6 +312,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
 
   function display(next: number, mode: DisplayMode = 'play', mark?: Bookmark) {
     if (!Number.isInteger(next) || !pages[next] || stopped) return
+    animation?.stopLift()
     if (next === index) {
       cancelFrame()
       glyphs.silence()

@@ -139,10 +139,29 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
   // Playback assigns the current text-dependent targets before the first
   // paint, including on jumps and bookmark restores.
   let first = true
-  return (progress: number) => {
-    if (first) {
+  let liftPending = !!animation && page.action === 'lift'
+  let wasRestoring = false
+  let modelLift = false
+  return (progress: number, restoring = false, paused = false) => {
+    wasRestoring ||= restoring
+    const active = !paused && !document.hidden && art.offsetWidth !== 0
+    if (first || (liftPending && (progress >= 1 || active))) {
       first = false
       animation?.sync()
+      // Settle entry expressions before starting a parallel main timeline.
+      // Wait for an active stage before choosing; once chosen, commit to one
+      // path for the page even if the model arrives mid-jump.
+      if (liftPending) {
+        if (progress >= 1) {
+          liftPending = false
+          modelLift = false
+        } else if (active) {
+          liftPending = false
+          const target = page.actors.find(a => a.focus)!
+          modelLift = wasRestoring ? animation!.canPresent(target.id) :
+            animation!.startLift(target.id)
+        }
+      }
     }
     if (from) {
       if (progress >= 1 && (!bg || !bg.hidden || bg.dataset.failed === 'yes')) from.remove()
@@ -160,9 +179,8 @@ export function renderStage(art: HTMLElement, previous: Page, page: Page, preloa
       const reaction = track.actor.focus && !track.exit ? phase : 0
       const travel = page.cue === 'enter' && track.enter ? side * (1 - opacity) * portraits.motion.enterCqw :
         page.cue === 'exit' && track.exit ? side * (1 - opacity) * portraits.motion.exitCqw : 0
-      const move = travel + (page.action === 'look' && currentShot ? reaction * currentShot.glance : 0)
-      const lift = page.action === 'lift' ? -reaction * portraits.motion.liftCqh : 0
-      el.style.translate = move || lift ? move + 'cqw ' + lift + 'cqh' : ''
+      const lift = page.action === 'lift' && !modelLift && !liftPending ? -reaction * portraits.motion.liftCqh : 0
+      el.style.translate = travel || lift ? travel + 'cqw ' + lift + 'cqh' : ''
       if (track.exit && progress === 1) {
         el.remove()
         release(img)

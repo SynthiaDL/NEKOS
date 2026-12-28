@@ -1,3 +1,5 @@
+import type { Lift } from './idle-format.ts'
+
 // The locally installed FreeMote SDK exposes C bindings. One heap and one
 // WebGL context serve the whole stage, including shots with eight actors.
 interface Driver {
@@ -38,17 +40,16 @@ interface Driver {
   EmotePlayer_Finish(player: number): void
 }
 
-// Some installed models only have expression mouth shapes. Discover the
-// optional speech channel once per player, independently of the main tracks.
-function supportsTalk(driver: Driver, id: number) {
-  if (!driver.EmotePlayer_SetVariableDiff || !driver.EmotePlayer_GetVariableLabelAt) return false
+function playerVariables(driver: Driver, id: number) {
+  const labels = new Set<string>()
+  if (!driver.EmotePlayer_GetVariableLabelAt) return labels
   try {
     const count = driver.EmotePlayer_CountVariables?.(id) ?? 0
     for (let i = 0; i < count; i++) {
-      if (driver.EmotePlayer_GetVariableLabelAt(id, i) === 'face_talk') return true
+      labels.add(driver.EmotePlayer_GetVariableLabelAt(id, i))
     }
   } catch { /* Expression and idle playback remain available. */ }
-  return false
+  return labels
 }
 
 type Loader = HTMLScriptElement & {createDevice?: (config: {TOTAL_MEMORY: number}) => Driver}
@@ -142,7 +143,7 @@ function blitter(gl: WebGLRenderingContext) {
   }
 }
 
-export type IdleTimelines = { main: string, waiting: string }
+export type IdleTimelines = { main: string, waiting: string, lift: Lift }
 export type IdleFrame = {
   eyeX: number, eyeY: number, scale: number
   timelines: IdleTimelines
@@ -273,8 +274,47 @@ export async function createDevice(url: string, source: {width: number, height: 
         driver.EmotePlayer_PlayTimeline(id, frame.timelines.waiting, 3)
         if (!driver.EmotePlayer_IsTimelinePlaying(id, frame.timelines.waiting)) throw Error('待机差分不可用')
         let pixels = 0
-        let canTalk = supportsTalk(driver, id)
+        const variables = playerVariables(driver, id)
+        let canTalk = !!driver.EmotePlayer_SetVariableDiff && variables.has('face_talk')
         let lastAperture: number | undefined
+        const {timeline, fallbackHeight, fallbackFrames} = frame.timelines.lift
+        const native = main.has(timeline)
+        const canLift = variables.has('move_UD')
+        let jump: {elapsed: number, length: number} | undefined
+        function startLift() {
+          // Both paths own only the vertical variable. We need it even on
+          // native models to clear the held pose when playback is skipped.
+          if (lost || gl.isContextLost() || !canLift) return false
+          if (jump) resetLift()
+          let length = fallbackFrames
+          if (native) {
+            driver.EmotePlayer_PlayTimeline(id, timeline, 1)
+            if (!driver.EmotePlayer_IsTimelinePlaying(id, timeline)) return false
+            length = driver.EmotePlayer_GetTimelineTotalFrameCount(id, timeline)
+            if (driver.EmotePlayer_IsLoopTimeline(id, timeline) || !Number.isFinite(length) || length <= 0) {
+              resetLift()
+              return false
+            }
+          }
+          jump = {elapsed: 0, length}
+          return true
+        }
+        function resetLift() {
+          if (native && driver.EmotePlayer_IsTimelinePlaying(id, timeline)) {
+            driver.EmotePlayer_StopTimeline(id, timeline)
+          }
+          driver.EmotePlayer_SetVariable(id, 'move_UD', 0, 0, 0)
+          jump = undefined
+        }
+        function stopLift() {
+          if (!jump) return
+          if (lost || gl.isContextLost()) {
+            jump = undefined
+            throw Error('待机绘制失败')
+          }
+          resetLift()
+          render(0, lastAperture ?? 0)
+        }
         function draw(ms: number, expression: string | null, restore: boolean, aperture: number) {
           if (lost || gl.isContextLost()) throw Error('待机绘制失败')
           const next = expression === null
@@ -315,7 +355,18 @@ export async function createDevice(url: string, source: {width: number, height: 
               if (lastAperture) driver.EmotePlayer_SetVariableDiff!(id, 'ADV', 'face_talk', 0, 0, 0)
             }
           }
+          if (jump) {
+            jump.elapsed += frames
+            if (!native) {
+              const progress = Math.min(jump.elapsed / jump.length, 1)
+              driver.EmotePlayer_SetVariable(id, 'move_UD', -fallbackHeight * Math.sin(Math.PI * progress) ** 2, 0, 0)
+            }
+          }
           driver.EmotePlayer_Update(id, frames)
+          if (jump && jump.elapsed >= jump.length) {
+            resetLift()
+            driver.EmotePlayer_Update(id, 0)
+          }
           driver.EmotePlayer_DrawToTexture2(id, texture)
           blit(driver.EmoteDevice_GetEmoteTexture2Tex(texture))
           if (lost || gl.isContextLost()) throw Error('待机绘制失败')
@@ -328,7 +379,8 @@ export async function createDevice(url: string, source: {width: number, height: 
           if (lost || gl.isContextLost()) throw Error('待机绘制失败')
           render(0, 0)
         }
-        return {finish, draw, silence, get canTalk() { return canTalk }}
+        return {finish, draw, silence, get canTalk() { return canTalk },
+          startLift, stopLift, get lifting() { return !!jump }}
       } catch (error) {
         finish()
         throw error

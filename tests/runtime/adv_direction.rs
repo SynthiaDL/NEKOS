@@ -430,7 +430,7 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
         vec![json!({"changes":[]}); 3],
         vec![
             json!({
-                "edits":[{"p":2,"op":"cut","who":["巧克力","香草"]}],"actions":[{"p":3,"op":"look","who":"香草"}],
+                "edits":[{"p":2,"op":"cut","who":["巧克力","香草"]}],"actions":[{"p":3,"op":"lift","who":"香草"}],
                 "expressions":[
                     {"p":4,"who":"巧克力","target":"smile","phrase":null},
                     {"p":4,"who":"香草","target":"sad","phrase":"饼干🍪"},

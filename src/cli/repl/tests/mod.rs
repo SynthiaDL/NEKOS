@@ -4220,7 +4220,8 @@ impl nekos_inference::types::StructuredClient for WebModel {
                 let data: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
                 let p = data["pages"].as_array().unwrap().len();
                 serde_json::json!({
-                    "actions":[], "edits":[{"p":p,"op":"cut","who":["香草","巧克力"]}],
+                    "actions":[{"p":p,"op":"lift","who":"巧克力"}],
+                    "edits":[{"p":p,"op":"cut","who":["香草","巧克力"]}],
                     "expressions":[
                         {"p":p,"who":"香草","target":"closed_smile","phrase":null},
                         {"p":p,"who":"巧克力","target":"smile","phrase":"欢迎回来"},

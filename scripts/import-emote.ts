@@ -15,7 +15,7 @@ import { planEars, readEarDonors, validateEarRules, type EarDonor, type EarRule 
 import { readPsb } from './emote-psb.ts'
 import { planExpressions } from './emote-retime.ts'
 import { readPortraitManifest } from './adv-portraits.ts'
-import { isTimelineName, MAX_FRAME_HEADER_BYTES } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
+import { isTimelineName, MAX_FRAME_HEADER_BYTES, type Lift } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
 
 const pack = 'nekopara'
 const root = resolve(import.meta.dirname, '..')
@@ -252,7 +252,7 @@ function escapeHeaderJson(raw: string) {
 export function validateIdleFrameHeader(
   actorId: string,
   frame: Pick<Idle, 'eyeX' | 'eyeY' | 'scale'>,
-  timelines: Timelines,
+  timelines: Timelines & {lift: Lift},
   expressions: Record<string, string>,
 ): string {
   const sortedExpressions = Object.fromEntries(
@@ -260,7 +260,7 @@ export function validateIdleFrameHeader(
   )
   const raw =
     `{"eyeX":${formatFloat(frame.eyeX)},"eyeY":${formatFloat(frame.eyeY)},"scale":${formatFloat(frame.scale)},` +
-    `"timelines":${JSON.stringify({ main: timelines.main, waiting: timelines.waiting })},` +
+    `"timelines":${JSON.stringify(timelines)},` +
     `"expressions":${JSON.stringify(sortedExpressions)}}`
   const header = escapeHeaderJson(raw)
   const bytes = Buffer.byteLength(header, 'utf8')
@@ -283,11 +283,12 @@ export function validateEmoteSettings(
   }
   const { portraits: cast, binding } = readPortraitManifest(rawCast)
   if (!binding) throw Error('立绘清单仅支持静态立绘')
-  const { tracks, models: reviewed } = binding
+  const { tracks, models: reviewed, lift } = binding
   const bottom = validateBottom(rawSettings.bottom, cast)
   const timelines = validateTimelines({ main: tracks[cast.expressions.neutral], waiting: rawSettings.waiting })
   const expressions = Object.values(tracks)
   if (expressions.includes(timelines.waiting)) throw Error('等待差分与表情主轨重复')
+  if (lift.timeline === timelines.waiting) throw Error('等待差分与微跳主轨重复')
   const castIds = new Set(cast.actors.map(a => a.id))
   const idleIds = Object.keys(rawSettings.idle)
   if (castIds.size === 0 || castIds.size !== cast.actors.length ||
@@ -297,7 +298,7 @@ export function validateEmoteSettings(
   const idle: Record<string, Idle> = {}
   for (const id of castIds) {
     idle[id] = validateIdleFrame(id, rawSettings.idle[id], reviewed[id], cast.canvas)
-    validateIdleFrameHeader(id, idle[id], timelines, tracks)
+    validateIdleFrameHeader(id, idle[id], {...timelines, lift}, tracks)
   }
   const shigure: [string, string][] = []
   for (const [rawId, part] of Object.entries(rawSettings.shigure)) {

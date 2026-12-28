@@ -26,7 +26,10 @@ test('立绘按实际分页落位，保留画外署名，禁止越界、错位�
   const history = (direction: unknown) => historyPage({before:5,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[
     {turn:6,time:'10:10',input:'早',body:'[厨房里\n有声音。]\n红豆：*隔门*好啦！',backgrounds:null,direction}
   ]},6)
-  const frames = [cut,cut,{...cut,action:'look'}]
+  const frames = [cut,cut,{...cut,action:'lift'}]
+  const legacy = replayPages(history([cut,cut,{...cut,action:'look'}]))[2]
+  assert.equal(legacy.action,null)
+  assert.equal(legacy.motion,'cut')
   const {pages} = readStory({title:'测试',pages:replayPages(history(frames))},'https://localhost/')
   assert.equal(pages.length,3)
   assert.equal(pages[2].speaker,'红豆')

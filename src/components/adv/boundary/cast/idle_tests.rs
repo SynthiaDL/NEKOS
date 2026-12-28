@@ -110,6 +110,12 @@ fn full_snapshot_success_and_ascii_header_json() {
     );
     assert_eq!(decoded["timelines"]["main"], "通常_待機");
     assert_eq!(decoded["timelines"]["waiting"], "目パチ🐱");
+    assert_eq!(
+        decoded["timelines"]["lift"],
+        json!({
+            "timeline":"跳ぶ", "fallbackHeight":6, "fallbackFrames":30
+        })
+    );
     let layout = serde_json::to_value(catalog.portrait_layout()).unwrap();
     assert!(layout.get("expressionTracks").is_none());
     assert_eq!(layout["expressions"]["neutral"], "neutral");
@@ -163,6 +169,46 @@ fn expression_directory_rejects_unknown_bindings_and_incomplete_mappings() {
             "/expressions/labels/smile",
             json!("𠮷".repeat(129)),
             "expressions",
+        ),
+        (
+            "/expressionTracks/lift/timeline",
+            json!("笑み"),
+            "expressionTracks",
+        ),
+        (
+            "/expressionTracks/lift/timeline",
+            json!(""),
+            "expressionTracks",
+        ),
+        (
+            "/expressionTracks/lift/timeline",
+            json!(" 跳ぶ"),
+            "expressionTracks",
+        ),
+        (
+            "/expressionTracks/lift/timeline",
+            json!("\u{feff}跳ぶ"),
+            "expressionTracks",
+        ),
+        (
+            "/expressionTracks/lift/timeline",
+            json!("a".repeat(129)),
+            "expressionTracks",
+        ),
+        (
+            "/expressionTracks/lift/fallbackHeight",
+            json!(0),
+            "expressionTracks",
+        ),
+        (
+            "/expressionTracks/lift/fallbackHeight",
+            json!(31),
+            "expressionTracks",
+        ),
+        (
+            "/expressionTracks/lift/fallbackFrames",
+            json!(1),
+            "expressionTracks",
         ),
         (
             "/expressionTracks/models/chocola",
@@ -298,10 +344,15 @@ fn idle_frame_header_size_limit_and_early_track_validation() {
     let timelines = IdleTimelines {
         main: "通常_待機".into(),
         waiting: "loop".into(),
+        lift: Lift {
+            timeline: "hop".into(),
+            fallback_height: 6,
+            fallback_frames: 30,
+        },
     };
     let mut tracks = BTreeMap::from([("neutral".into(), "通常_待機".into())]);
     for i in 0..60 {
-        tracks.insert(format!("e{i:02}"), format!("t{i:02}_{}", "a".repeat(120)));
+        tracks.insert(format!("e{i:02}"), format!("t{i:02}_{}", "a".repeat(119)));
     }
     let base_len = encode_header_json(600.0, 400.0, 1.2, &timelines, &tracks).len();
     assert!(base_len < MAX_FRAME_HEADER_BYTES);
@@ -527,6 +578,7 @@ fn manifest_header_timelines_bottom_and_actor_set_are_strictly_checked() {
     for (pointer, value, reason) in [
         ("/timelines/main", "unknown", "timelines 与表情映射"),
         ("/timelines/waiting", "笑み", "timelines 与表情映射"),
+        ("/timelines/waiting", "跳ぶ", "timelines 与表情映射"),
         ("/idle/chocola/model", "chocola-other", "型号与表情映射"),
     ] {
         let mut bad = base_manifest.clone();

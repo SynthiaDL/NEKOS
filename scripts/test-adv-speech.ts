@@ -78,7 +78,7 @@ const { portraits } = readPortraitManifest(manifest)
 installPortraits(portraits)
 function line(body: string) {
   const rows = replayPages({turns: [{turn: 1, input: '', body, direction: [{
-    camera: 'normal', cue: 'hold', action: 'look', actors: [
+    camera: 'normal', cue: 'hold', action: 'lift', actors: [
       {id: 'shigure', x: 30, focus: false, expression: null},
       {id: 'maple', x: 70, focus: true, expression: null}
     ]

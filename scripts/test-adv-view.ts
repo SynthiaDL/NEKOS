@@ -12,6 +12,7 @@ import { syncBackgrounds, prepareIdle, prepareStage, releaseImages, renderStage,
 import { type Page, actorTracks, frameAt, readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 import { createImagePool } from '../src/cli/repl/web/frontend/adv/images.ts'
 import type { IdleStage } from '../src/cli/repl/web/frontend/adv/idle.ts'
+const noLift = {startLift: () => false, stopLift() {}, lifting: () => false}
 
 const base = 'http://localhost:3000/reader/'
 const actor = (id: string, x: number) => ({ id, src: './assets/' + id + '.png', x, focus: true, expression: null })
@@ -151,7 +152,7 @@ function fakeStage(t: TestContext) {
     pending: (src: string) => preload.upcoming.get(src) as unknown as FakeImage | undefined }
 }
 
-test('旧分镜换人发言不改变立绘外观，微跳与侧移只作用于指定角色并归位', t => {
+test('旧分镜换人发言不改变立绘外观，微跳只作用于指定角色并归位', t => {
   const { art, element } = fakeStage(t)
   const shot = (id: string, focus: boolean, cue: Page['cue']): Page => ({
     ...page(id, [{...actor('chocola', 30), focus}, {...actor('vanilla', 70), focus: !focus}]),
@@ -166,12 +167,10 @@ test('旧分镜换人发言不改变立绘外观，微跳与侧移只作用于�
   paint(a,b)(1)
   assert.deepEqual(styles(), initial)
   assert.ok(visible().every(el => !('focus' in el.dataset) && el.style.opacity === '1'))
-  for (const [action, focus, target, delta] of [
-    ['lift', true, 0, '0cqw -0.82cqh'], ['look', false, 1, '0.9cqw 0cqh']
-  ] as const) {
-    const move = paint(b,{...shot(action,focus,'cut'), action})
+  for (const target of [0, 1]) {
+    const move = paint(b,{...shot('lift',target === 0,'cut'), action:'lift'})
     move(.5)
-    assert.equal(visible()[target].style.translate, delta)
+    assert.equal(visible()[target].style.translate, '0cqw -0.82cqh')
     assert.equal(visible()[1-target].style.translate, '')
     move(1)
     assert.deepEqual(styles(), initial)
@@ -184,10 +183,10 @@ test('旧分镜换人发言不改变立绘外观，微跳与侧移只作用于�
   paint(a,crowded)(1)
   const group = styles()
   assert.ok(group.every(el => el.count === '8' && el.camera === 'group'))
-  const glance = paint(crowded,{...crowded,action:'look'})
-  glance(.5)
-  assert.equal(visible()[2].style.translate,'0.5cqw 0cqh')
-  glance(1)
+  const jump = paint(crowded,{...crowded,action:'lift'})
+  jump(.5)
+  assert.equal(visible()[2].style.translate,'0cqw -0.82cqh')
+  jump(1)
   assert.deepEqual(styles(),group)
   paint(crowded,{...a,cue:'cut', action:null})(1)
   assert.deepEqual(styles(),initial)
@@ -205,7 +204,7 @@ test('同页入场和微动作叠加，切镜直接到位，离镜人物不再�
   assert.match(visible()[0].style.translate,/^[1-9][\d.]*cqw -0\.82cqh$/)
   enter(1)
   assert.equal(visible()[0].style.translate,'')
-  const next:Page = {...page('switch',[actor('vanilla',50)]), camera:'normal',cue:'cut',action:'look'}
+  const next:Page = {...page('switch',[actor('vanilla',50)]), camera:'normal',cue:'cut',action:'lift'}
   const cut = paint(incoming,next)
   cut(.5)
   assert.deepEqual(visible().map(el=>el.dataset.actor),['vanilla'])
@@ -939,6 +938,7 @@ test('同镜两人按正文和发言进度换脸，补全、回退、重播、�
   t.mock.method(performance,'now',()=>0)
   const sent: Parameters<IdleStage['expression']>[] = []
   const animation: IdleStage = {
+    ...noLift,
     canPresent() {return true},
     actor(_id,img) {return img}, expression(...args) {sent.push(args)},
     mouth() {return true}, silence() {},
@@ -1013,7 +1013,7 @@ function speechPages() {
   const first = '巧克力：*点头*' + spokenLine
   const other = '香草：*笑*嗯。'
   const rows = replayPages({turns:[
-    {turn:1, input:'', body:[first,first,other].join('\n'), direction:[shot,{...shot,action:'look'},shot]},
+    {turn:1, input:'', body:[first,first,other].join('\n'), direction:[shot,{...shot,action:'lift'},shot]},
     {turn:2, input:'', body:first, direction:[shot]}
   ]})
   return readStory({title:'口型',pages:rows},base).pages
@@ -1033,6 +1033,7 @@ function speechReader(t: TestContext, pages = speechPages()) {
   const faces: Parameters<IdleStage['expression']>[] = []
   let syncs = 0
   const animation: IdleStage = {
+    ...noLift,
     canPresent() {return state.ready && !state.reduced},
     actor(_id,img) {return img}, expression(...args) {faces.push(args)}, prepare() {}, sync() {syncs++}, prune() {}, wake() {}, destroy() {},
     mouth(id,value) {samples.push([id,value]); return state.ready},
@@ -1055,8 +1056,130 @@ function speechReader(t: TestContext, pages = speechPages()) {
     now += ms
     callback?.(now)
   }
-  return {reader, surface, state, words, samples, faces, step, elapse(ms: number) {now += ms}, pending:()=>frame, syncs:()=>syncs}
+  return {reader, surface, animation, element, state, words, samples, faces, step, elapse(ms: number) {now += ms}, pending:()=>frame, syncs:()=>syncs}
 }
+
+test('模型微跳独立于转场时长，点按归位，重播只启动一次，回看与书签不补跳', t => {
+  const {reader, animation, element, step, state, syncs} = speechReader(t)
+  const starts: string[] = []
+  let playing = false
+  animation.startLift = id => {
+    assert(syncs() > 0 && !playing)
+    starts.push(id)
+    playing = true
+    return true
+  }
+  animation.stopLift = () => { playing = false }
+  animation.lifting = () => playing
+  reader.start(1)
+  step(200)
+  assert.equal((element.children[1] as HTMLElement).style.translate, '')
+  const mark = reader.bookmark()
+  step(300)
+  assert(!reader.bookmark().complete)
+  assert.deepEqual(starts,['vanilla'])
+  reader.advance()
+  assert(!playing && reader.bookmark().complete)
+  reader.replay()
+  assert(playing)
+  reader.replay()
+  assert(playing)
+  playing = false
+  step(950)
+  assert(reader.bookmark().complete)
+  reader.goTo(1)
+  reader.start(1, mark)
+  step(300)
+  state.reduced = true
+  reader.replay()
+  assert.deepEqual(starts,['vanilla','vanilla','vanilla'])
+  assert(!playing)
+  reader.destroy()
+})
+
+test('暂停或隐藏舞台下延迟选择微跳，恢复后走原生微跳，书签与跳过不补跳', t => {
+  const {reader, animation, element, step, state, syncs} = speechReader(t)
+  const starts: string[] = []
+  let playing = false
+  animation.startLift = id => {
+    if (state.paused) return false
+    starts.push(id)
+    playing = true
+    return true
+  }
+  animation.stopLift = () => { playing = false }
+  animation.lifting = () => playing
+
+  state.paused = true
+  reader.start(1)
+  assert.deepEqual(starts, [])
+  assert.equal((element.children[1] as HTMLElement).style.translate, '')
+  const beforeSync = syncs()
+
+  state.paused = false
+  reader.wake()
+  step(16)
+  assert(syncs() > beforeSync)
+  assert.deepEqual(starts, ['vanilla'])
+  assert(playing)
+  assert.equal((element.children[1] as HTMLElement).style.translate, '')
+
+  // A bookmark restored while paused must still suppress native and CSS lift once resumed.
+  step(184)
+  const mark = reader.bookmark()
+  state.paused = true
+  reader.start(1, mark)
+  state.paused = false
+  reader.wake()
+  step(16)
+  assert.deepEqual(starts, ['vanilla'])
+  assert(!playing)
+  assert.equal((element.children[1] as HTMLElement).style.translate, '')
+
+  // Finishing while paused must clear any deferred lift so resuming never triggers it.
+  state.paused = true
+  reader.replay()
+  reader.advance()
+  state.paused = false
+  reader.wake()
+  step(16)
+  assert.deepEqual(starts, ['vanilla'])
+  assert(!playing)
+  reader.destroy()
+})
+
+test('动态模型拒绝微跳或晚到时回退静态舞台位移，本页不补播', t => {
+  const {reader, animation, element, step, state} = speechReader(t)
+  let attempts = 0
+  let allow = false
+  animation.startLift = () => { attempts++; return allow }
+
+  // Ready model rejects lift (e.g. missing vertical channel or looping track): fall back to CSS hop once.
+  reader.start(1)
+  step(200)
+  assert.equal(attempts, 1)
+  assert.equal((element.children[1] as HTMLElement).style.translate, '0cqw -0.82cqh')
+  step(200)
+  assert.equal((element.children[1] as HTMLElement).style.translate, '')
+  assert.equal(attempts, 1)
+  assert(reader.bookmark().complete)
+
+  // Model arrives mid-jump: stay on the committed CSS hop without retrying native lift.
+  state.ready = false
+  allow = false
+  reader.replay()
+  step(100)
+  assert.equal(attempts, 2)
+  assert.notEqual((element.children[1] as HTMLElement).style.translate, '')
+  state.ready = true
+  allow = true
+  step(100)
+  assert.equal(attempts, 2)
+  assert.equal((element.children[1] as HTMLElement).style.translate, '0cqw -0.82cqh')
+  step(200)
+  assert.equal((element.children[1] as HTMLElement).style.translate, '')
+  reader.destroy()
+})
 
 function reactionPage(text: string, first: string, last: string, final = 'smile'): Page {
   const actors = [
@@ -1625,6 +1748,7 @@ test('阅读暂停与待机暂停相互独立，未传入 idlePaused 时回退�
   const attached: ((() => boolean) | undefined)[] = []
   let idleWakes = 0
   const animation: IdleStage = {
+    ...noLift,
     canPresent() {return true},
     actor(_id, img) { return img },
     mouth() {return false}, silence() {},
@@ -1753,6 +1877,7 @@ test('installPortraits 严格校验待机下界，拒绝非整数、越界或过
 test('只预热四页内第一组新角色，跳页后更新，不给已在场的人重复预热', () => {
   const seen:string[][]=[]
   const animation: IdleStage = {
+    ...noLift,
     canPresent() {return true},
     prepare(ids) { seen.push([...ids]) }, actor(_id,img) {return img},
     mouth() {return false}, silence() {},
@@ -1777,6 +1902,7 @@ test('renderStage 与 prepareStage 兼容待机图层包装，复用内层图片
   let pruneCalls = 0
 
   const mockIdle: IdleStage = {
+    ...noLift,
     canPresent() {return true},
     mouth() {return false}, silence() {},
     actor(id, img, exiting) {

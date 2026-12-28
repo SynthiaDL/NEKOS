@@ -52,7 +52,9 @@ export function framing(camera: unknown, cue: unknown, action: unknown, cast: Ca
     if (focus) targets++
   })
   requireFrame(targets === 1 || (targets === n && action === null))
-  return {camera, cue, action} as const
+  // Existing saves retain the original action for inspection. A retired
+  // reaction contributes neither movement nor a delay to the page.
+  return {camera, cue, action: action === 'look' ? null : action} as const
 }
 
 export type Framing = ReturnType<typeof framing>

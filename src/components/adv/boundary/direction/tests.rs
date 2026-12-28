@@ -159,6 +159,31 @@ fn changes_of_angle_room_and_lighting_preserve_order_and_expression() {
 }
 
 #[test]
+fn retired_look_is_only_a_stored_decision() {
+    let scene = task(&["[有人敲门。]"]);
+    let schema = schema(&scene.assets.cast);
+    assert_eq!(
+        schema["properties"]["actions"]["items"]["properties"]["op"]["enum"],
+        json!(["lift"])
+    );
+    let raw = json!({
+        "actors":[{"id":"chocola","x":50,"focus":true,"expression":null}],
+        "camera":"normal","cue":"hold","action":"look"
+    });
+    let frame: Frame = serde_json::from_value(raw.clone()).unwrap();
+    frame.check(&scene.assets.cast, &scene.viewpoint).unwrap();
+    assert_eq!(json!(frame), raw);
+    assert_eq!(DirectionFrame(&frame).action(), None);
+    assert_eq!(DirectionFrame(&frame).story_motion(), "cut");
+    let record = Record::Directed {
+        viewpoint: scene.viewpoint,
+        input_pages: 0,
+        frames: vec![frame],
+    };
+    assert!(record.summary().contains("微动作 0 次"), "{}", record.summary());
+}
+
+#[test]
 fn holding_and_reacting_preserve_blocking_and_group_motion() {
     let lines = [
         "[巧克力、香草在门边。]",
@@ -170,7 +195,6 @@ fn holding_and_reacting_preserve_blocking_and_group_motion() {
     for (actions, expected) in [
         (json!([]), Value::Null),
         (json!([{"p":2,"op":"lift","who":"巧克力"}]), json!("lift")),
-        (json!([{"p":2,"op":"look","who":"香草"}]), json!("look")),
     ] {
         let frames = decide(
             &task(&lines),
@@ -323,12 +347,12 @@ fn a_group_photo_can_cut_back_to_a_pair_without_parsing_names() {
     ];
     let frames = decide(
         &task(&lines),
-        json!({"edits":edits,"actions":[{"p":2,"op":"look","who":"香草"}],"expressions":[]}),
+        json!({"edits":edits,"actions":[{"p":2,"op":"lift","who":"香草"}],"expressions":[]}),
     )
     .unwrap();
     assert_eq!(frames[0]["actors"].as_array().unwrap().len(), 8);
     assert_eq!(frames[1]["actors"][4]["focus"], true);
-    assert_eq!(frames[1]["action"], "look");
+    assert_eq!(frames[1]["action"], "lift");
     assert_eq!(frames[2]["actors"][0]["id"], "chocola");
     assert_eq!(frames[2]["camera"], "normal");
     let mut t = task(&lines);
@@ -355,13 +379,13 @@ fn sparse_actions_do_not_survive_page_boundaries() {
             {"op":"in","p":6,"who":["时雨"]}
         ],"actions":[
             {"op":"lift","p":2,"who":"红豆"},
-            {"op":"look","p":3,"who":"椰子"}
+            {"op":"lift","p":3,"who":"椰子"}
         ],"expressions":[]}),
     )
     .unwrap();
     assert!(frames[3]["action"].is_null());
     assert_eq!(frames[1]["action"], "lift");
-    assert_eq!(frames[2]["action"], "look");
+    assert_eq!(frames[2]["action"], "lift");
     assert_eq!(frames[2]["actors"][0]["focus"], false);
     assert_eq!(frames[2]["actors"][1]["focus"], true);
     assert_eq!(frames[3]["cue"], "hold");
@@ -391,7 +415,7 @@ fn actions_target_the_final_cast_and_cannot_edit_it() {
     };
     let frames = decide_actions(json!([
         {"p":1,"op":"lift","who":"桂"},
-        {"p":2,"op":"look","who":"红豆"},
+        {"p":2,"op":"lift","who":"红豆"},
         {"p":3,"op":"lift","who":"红豆"}
     ]))
     .unwrap();
@@ -402,19 +426,20 @@ fn actions_target_the_final_cast_and_cannot_edit_it() {
     assert_eq!(frames[2]["camera"], "near");
     assert_eq!(frames[2]["action"], "lift");
     for bad in [
-        json!([{"p":0,"op":"look","who":"枫"}]),
-        json!([{"p":4,"op":"look","who":"红豆"}]),
+        json!([{"p":1,"op":"look","who":"枫"}]),
+        json!([{"p":0,"op":"lift","who":"枫"}]),
+        json!([{"p":4,"op":"lift","who":"红豆"}]),
         json!([{"p":3,"op":"lift","who":"桂"}]),
-        json!([{"p":1,"op":"look","who":"枫"},{"p":1,"op":"lift","who":"桂"}]),
-        json!([{"p":2,"op":"lift","who":"桂"},{"p":1,"op":"look","who":"枫"}]),
+        json!([{"p":1,"op":"lift","who":"枫"},{"p":1,"op":"lift","who":"桂"}]),
+        json!([{"p":2,"op":"lift","who":"桂"},{"p":1,"op":"lift","who":"枫"}]),
         json!([{"p":1,"op":"near","who":"桂"}]),
-        json!([{"p":1,"op":"look","who":["枫"]}]),
+        json!([{"p":1,"op":"lift","who":["枫"]}]),
     ] {
         assert!(matches!(decide_actions(bad), Err(DirectionError::Shot(_))));
     }
     for malformed in [
         json!({"edits":[],"expressions":[]}),
-        json!({"edits":[{"p":1,"op":"look","who":["枫"]}],"actions":[],"expressions":[]}),
+        json!({"edits":[{"p":1,"op":"lift","who":["枫"]}],"actions":[],"expressions":[]}),
     ] {
         assert!(matches!(
             decide(&scene, malformed),
@@ -1195,7 +1220,7 @@ fn protocol_canonical_output_restores_locked_edits_after_expression_repair() {
     protocol.correct(bad_expr, rejection.error).unwrap();
 
     let tampered =
-        json!({"edits":[],"actions":[{"p":1,"op":"look","who":"巧克力"}],"expressions":[]});
+        json!({"edits":[],"actions":[{"p":1,"op":"lift","who":"巧克力"}],"expressions":[]});
     assert_eq!(
         protocol.accept(&tampered).err().unwrap().scope,
         Scope::Expressions

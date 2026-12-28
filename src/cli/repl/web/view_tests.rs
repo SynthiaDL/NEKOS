@@ -385,7 +385,7 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
     }
 
     let snapshot = runtime.session_snapshot(&session.id).await.unwrap();
-    let frame_json = r#"{"eyeX":600.0,"eyeY":400.0,"scale":1.2,"timelines":{"main":"\u901a\u5e38","waiting":"\u5f85\u6a5f"},"expressions":{"neutral":"\u901a\u5e38","smile":"\u7b11\u307f","surprise":"surprise_track","sad":"sad_track"}}"#;
+    let frame_json = r#"{"eyeX":600.0,"eyeY":400.0,"scale":1.2,"timelines":{"main":"\u901a\u5e38","waiting":"\u5f85\u6a5f","lift":{"timeline":"\u8df3\u3076","fallbackHeight":6,"fallbackFrames":30}},"expressions":{"neutral":"\u901a\u5e38","smile":"\u7b11\u307f","surprise":"surprise_track","sad":"sad_track"}}"#;
     let model_bytes: Arc<[u8]> = Arc::from(b"fake-gzip-psb".as_slice());
     let driver_bytes: Arc<[u8]> = Arc::from(b"export const driver = 1;".as_slice());
 
@@ -509,6 +509,10 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
     );
     assert_eq!(parsed_frame["timelines"]["main"], "通常");
     assert_eq!(parsed_frame["timelines"]["waiting"], "待機");
+    assert_eq!(
+        parsed_frame["timelines"]["lift"],
+        json!({"timeline":"跳ぶ","fallbackHeight":6,"fallbackFrames":30})
+    );
     assert_eq!(parsed_frame["expressions"]["smile"], "笑み");
     let body = to_bytes(model_resp.into_body(), 65_536).await.unwrap();
     assert_eq!(body.as_ref(), model_bytes.as_ref());

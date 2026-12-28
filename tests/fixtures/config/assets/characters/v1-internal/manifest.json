@@ -5,6 +5,7 @@
     "overrides": {}
   },
   "expressionTracks": {
+    "lift": { "timeline": "跳ぶ", "fallbackHeight": 6, "fallbackFrames": 30 },
     "models": {
       "chocola": "chocola-test",
       "vanilla": "vanilla-test",
@@ -42,57 +43,49 @@
       "anchorY": 100,
       "crop": 800,
       "maxHeightCqw": 125,
-      "headroom": "top",
-      "glanceCqw": 1
+      "headroom": "top"
     },
     "lens1": {
       "anchorY": 100,
       "crop": 800,
       "maxHeightCqw": 125,
-      "headroom": "top",
-      "glanceCqw": 0.9
+      "headroom": "top"
     },
     "group": {
       "anchorY": 100,
       "crop": 800,
       "maxHeightCqw": 125,
-      "headroom": "top",
-      "glanceCqw": 1
+      "headroom": "top"
     },
     "lens4": {
       "anchorY": 100,
       "crop": 800,
       "maxHeightCqw": 125,
-      "headroom": "top",
-      "glanceCqw": 1
+      "headroom": "top"
     },
     "lens5": {
       "anchorY": 100,
       "crop": 800,
       "maxHeightCqw": 125,
-      "headroom": "top",
-      "glanceCqw": 1
+      "headroom": "top"
     },
     "lens6": {
       "anchorY": 100,
       "crop": 800,
       "maxHeightCqw": 125,
-      "headroom": "top",
-      "glanceCqw": 1
+      "headroom": "top"
     },
     "lens7": {
       "anchorY": 100,
       "crop": 800,
       "maxHeightCqw": 125,
-      "headroom": "top",
-      "glanceCqw": 0.5
+      "headroom": "top"
     },
     "near": {
       "anchorY": 100,
       "crop": 550,
       "maxHeightCqw": 125,
-      "headroom": "top",
-      "glanceCqw": 1
+      "headroom": "top"
     }
   },
   "layouts": [

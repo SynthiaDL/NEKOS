@@ -46,6 +46,14 @@ test('表情主轨仅对已核对的型号可用，公开清单只带语义词�
     p => Object.assign(p.expressions.overrides, { chocola: { smile: '𠮷'.repeat(129) } }),
     p => p.expressionTracks.models.chocola = 'vanilla-test',
     p => p.expressionTracks.models.chocola = 'chocola-../sample',
+    p => p.expressionTracks.lift.timeline = '笑み',
+    p => p.expressionTracks.lift.timeline = ' ',
+    p => p.expressionTracks.lift.fallbackFrames = 1,
+    p => p.expressionTracks.lift.fallbackFrames = 256,
+    p => p.expressionTracks.lift.fallbackHeight = 0,
+    p => p.expressionTracks.lift.fallbackHeight = 31,
+    p => Object.assign(p.expressionTracks.lift, {extra: 1}),
+    p => p.expressionTracks.lift = Object.assign(Object.create(p.expressionTracks.lift), {a: 1, b: 2, c: 3}),
     p => p.expressionTracks.tracks.smile = '通常_待機',
     p => p.expressionTracks.tracks.smile = '\ufeff笑み',
     p => p.expressionTracks.tracks.smile = '笑み\ufeff',
@@ -435,6 +443,7 @@ test('交付验收：仓库跟踪的 emote.json 与立绘清单一致且通过�
   assert.equal(Object.keys(validated.idle).length, 8)
   assert.ok(Object.keys(validated.ears).length > 0)
   assert.throws(() => validateEmoteSettings({...rawSettings, unknownKey: 1}, rawCast, webModels), /待机配置无效/)
+  assert.throws(() => validateEmoteSettings({...rawSettings, waiting: binding.lift.timeline}, rawCast, webModels), /等待差分与微跳主轨重复/)
 })
 
 test('导入仅接受单个同名 PSB，验证文件头、ZIP 长度、校验和与目录', () => {
@@ -571,7 +580,8 @@ test('校验待机定位映射与型号归属边界', () => {
 })
 
 test('导入前按 ASCII 转义后的 x-nekos-idle-frame 字节预算校验响应头上限', () => {
-  const timelines = { main: '通常_待機', waiting: '目パチ🐱' }
+  const lift = fixture.expressionTracks.lift
+  const timelines = { main: '通常_待機', waiting: '目パチ🐱', lift }
   const header = validateIdleFrameHeader(
     'chocola',
     { eyeX: 600, eyeY: 400, scale: 1.2 },
@@ -587,12 +597,12 @@ test('导入前按 ASCII 转义后的 x-nekos-idle-frame 字节预算校验响�
   const tracks: Record<string, string> = { neutral: '通常_待機' }
   for (let i = 0; i < 60; i++) {
     const id = 'e' + String(i).padStart(2, '0')
-    tracks[id] = 't' + String(i).padStart(2, '0') + '_' + 'a'.repeat(120)
+    tracks[id] = 't' + String(i).padStart(2, '0') + '_' + 'a'.repeat(119)
   }
   const baseHeader = validateIdleFrameHeader(
     'chocola',
     { eyeX: 600, eyeY: 400, scale: 1.2 },
-    { main: '通常_待機', waiting: 'loop' },
+    { main: '通常_待機', waiting: 'loop', lift },
     tracks,
   )
   const pad = 8192 - Buffer.byteLength(baseHeader, 'utf8')
@@ -601,7 +611,7 @@ test('导入前按 ASCII 转义后的 x-nekos-idle-frame 字节预算校验响�
   const exact = validateIdleFrameHeader(
     'chocola',
     { eyeX: 600, eyeY: 400, scale: 1.2 },
-    { main: '通常_待機', waiting: 'loop' },
+    { main: '通常_待機', waiting: 'loop', lift },
     tracks,
   )
   assert.equal(Buffer.byteLength(exact, 'utf8'), 8192)
@@ -610,7 +620,7 @@ test('导入前按 ASCII 转义后的 x-nekos-idle-frame 字节预算校验响�
     () => validateIdleFrameHeader(
       'chocola',
       { eyeX: 600, eyeY: 400, scale: 1.2 },
-      { main: '通常_待機', waiting: 'loop' },
+      { main: '通常_待機', waiting: 'loop', lift },
       tracks,
     ),
     /8193 > 8192/,

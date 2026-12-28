@@ -87,7 +87,6 @@ struct Lens {
     crop: u32,
     max_height_cqw: f64,
     headroom: String,
-    glance_cqw: f64,
 }
 
 #[derive(Deserialize, Serialize, PartialEq)]
@@ -170,7 +169,6 @@ impl Cast<Unchecked> {
                 || l.crop == 0
                 || l.anchor_y.checked_add(l.crop).is_none_or(|n| n > height)
                 || l.max_height_cqw <= 0.0
-                || l.glance_cqw <= 0.0
                 || !cast.headroom.contains_key(&l.headroom)
             {
                 return Err(bad("lenses"));

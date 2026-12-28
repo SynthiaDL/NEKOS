@@ -4,17 +4,20 @@ import test, { type TestContext } from 'node:test'
 import manifestFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with { type: 'json' }
 import { readPortraitManifest } from './adv-portraits.ts'
 import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
+import { isLift } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
 import { createIdleSession, readFrame, type DeviceFactory, type IdleFrame } from '../src/cli/repl/web/frontend/adv/idle.ts'
 import { createDevice, prepareDriver, type Device } from '../src/cli/repl/web/frontend/adv/emote.ts'
 
-const { portraits: layoutFixture } = readPortraitManifest(manifestFixture)
+const { portraits: layoutFixture, binding: layoutBinding } = readPortraitManifest(manifestFixture)
 
 const base = 'http://localhost:3000/'
+const lift = layoutBinding!.lift
+const noLift = {startLift: () => false, stopLift() {}, lifting: false}
 const validFrame: IdleFrame = {
   eyeX: 600,
   eyeY: 716,
   scale: 1.33,
-  timelines: { main: '平常', waiting: '差分用_waiting_loop' },
+  timelines: { lift, main: '平常', waiting: '差分用_waiting_loop' },
   expressions: {neutral: '平常', smile: 'joy', surprise: 'surprised', sad: 'down'}
 }
 
@@ -154,11 +157,11 @@ test('readFrame 校验命名 JSON 字段范围与时间轴名称，拒绝旧数�
     eyeX: 1200,
     eyeY: 1800,
     scale: 20,
-    timelines: { main: 'a'.repeat(128), waiting: 'b' },
+    timelines: { lift, main: 'a'.repeat(128), waiting: 'b' },
     expressions: {...validFrame.expressions, neutral: 'a'.repeat(128)}
   }
   assert.deepEqual(readFrame(JSON.stringify(edge)), edge)
-  const extended = {...validFrame, timelines: {main: '𠮷'.repeat(128), waiting: 'loop'},
+  const extended = {...validFrame, timelines: {lift, main: '𠮷'.repeat(128), waiting: 'loop'},
     expressions: {...validFrame.expressions, neutral: '𠮷'.repeat(128)}}
   assert.deepEqual(readFrame(JSON.stringify(extended)), extended)
   assert.deepEqual(
@@ -194,6 +197,17 @@ test('readFrame 校验命名 JSON 字段范围与时间轴名称，拒绝旧数�
     JSON.stringify({ ...validFrame, scale: -1 }),
     JSON.stringify({ eyeX: 600, eyeY: 716, scale: 1 }),
     JSON.stringify({ ...validFrame, timelines: null }),
+    JSON.stringify({ ...validFrame, timelines: {main:'平常', waiting:'loop'} }),
+    JSON.stringify({ ...validFrame, timelines: {...validFrame.timelines, extra: 1} }),
+    ...['joy', '平常', '差分用_waiting_loop', '', ' invalid'].map(timeline =>
+      JSON.stringify({...validFrame, timelines: {...validFrame.timelines, lift: {...lift, timeline}}})),
+    JSON.stringify({...validFrame, timelines: {...validFrame.timelines, lift: {...lift, fallbackFrames: 1}}}),
+    JSON.stringify({...validFrame, timelines: {...validFrame.timelines, lift: {...lift, fallbackFrames: 256}}}),
+    JSON.stringify({...validFrame, timelines: {...validFrame.timelines, lift: {...lift, fallbackFrames: 10.5}}}),
+    JSON.stringify({...validFrame, timelines: {...validFrame.timelines, lift: {...lift, fallbackHeight: 0}}}),
+    JSON.stringify({...validFrame, timelines: {...validFrame.timelines, lift: {...lift, fallbackHeight: 31}}}),
+    JSON.stringify({...validFrame, timelines: {...validFrame.timelines, lift: {...lift, fallbackHeight: 1.5}}}),
+    JSON.stringify({...validFrame, timelines: {...validFrame.timelines, lift: {...lift, extra: 1}}}),
     JSON.stringify({ ...validFrame, expressions: undefined }),
     JSON.stringify({ ...validFrame, expressions: {neutral: '平常'} }),
     JSON.stringify({ ...validFrame, expressions: {...validFrame.expressions, extra: 'x'} }),
@@ -203,30 +217,31 @@ test('readFrame 校验命名 JSON 字段范围与时间轴名称，拒绝旧数�
     JSON.stringify({ ...validFrame, expressions: {...validFrame.expressions, smile: validFrame.expressions.sad} }),
     JSON.stringify({ ...validFrame, expressions: {...validFrame.expressions, smile: undefined, wrong: 'a'} }),
     JSON.stringify({ ...validFrame, timelines: ['平常', 'waiting'] }),
-    JSON.stringify({ ...validFrame, timelines: { main: '平常' } }),
+    JSON.stringify({ ...validFrame, timelines: { lift, main: '平常' } }),
     JSON.stringify({ ...validFrame, timelines: { waiting: 'w' } }),
-    JSON.stringify({ ...validFrame, timelines: { main: '', waiting: 'w' } }),
-    JSON.stringify({ ...validFrame, timelines: { main: '   ', waiting: 'w' } }),
-    JSON.stringify({ ...validFrame, timelines: { main: ' 平常', waiting: 'w' } }),
-    JSON.stringify({ ...validFrame, timelines: { main: '平常 ', waiting: 'w' } }),
-    JSON.stringify({ ...validFrame, timelines: { main: '\ufeff平常', waiting: 'w' } }),
-    JSON.stringify({ ...validFrame, timelines: { main: '平常\ufeff', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { lift, main: '', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { lift, main: '   ', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { lift, main: ' 平常', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { lift, main: '平常 ', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { lift, main: '\ufeff平常', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { lift, main: '平常\ufeff', waiting: 'w' } }),
     JSON.stringify({ ...validFrame, expressions: { ...validFrame.expressions, smile: '\ufeffjoy' } }),
     JSON.stringify({ ...validFrame, expressions: { ...validFrame.expressions, smile: 'joy\ufeff' } }),
-    JSON.stringify({ ...validFrame, timelines: { main: 'a'.repeat(129), waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { lift, main: 'a'.repeat(129), waiting: 'w' } }),
     ' '.repeat(8193 - Buffer.byteLength(serialized, 'utf8')) + serialized,
-    JSON.stringify({ ...validFrame, timelines: { main: '𠮷'.repeat(129), waiting: 'w' } }),
-    JSON.stringify({ ...validFrame, timelines: { main: '\u0085', waiting: 'w' } }),
-    JSON.stringify({ ...validFrame, timelines: { main: '\ud800', waiting: 'w' } }),
-    JSON.stringify({ ...validFrame, timelines: { main: 'a\nb', waiting: 'w' } }),
-    JSON.stringify({ ...validFrame, timelines: { main: 'a\tb', waiting: 'w' } }),
-    JSON.stringify({ ...validFrame, timelines: { main: 'a\x00b', waiting: 'w' } }),
-    JSON.stringify({ ...validFrame, timelines: { main: 'a', waiting: 'b\x7fc' } }),
-    JSON.stringify({ ...validFrame, timelines: { main: 123, waiting: 'w' } })
+    JSON.stringify({ ...validFrame, timelines: { lift, main: '𠮷'.repeat(129), waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { lift, main: '\u0085', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { lift, main: '\ud800', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { lift, main: 'a\nb', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { lift, main: 'a\tb', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { lift, main: 'a\x00b', waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, timelines: { lift, main: 'a', waiting: 'b\x7fc' } }),
+    JSON.stringify({ ...validFrame, timelines: { lift, main: 123, waiting: 'w' } })
   ]
   for (const bad of invalidHeaders) {
     assert.throws(() => readFrame(bad), TypeError, String(bad))
   }
+  assert.equal(isLift(Object.assign(Object.create(lift), {a: 1, b: 2, c: 3})), false)
 })
 
 test('八人预载最多并发两份响应体，重复请求去重，解除配对取消在途并丢弃排队项', async t => {
@@ -273,7 +288,7 @@ test('触屏按后续镜头提前解压，不绘制画外角色，跨档复用�
       assert.deepEqual(bytes,validPsb())
       opened++
       loaded.resolve()
-      return {finish() {}, canTalk: false, silence() {}, draw() {draws++}}
+      return {finish() {}, ...noLift, canTalk: false, silence() {}, draw() {draws++}}
     }
   }), true)
   session.preload(['vanilla','azuki'])
@@ -318,7 +333,7 @@ test('触屏挂载合批后优先下载全部同屏及即将入镜角色，驱�
       open(bytes) {
         assert.deepEqual(bytes, validPsb())
         opened++
-        return {finish() {}, canTalk: false, silence() {}, draw() {}}
+        return {finish() {}, ...noLift, canTalk: false, silence() {}, draw() {}}
       }
     }
   }, true)
@@ -385,7 +400,7 @@ test('初始减少动态时只挂静态层，下载中暂停或失败后能重�
   })
   const session = createIdleSession(1600, () => reduced, async () => ({
     resize() {}, destroy() {},
-    open() { return { finish() {}, canTalk: false, silence() {}, draw() { draws++ } } }
+    open() { return { finish() {}, ...noLift, canTalk: false, silence() {}, draw() { draws++ } } }
   }))
   const preload = () => session.preload(['vanilla'])
   preload()
@@ -435,7 +450,7 @@ test('单次驱动初始化失败后原角色和后续角色都可正常加载�
       open(_data, frame) {
         openedFrames.push(frame)
         return {
-          finish() {}, canTalk: false, silence() {},
+          finish() {}, ...noLift, canTalk: false, silence() {},
           draw() { drawCalls++ }
         }
       }
@@ -497,7 +512,7 @@ test('createDevice 尚在途时调用 destroy，resolved 后立即释放 ready.d
     destroy() { destroyCount++ },
     open() {
       openCount++
-      return { finish() {}, canTalk: false, silence() {}, draw() {} }
+      return { finish() {}, ...noLift, canTalk: false, silence() {}, draw() {} }
     }
   })
   await flushAsync()
@@ -516,7 +531,7 @@ test('paused、document.hidden 和零宽舞台停止 rAF 空转，恢复后通�
     destroy() {},
     open() {
       return {
-        finish() {}, canTalk: false, silence() {},
+        finish() {}, ...noLift, canTalk: false, silence() {},
         draw(ms) { elapsedCalls.push(ms) }
       }
     }
@@ -605,7 +620,7 @@ test('reduced() 隐藏画布、恢复静态立绘且不空转 rAF，关闭后可
     resize() {},
     destroy() {},
     open() {
-      return { finish() {}, canTalk: false, silence() {}, draw() { draws++ } }
+      return { finish() {}, ...noLift, canTalk: false, silence() {}, draw() { draws++ } }
     }
   })
 
@@ -667,7 +682,7 @@ test('actor 仅包装授权地址、跨页复用图层、区分退场显隐并�
     open(_data, _frame, target) {
       const tag = nextActor
       return {
-        finish() {}, canTalk: false, silence() {},
+        finish() {}, ...noLift, canTalk: false, silence() {},
         draw() {
           draws.set(tag, (draws.get(tag) ?? 0) + 1)
           void target
@@ -743,7 +758,7 @@ test('两人目标独立，晚到模型只恢复当前分支，退场重入和�
     resize() {}, destroy() {},
     open() {
       const player = ++opened
-      return { finish() {}, canTalk: false, silence() {}, draw(_ms, target, restore) { draws.push([player, target, restore]) } }
+      return { finish() {}, ...noLift, canTalk: false, silence() {}, draw(_ms, target, restore) { draws.push([player, target, restore]) } }
     }
   }))
   session.preload(['vanilla', 'chocola'])
@@ -797,6 +812,109 @@ test('两人目标独立，晚到模型只恢复当前分支，退场重入和�
   session.destroy()
 })
 
+test('微跳只交给当前可见的模型，减少动态、离场和卸载会撤销播放', async t => {
+  const env = setupEnv(t)
+  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+  let reduced = false, playing = false, starts = 0, stops = 0
+  const session = createIdleSession(1600, () => reduced, async () => ({
+    resize() {}, destroy() {},
+    open() {
+      return {
+        finish() {}, canTalk: false, silence() {}, draw() {},
+        startLift() { starts++; playing = true; return true },
+        stopLift() { stops++; playing = false },
+        get lifting() { return playing }
+      }
+    }
+  }))
+  session.preload(['vanilla'])
+  const stage = session.attach(env.artEl)
+  const img = env.makeImage('vanilla') as unknown as HTMLImageElement
+  const layer = stage.actor('vanilla', img, false) as unknown as FakeElement
+  env.art.append(layer)
+  stage.sync()
+  assert(!stage.startLift('vanilla'))
+  await flushAsync()
+  assert(!stage.startLift('vanilla'))
+  env.tick(performance.now() + 100)
+  assert(!stage.lifting())
+  assert(stage.startLift('vanilla'))
+  assert(stage.lifting())
+  reduced = true
+  stage.wake()
+  assert(!stage.lifting())
+  reduced = false
+  stage.sync()
+  assert(!stage.lifting())
+  assert(stage.startLift('vanilla'))
+  layer.remove()
+  stage.prune()
+  assert(!playing)
+  env.art.append(stage.actor('vanilla', img, false) as unknown as FakeElement)
+  stage.sync()
+  assert(stage.startLift('vanilla'))
+  session.destroy()
+  assert(!playing)
+  assert.equal(starts, 3)
+  assert.equal(stops, 3)
+})
+
+test('微跳切换目标先停前一位，startLift 或 stopLift 抛错时回退静态立绘', async t => {
+  const env = setupEnv(t)
+  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+  const events: string[] = []
+  let failStart = false, failStop = false
+  let opened = 0
+  const session = createIdleSession(1600, () => false, async () => ({
+    resize() {}, destroy() {},
+    open() {
+      const id = ++opened
+      let active = false
+      return {
+        finish() { events.push(`finish:${id}`); active = false },
+        canTalk: false, silence() {}, draw() {},
+        startLift() {
+          if (failStart) throw Error('start boom')
+          events.push(`start:${id}`)
+          active = true
+          return true
+        },
+        stopLift() {
+          if (failStop) throw Error('stop boom')
+          events.push(`stop:${id}`)
+          active = false
+        },
+        get lifting() { return active }
+      }
+    }
+  }))
+  session.preload(['vanilla', 'chocola'])
+  const stage = session.attach(env.artEl)
+  const vImg = env.makeImage('vanilla') as unknown as HTMLImageElement
+  const cImg = env.makeImage('chocola') as unknown as HTMLImageElement
+  env.art.append(stage.actor('vanilla', vImg, false) as unknown as FakeElement)
+  env.art.append(stage.actor('chocola', cImg, false) as unknown as FakeElement)
+  await flushAsync()
+  env.tick(performance.now() + 100)
+  assert(stage.startLift('vanilla'))
+  assert(stage.startLift('chocola'))
+  assert.deepEqual(events, ['start:1', 'stop:1', 'start:2'])
+
+  failStop = true
+  stage.stopLift()
+  assert(!stage.lifting())
+  assert.equal((cImg as unknown as FakeElement).style.visibility, '')
+  assert.equal(events.at(-1), 'finish:2')
+
+  failStop = false
+  failStart = true
+  assert(!stage.startLift('vanilla'))
+  assert(!stage.lifting())
+  assert.equal((vImg as unknown as FakeElement).style.visibility, '')
+  assert.equal(events.at(-1), 'finish:1')
+  session.destroy()
+})
+
 test('口型只采样本页发言者，晚到、退场冻结、跨档复用与减少动态时不残留', async t => {
   const env = setupEnv(t)
   const late = Promise.withResolvers<Response>()
@@ -809,7 +927,7 @@ test('口型只采样本页发言者，晚到、退场冻结、跨档复用与�
     open() {
       const id = ++opened
       return {
-        finish() {}, canTalk: id === 2,
+        finish() {}, ...noLift, canTalk: id === 2,
         draw(_ms, _target, _restore, aperture) { draws.push([id, aperture]) },
         silence() { closed.push(id) }
       }
@@ -877,9 +995,12 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
   const updates: number[] = []
   const names = ['base_idle', 'joy', 'surprised', 'down']
   const variables = ['face_mouth', 'face_talk']
+  const vertical: number[] = []
   const differences: [number, string, string, number, number, number][] = []
   const samples: number[] = []
   let broken = false
+  let liftPlayable = true, liftLoop = false, liftTotalFrames = 31
+  let drawToTextureCalls = 0
   const memoryAttempts: number[] = []
   const canvasListeners = new Map<string, ((event: Event) => void)[]>()
 
@@ -967,7 +1088,9 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
         EmotePlayer_SetCoord() {},
         EmotePlayer_SetScale() {},
         EmotePlayer_SetColor() {},
-        EmotePlayer_SetVariable() {},
+        EmotePlayer_SetVariable(_id: number, key: string, value: number) {
+          if (key === 'move_UD') vertical.push(value)
+        },
         EmotePlayer_CountVariables() { return variables.length },
         EmotePlayer_GetVariableLabelAt(_id: number, index: number) { return variables[index] },
         EmotePlayer_SetVariableDiff(...args: [number, string, string, number, number, number]) {
@@ -977,14 +1100,16 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
         EmotePlayer_CountMainTimelines() { return names.length },
         EmotePlayer_GetMainTimelineLabelAt(_id: number, i: number) { return names[i] },
         EmotePlayer_IsTimelinePlaying(_id: number, name: string) { return playing.has(name) ? 1 : 0 },
-        EmotePlayer_IsLoopTimeline(_id: number, name: string) { return name === 'blink_loop' ? 1 : 0 },
+        EmotePlayer_IsLoopTimeline(_id: number, name: string) {
+          return name === 'blink_loop' || (name === lift.timeline && liftLoop) ? 1 : 0
+        },
         EmotePlayer_GetTimelineTotalFrameCount(_id: number, name: string) {
           assert(playing.has(name))
-          return 31
+          return name === lift.timeline ? liftTotalFrames : 31
         },
         EmotePlayer_PlayTimeline(_id: number, name: string, flags: number) {
           timelines.push([name, flags])
-          playing.add(name)
+          if (name !== lift.timeline || liftPlayable) playing.add(name)
         },
         EmotePlayer_StopTimeline(_id: number, name: string) {
           stopped.push(name)
@@ -995,7 +1120,7 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
           updates.push(frames)
           if (frames >= 31) for (const name of names) playing.delete(name)
         },
-        EmotePlayer_DrawToTexture2() {},
+        EmotePlayer_DrawToTexture2() { drawToTextureCalls++ },
         EmotePlayer_Finish() {}
       }
     },
@@ -1068,7 +1193,7 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
     eyeX: 500,
     eyeY: 600,
     scale: 1.2,
-    timelines: { main: 'base_idle', waiting: 'blink_loop' },
+    timelines: { lift, main: 'base_idle', waiting: 'blink_loop' },
     expressions: {...validFrame.expressions, neutral: 'base_idle'}
   }
   device.resize(512)
@@ -1077,7 +1202,7 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
   }, target), /表情主轨不存在/)
   names.push('blink_loop')
   assert.throws(() => device.open(validPsb(), {
-    ...customFrame, timelines: { main: 'blink_loop', waiting: 'other_loop' },
+    ...customFrame, timelines: { lift, main: 'blink_loop', waiting: 'other_loop' },
     expressions: {...customFrame.expressions, neutral: 'blink_loop'}
   }, target), /表情主轨不可用/)
   names.pop()
@@ -1132,12 +1257,86 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
   assert.deepEqual(differences.slice(7).map(args => args[3]), [2, 0])
   assert.deepEqual(updates.slice(-2), [.96, 1.98])
 
-  // webglcontextlost immediately prevents further draws
+  // A missing jump track can still move inside the player. A model without
+  // the vertical channel leaves the whole gesture to the static stage.
+  assert(!player.startLift())
+  variables.push('move_UD', 'face_talk')
+  const fallback = device.open(validPsb(), customFrame, target)
+  assert(fallback.startLift())
+  fallback.draw(250, null, false, 0)
+  assert.equal(vertical.at(-1), -lift.fallbackHeight)
+  fallback.stopLift()
+  assert(!fallback.lifting)
+  assert.equal(vertical.at(-1), 0)
+  assert(fallback.startLift())
+  fallback.draw(250, null, false, 0)
+  assert.equal(vertical.at(-1), -lift.fallbackHeight)
+  fallback.draw(250, null, false, 0)
+  assert.equal(vertical.at(-1), 0)
+  assert(!fallback.lifting)
+  assert(!playing.has(lift.timeline))
+  fallback.finish()
+
+  broken = false
+  names.push(lift.timeline)
+  const jumper = device.open(validPsb(), customFrame, target)
+  jumper.draw(0, null, true, 0)
+  // Unplayable, looping or zero-length lift timelines roll back and return false.
+  liftPlayable = false
+  assert(!jumper.startLift())
+  assert(!jumper.lifting)
+  liftPlayable = true
+  liftLoop = true
+  assert(!jumper.startLift())
+  assert(!jumper.lifting && !playing.has(lift.timeline) && stopped.at(-1) === lift.timeline && vertical.at(-1) === 0)
+  liftLoop = false
+  liftTotalFrames = 0
+  assert(!jumper.startLift())
+  assert(!jumper.lifting && !playing.has(lift.timeline) && stopped.at(-1) === lift.timeline && vertical.at(-1) === 0)
+  liftTotalFrames = 31
+
+  assert(jumper.startLift())
+  assert.deepEqual(timelines.at(-1), [lift.timeline, 1])
+  jumper.draw(250, 'smile', false, 3)
+  jumper.draw(200, 'surprise', false, 1)
+  assert(jumper.lifting)
+  assert(playing.has(lift.timeline) && playing.has('surprised') && playing.has('blink_loop'))
+  // Re-entering startLift resets an active jump even if the new attempt fails.
+  liftPlayable = false
+  assert(!jumper.startLift())
+  assert(!jumper.lifting && !playing.has(lift.timeline) && vertical.at(-1) === 0)
+  liftPlayable = true
+  assert(jumper.startLift())
+  jumper.draw(200, 'surprise', false, 1)
+  jumper.stopLift()
+  assert(!jumper.lifting)
+  assert.equal(stopped.at(-1), lift.timeline)
+  assert.equal(vertical.at(-1), 0)
+  assert.equal(samples.at(-1), 1)
+  assert(playing.has('surprised') && playing.has('blink_loop'))
+  assert(jumper.startLift())
+  jumper.draw(520, 'surprise', false, 0)
+  assert(!jumper.lifting)
+  assert(!playing.has(lift.timeline))
+  assert(playing.has('blink_loop'))
+  assert(jumper.startLift())
+
+  // webglcontextlost immediately prevents further draws and lift SDK calls
   let prevented = false
   for (const listener of canvasListeners.get('webglcontextlost') ?? []) {
     listener({ preventDefault() { prevented = true } } as unknown as Event)
   }
   assert.equal(prevented, true)
+  const drawsBeforeLoss = drawToTextureCalls
+  const stopsBeforeLoss = stopped.length
+  const timelinesBeforeLoss = timelines.length
+  assert.throws(() => jumper.stopLift(), /待机绘制失败/)
+  assert(!jumper.lifting)
+  assert.equal(drawToTextureCalls, drawsBeforeLoss)
+  assert.equal(stopped.length, stopsBeforeLoss)
+  assert(!jumper.startLift())
+  assert.equal(timelines.length, timelinesBeforeLoss)
+  jumper.finish()
   assert.throws(() => player.draw(16, 'smile', false, 0), /待机绘制失败/)
 
   player.finish()

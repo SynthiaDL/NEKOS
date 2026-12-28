@@ -25,7 +25,7 @@ export type PortraitCatalog = {
   motion: { enterCqw: number, exitCqw: number, liftCqh: number }
   pair: { chinY: number, clearancePx: number }
   headroom: Record<string, Headroom>
-  lenses: Record<string, Crop & { maxHeightCqw: number, headroom: string, glanceCqw: number }>
+  lenses: Record<string, Crop & { maxHeightCqw: number, headroom: string }>
   layouts: { positions: number[], lens: string }[]
   actors: Portrait[]
 }
@@ -70,7 +70,7 @@ export function portraitPack(pack: PortraitCatalog) {
       }
     }
     return {
-      pair, glance: lens.glanceCqw,
+      pair,
       headroom: topSpace(pack.headroom[lens.headroom]),
       maxHeightCqw, anchorY, crop
     }

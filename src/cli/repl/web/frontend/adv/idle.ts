@@ -1,5 +1,5 @@
 import { createDevice, prepareDriver, type Device, type IdleFrame, type IdleTimelines, type Player } from './emote.ts'
-import { isTimelineName, MAX_FRAME_HEADER_BYTES } from './idle-format.ts'
+import { isLift, isTimelineName, MAX_FRAME_HEADER_BYTES } from './idle-format.ts'
 import { portraits } from './portraits.ts'
 import { portraitUrl } from './direction.ts'
 import { sourceOf } from './images.ts'
@@ -42,14 +42,17 @@ export function readFrame(header: string | null): IdleFrame {
     throw new TypeError('待机定位无效')
   }
   const names = plainObject(timelines)
-  if (!Object.hasOwn(names, 'main') || !Object.hasOwn(names, 'waiting')) throw new TypeError('待机定位无效')
-  const { main, waiting } = names
+  if (Object.keys(names).length !== 3 || !Object.hasOwn(names, 'main') || !Object.hasOwn(names, 'waiting')) {
+    throw new TypeError('待机定位无效')
+  }
+  const { main, waiting, lift } = names
   if (!isTimelineName(main) || !isTimelineName(waiting)) throw new TypeError('待机定位无效')
+  if (!Object.hasOwn(names, 'lift') || !isLift(lift) || lift.timeline === waiting) throw new TypeError('微跳映射无效')
   const tracks = plainObject(frame.expressions)
   const {labels, neutral} = portraits.expressions
   const ids = Object.keys(labels)
   if (Object.keys(tracks).length !== ids.length || !Object.hasOwn(tracks, neutral) || tracks[neutral] !== main) throw new TypeError('表情映射无效')
-  const used = new Set([waiting])
+  const used = new Set([waiting, lift.timeline])
   const expressions = Object.fromEntries(ids.map(id => {
     if (!Object.hasOwn(tracks, id)) throw new TypeError('表情映射无效')
     const name = tracks[id]
@@ -57,7 +60,7 @@ export function readFrame(header: string | null): IdleFrame {
     used.add(name)
     return [id, name] as const
   }))
-  return { eyeX, eyeY, scale, timelines: { main, waiting }, expressions }
+  return { eyeX, eyeY, scale, timelines: { main, waiting, lift }, expressions }
 }
 
 export type IdleSession = ReturnType<typeof createIdleSession>
@@ -230,7 +233,37 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
     const visible = new Map<string, Appearance>()
     let raf = 0, last = 0
     let speaker: Appearance | undefined
+    let jumping: Appearance | undefined
     let aperture = 0
+
+    function stopLift() {
+      if (!jumping) return
+      const {model, image} = jumping
+      jumping = undefined
+      try { model.player?.stopLift() } catch {
+        finish(model)
+        image.style.visibility = ''
+      }
+    }
+
+    function startLift(id: string) {
+      const actor = visible.get(id)
+      if (stage !== mounted || !actor || actor.restore || !canPresent(id)) return false
+      if (jumping) stopLift()
+      try {
+        if (!actor.model.player?.startLift()) return false
+        jumping = actor
+        return true
+      } catch {
+        finish(actor.model)
+        actor.image.style.visibility = ''
+        return false
+      }
+    }
+
+    function lifting() {
+      return !!jumping?.model.player?.lifting
+    }
 
     function silence() {
       if (!speaker) return
@@ -256,6 +289,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
     }
 
     function hideReduced() {
+      stopLift()
       silence()
       for (const actor of visible.values()) {
         actor.model.canvas.hidden = true
@@ -267,6 +301,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
 
     function detach() {
       if (stage !== mounted) return
+      stopLift()
       silence()
       cancelAnimationFrame(raf)
       raf = 0
@@ -415,6 +450,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       for (const [id, actor] of visible) {
         const {layer, model, image} = actor
         if (layer.parentElement === art) continue
+        if (actor === jumping) stopLift()
         if (actor === speaker) silence()
         model.canvas.remove()
         image.style.visibility = ''
@@ -440,7 +476,8 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       draw(performance.now())
     }
 
-    const mounted = {actor, expression, canPresent, mouth, silence, prepare, sync, prune, wake, destroy: detach}
+    const mounted = {actor, expression, canPresent, mouth, silence, startLift, stopLift, lifting,
+      prepare, sync, prune, wake, destroy: detach}
     stage = mounted
     return mounted
   }

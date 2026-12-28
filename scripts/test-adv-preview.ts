@@ -10,7 +10,7 @@ import { historyPage } from '../src/cli/repl/web/frontend/boundary.ts'
 import { readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 
 function portraitFixture() {
-  const lens = { anchorY:40, crop:450, maxHeightCqw:120, headroom:'standard', glanceCqw:1.1 }
+  const lens = { anchorY:40, crop:450, maxHeightCqw:120, headroom:'standard' }
   return {
     expressions: {neutral:'still',labels:{still:'平常',cheer:'高兴'},overrides:{}},
     canvas: { width:640, height:900 },
@@ -35,7 +35,7 @@ test('取景由立绘元数据决定，双人共用较高取景和较小宽度�
   const pair = pack.shot('normal',catalog.actors)
   assert(pair)
   assert.deepEqual(pair,pack.shot('normal',catalog.actors.toReversed()))
-  assert.deepEqual([pair.anchorY,pair.crop,pair.maxHeightCqw,pair.glance],[55,410,105,1.1])
+  assert.deepEqual([pair.anchorY,pair.crop,pair.maxHeightCqw],[55,410,105])
   assert.equal(pack.shot('normal',[catalog.actors[0]])!.anchorY,40)
   const close = pack.shot('near',[catalog.actors[0]])!
   assert.deepEqual([close.anchorY,close.crop],[45,325])

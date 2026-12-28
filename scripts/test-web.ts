@@ -564,11 +564,56 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   }))
   assert.deepEqual(await sampleIdle(),frozen,label)
  }
+ async function checkLift(view:string){
+  const actor=page.locator('#adv .adv-actor[data-actor=chocola] canvas:not([hidden])')
+  await actor.waitFor({state:'visible'})
+  // Measure the top of the ink inside a stationary canvas. CSS translation
+  // alone cannot pass this test, and a second outer hop must also fail.
+  const trace=await actor.evaluateHandle((canvas:HTMLCanvasElement)=>{
+   const layer=canvas.parentElement!
+   const adv=document.getElementById('adv')!
+   const copy=document.createElement('canvas')
+   copy.width=320
+   copy.height=480
+   const ctx=copy.getContext('2d',{willReadFrequently:true})!
+   ctx.globalCompositeOperation='copy'
+   const top=()=>{
+    ctx.drawImage(canvas,0,0,copy.width,copy.height)
+    const data=ctx.getImageData(0,0,copy.width,copy.height).data
+    for(let i=3;i<data.length;i+=4)if(data[i]>=128)return Math.floor(i/4/copy.width)
+    throw Error('Empty actor')
+   }
+   adv.querySelector<HTMLButtonElement>('[data-action=replay]')!.click()
+   const start=top()
+   const sample={start,peak:start,last:start,translated:false,done:false}
+   function tick(){
+    sample.last=top()
+    sample.peak=Math.min(sample.peak,sample.last)
+    sample.translated ||= !!layer.style.translate
+    sample.done=adv.dataset.complete==='true'
+    if(!sample.done)requestAnimationFrame(tick)
+   }
+   requestAnimationFrame(tick)
+   return sample
+  })
+  let result:{start:number,peak:number,last:number,translated:boolean,done:boolean}
+  try{
+   await poll(()=>trace.evaluate(s=>s.start-s.peak>=3||s.done),'model lift')
+   await screenshot(view+'-lift')
+   await poll(()=>trace.evaluate(s=>s.done),'model settled')
+   result=await trace.jsonValue()
+  }finally{
+   await trace.dispose()
+  }
+  assert(!result.translated && result.start-result.peak>=3 && Math.abs(result.start-result.last)<=2,JSON.stringify(result))
+  await screenshot(view+'-landed')
+ }
  if(dynamic){
   await sprite.waitFor({state:'visible',timeout:15000})
   await expectMotion('idle motion')
   await screenshot('idle-vanilla')
   await page.locator('[data-speed]').selectOption('instant')
+  await checkLift('mobile')
   await page.locator('#adv [data-action=replay]').click()
   await until(c=>c.adv.dataset.complete==='true')
   // Reading pauses when the text is hidden. Sample both sides of that
@@ -635,6 +680,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await background('shop-day');
  await desktop(1440,900);
  if(dynamic){
+  await checkLift('desktop')
   const listener=page.locator('#adv .adv-actor[data-actor=chocola] canvas:not([hidden])')
   await listener.waitFor({state:'visible'})
   const sampleListener=()=>listener.evaluate((canvas:HTMLCanvasElement)=>{
@@ -989,6 +1035,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
    attach(_art:HTMLElement,paused:()=>boolean=()=>false){
     checkIdlePaused=paused;
     return {actor(_id:string,img:HTMLImageElement){return img},expression(){},mouth(){return false},silence(){},
+     startLift(){return false},stopLift(){},lifting(){return false},
      canPresent(){return false},prepare(){},sync(){},prune(){},wake(){wakes++},destroy(){}};
    }
   };

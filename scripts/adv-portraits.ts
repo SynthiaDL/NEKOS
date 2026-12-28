@@ -2,7 +2,7 @@
 // Keep the schema compiler out of the browser bundle.
 import { Ajv, type AnySchema } from 'ajv'
 import type { PortraitCatalog } from '../src/cli/repl/web/frontend/adv/portraits.ts'
-import { isTimelineName } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
+import { isLift, isTimelineName, type Lift } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
 
 function object(properties: Record<string, AnySchema>, required = Object.keys(properties)) {
   return { type: 'object', properties, required, additionalProperties: false }
@@ -18,7 +18,7 @@ const headroom = object({
   minPx: number, heightPct: number, addPx: number,
   balance: object({ heightPct: positive, widthPct: positive })
 }, ['minPx', 'heightPct', 'addPx'])
-const lens = object({ ...crop, maxHeightCqw: positive, headroom: label, glanceCqw: positive })
+const lens = object({ ...crop, maxHeightCqw: positive, headroom: label })
 const actorId = { type: 'string', pattern: '^[a-z]+$' }
 const actor = object({
   id: actorId, name: label,
@@ -121,8 +121,13 @@ export function checkPortraitCatalog(input: unknown) {
   return input
 }
 
-type ExpressionTracks = {models: Record<string, string>, tracks: Record<string, string>}
+type ExpressionTracks = {models: Record<string, string>, tracks: Record<string, string>, lift: Lift}
 const validTracks = ajv.compile<ExpressionTracks>(object({
+  lift: object({
+    timeline: {type: 'string'},
+    fallbackHeight: {type: 'integer', minimum: 1, maximum: 30},
+    fallbackFrames: {type: 'integer', minimum: 2, maximum: 255}
+  }),
   models: {type: 'object', additionalProperties: {type: 'string', maxLength: 100, pattern: '^[a-z]+(?:-[a-z0-9]+)+$'}},
   tracks: {type: 'object', additionalProperties: {type: 'string'}}
 }))
@@ -136,9 +141,10 @@ export function readPortraitManifest(input: unknown) {
   const portraits = checkPortraitCatalog(layout)
   if (expressionTracks === null) return {portraits, binding: null}
   if (!validTracks(expressionTracks)) throw Error('立绘表情映射 ' + ajv.errorsText(validTracks.errors))
-  const {models, tracks} = expressionTracks
+  const {models, tracks, lift} = expressionTracks
   const labels = Object.keys(portraits.expressions.labels)
-  if (Object.keys(models).length !== portraits.actors.length ||
+  if (!isLift(lift) || Object.values(tracks).includes(lift.timeline) ||
+      Object.keys(models).length !== portraits.actors.length ||
       portraits.actors.some(({id}) => !Object.hasOwn(models, id) || !models[id].startsWith(id + '-')) ||
       Object.keys(tracks).length !== labels.length ||
       labels.some(id => !Object.hasOwn(tracks, id) || !isTimelineName(tracks[id])) ||
