@@ -60,7 +60,7 @@ export function readStory(input: unknown, base: string) {
       requireField(typeof focus === 'boolean', 'actor.focus')
       // Original full-canvas PNG previews do not require a director.
       const expression = !directed && !('expression' in actor) ? null :
-        readExpression(actor.expression, {origin, speaker, silent, text})
+        readExpression(actor.expression, {origin, speaker, silent, text}, id)
       return { id, src: imageUrl(actor.src, base), x, focus, expression }
     })
     const shot = directed ? framing(p.camera, p.cue, p.action, actors) : undefined

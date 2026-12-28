@@ -13,6 +13,8 @@ pub(super) struct Decision {
     who: String,
     target: String,
     #[serde(deserialize_with = "Option::deserialize")]
+    eye: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
     phrase: Option<String>,
 }
 
@@ -38,6 +40,8 @@ pub(super) fn format_error(expressions: Option<&Value>, error: impl std::fmt::Di
 #[serde(deny_unknown_fields)]
 pub(super) struct Expression {
     initial: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    initial_eye: Option<String>,
     pub(super) after: Vec<Reaction>,
 }
 
@@ -53,6 +57,10 @@ impl<'a> DirectionExpression<'a> {
     pub fn initial(&self) -> &'a str {
         &self.0.initial
     }
+
+    pub fn initial_eye(&self) -> Option<&'a str> {
+        self.0.initial_eye.as_deref()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -60,6 +68,8 @@ impl<'a> DirectionExpression<'a> {
 pub(super) struct Reaction {
     phrase: String,
     target: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    eye: Option<String>,
 }
 
 // Mirror inputLine and dialogue in the Web reader. Unlike ordinary model
@@ -166,35 +176,73 @@ impl Anchors {
 }
 
 impl Expression {
-    fn end(&self) -> &str {
-        self.after
-            .last()
-            .map_or(&self.initial, |after| &after.target)
+    pub(super) fn count_eye_events(&self, prev_eye: Option<&str>) -> (usize, Option<&str>) {
+        let mut count = 0;
+        let mut current = self.initial_eye.as_deref();
+        if current.is_some() && current != prev_eye {
+            count += 1;
+        }
+        for reaction in &self.after {
+            let next = reaction.eye.as_deref();
+            if next.is_some() && next != current {
+                count += 1;
+            }
+            current = next;
+        }
+        (count, current)
     }
 
-    pub(super) fn check(&self, cast: &Cast, line: &str, input: bool) -> Result<(), &'static str> {
+    fn end(&self) -> (&str, Option<&str>) {
+        self.after.last().map_or(
+            (&self.initial, self.initial_eye.as_deref()),
+            |after| (&after.target, after.eye.as_deref()),
+        )
+    }
+
+    pub(super) fn check(
+        &self,
+        cast: &Cast,
+        actor_id: &str,
+        line: &str,
+        input: bool,
+    ) -> Result<(), &'static str> {
         let labels = &cast.expressions.labels;
         if !labels.contains_key(&self.initial) {
             return Err("未知的初始表情");
         }
+        if self
+            .initial_eye
+            .as_deref()
+            .is_some_and(|eye| !cast.expressions.actor_has_eye(actor_id, eye))
+        {
+            return Err("未知或该演员不可用的初始特殊眼型");
+        }
         let mut anchors = Anchors::default();
-        let mut current = &self.initial;
+        let mut current = (self.initial.as_str(), self.initial_eye.as_deref());
         for after in &self.after {
-            if !labels.contains_key(&after.target) || &after.target == current {
+            if after
+                .eye
+                .as_deref()
+                .is_some_and(|eye| !cast.expressions.actor_has_eye(actor_id, eye))
+            {
+                return Err("未知或该演员不可用的目标特殊眼型");
+            }
+            let next = (after.target.as_str(), after.eye.as_deref());
+            if !labels.contains_key(&after.target) || next == current {
                 return Err("未知或重复的目标表情");
             }
             anchors.push(line, input, &after.phrase)?;
-            current = &after.target;
+            current = next;
         }
         Ok(())
     }
 }
 
 impl Slot {
-    pub(super) fn end_expression<'a>(&'a self, cast: &'a Cast) -> &'a str {
+    pub(super) fn end_expression<'a>(&'a self, cast: &'a Cast) -> (&'a str, Option<&'a str>) {
         match &self.expression {
             Some(e) => e.end(),
-            None => &cast.expressions.neutral,
+            None => (&cast.expressions.neutral, None),
         }
     }
 }
@@ -232,6 +280,12 @@ impl Direction {
             if !cast.expressions.labels.contains_key(&d.target) {
                 return Err(error("目标未知"));
             }
+            if d.eye
+                .as_deref()
+                .is_some_and(|eye| !cast.expressions.actor_has_eye(&actor.id, eye))
+            {
+                return Err(error("特殊眼型对该演员不可用"));
+            }
             let sequence = indexed.entry((i, &actor.id)).or_default();
             if let Some(phrase) = &d.phrase {
                 sequence
@@ -258,29 +312,32 @@ impl Direction {
         let mut previous = &self.previous;
         for (i, frame) in frames.iter_mut().enumerate() {
             for actor in &mut frame.actors {
-                let inherited = previous
+                let (inherited_target, inherited_eye) = previous
                     .actors
                     .iter()
                     .find(|s| s.id == actor.id)
-                    .map_or(cast.expressions.neutral.as_str(), |s| {
+                    .map_or((cast.expressions.neutral.as_str(), None), |s| {
                         s.end_expression(cast)
                     });
                 let mut expression = Expression {
-                    initial: inherited.to_owned(),
+                    initial: inherited_target.to_owned(),
+                    initial_eye: inherited_eye.map(str::to_owned),
                     after: Vec::new(),
                 };
                 if let Some(sequence) = decisions.get(&(i, &actor.id)) {
                     for d in &sequence.changes {
-                        if expression.end() == d.target {
+                        if expression.end() == (d.target.as_str(), d.eye.as_deref()) {
                             continue;
                         }
                         if let Some(phrase) = &d.phrase {
                             expression.after.push(Reaction {
                                 phrase: phrase.clone(),
                                 target: d.target.clone(),
+                                eye: d.eye.clone(),
                             });
                         } else {
                             expression.initial.clone_from(&d.target);
+                            expression.initial_eye.clone_from(&d.eye);
                         }
                     }
                 }

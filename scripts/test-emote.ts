@@ -60,6 +60,17 @@ test('表情主轨仅对已核对的型号可用，公开清单只带语义词�
     p => p.expressionTracks.tracks.smile = 'a'.repeat(129),
     p => Reflect.deleteProperty(p.expressionTracks.tracks, 'sad'),
     p => Object.assign(p.expressionTracks.tracks, {unknown:'a'}),
+    p => Reflect.deleteProperty(p.expressions, 'eyes'),
+    p => Object.assign(p.expressions.eyes.labels, { unused_eye: '未使用眼型' }),
+    p => Object.assign(p.expressions.eyes.actors, { ghost: ['circle_eyes'] }),
+    p => p.expressions.eyes.actors.chocola = ['circle_eyes', 'circle_eyes'],
+    p => Object.assign(p.expressions.eyes.overrides, { vanilla: { star_eyes: '越权覆写' } }),
+    p => Object.assign(p.expressions.eyes.overrides, { vanilla: { circle_eyes: '空心圆眼' } }),
+    p => Reflect.deleteProperty(p.expressionTracks, 'eyes'),
+    p => p.expressionTracks.eyes.chocola.star_eyes = 30,
+    p => p.expressionTracks.eyes.chocola.star_eyes = 38,
+    p => Reflect.deleteProperty(p.expressionTracks.eyes.chocola, 'star_eyes'),
+    p => Object.assign(p.expressionTracks.eyes, { azuki: { circle_eyes: 30 } }),
   ]
   for (const change of invalid) {
     const data = structuredClone(fixture)
@@ -587,12 +598,14 @@ test('导入前按 ASCII 转义后的 x-nekos-idle-frame 字节预算校验响�
     { eyeX: 600, eyeY: 400, scale: 1.2 },
     timelines,
     { smile: '笑み', neutral: '通常_待機' },
+    { star_eyes: 34, circle_eyes: 30 },
   )
   assert.match(header, /^[\x20-\x7e]+$/)
   assert(header.includes('"eyeX":600.0,"eyeY":400.0,"scale":1.2'))
   assert(header.includes('\\u901a\\u5e38'))
   assert(header.includes('\\ud83d\\udc31'))
   assert(header.indexOf('"neutral"') < header.indexOf('"smile"'))
+  assert(header.includes('"eyes":{"circle_eyes":30,"star_eyes":34}'))
 
   const tracks: Record<string, string> = { neutral: '通常_待機' }
   for (let i = 0; i < 60; i++) {
@@ -604,6 +617,7 @@ test('导入前按 ASCII 转义后的 x-nekos-idle-frame 字节预算校验响�
     { eyeX: 600, eyeY: 400, scale: 1.2 },
     { main: '通常_待機', waiting: 'loop', lift },
     tracks,
+    {},
   )
   const pad = 8192 - Buffer.byteLength(baseHeader, 'utf8')
   assert(pad > 12 && pad <= 128)
@@ -613,6 +627,7 @@ test('导入前按 ASCII 转义后的 x-nekos-idle-frame 字节预算校验响�
     { eyeX: 600, eyeY: 400, scale: 1.2 },
     { main: '通常_待機', waiting: 'loop', lift },
     tracks,
+    {},
   )
   assert.equal(Buffer.byteLength(exact, 'utf8'), 8192)
   tracks.pad += 'p'
@@ -622,6 +637,7 @@ test('导入前按 ASCII 转义后的 x-nekos-idle-frame 字节预算校验响�
       { eyeX: 600, eyeY: 400, scale: 1.2 },
       { main: '通常_待機', waiting: 'loop', lift },
       tracks,
+      {},
     ),
     /8193 > 8192/,
   )

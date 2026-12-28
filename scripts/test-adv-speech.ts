@@ -107,7 +107,7 @@ test('先用原文定位别名署名的对白，再规范化估时，不受动�
 test('有听者反应时，镜外、路人和玩家署名只提供时钟，不为玩家或画外音开口', () => {
   const page = line('香草：*笑*早安。')
   const actors = page.actors.map(actor => actor.id === 'maple' ?
-    {...actor, expression: {initial: 'neutral', after: [{phrase: '早安', target: 'smile'}]}} : actor)
+    {...actor, expression: {initial: 'neutral', initial_eye: null, after: [{phrase: '早安', target: 'smile', eye: null}]}} : actor)
   for (const named of [page, line('店员：*点头*早安。'), {...page, ...inputLine('时雨: 早安。')}]) {
     assert.equal(speech(named), undefined)
     const timeline = speech({...named, actors})

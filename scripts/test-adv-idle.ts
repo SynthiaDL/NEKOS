@@ -18,7 +18,20 @@ const validFrame: IdleFrame = {
   eyeY: 716,
   scale: 1.33,
   timelines: { lift, main: '平常', waiting: '差分用_waiting_loop' },
-  expressions: {neutral: '平常', smile: 'joy', surprise: 'surprised', sad: 'down'}
+  expressions: {neutral: '平常', smile: 'joy', surprise: 'surprised', sad: 'down'},
+  eyes: { ...layoutBinding!.eyes.chocola }
+}
+
+function frameFor(actorId: string): IdleFrame {
+  return {
+    ...validFrame,
+    eyes: Object.hasOwn(layoutBinding!.eyes, actorId) ? { ...layoutBinding!.eyes[actorId] } : {}
+  }
+}
+
+function actorIdFromUrl(url: string): string {
+  const match = /\/api\/adv\/idle\/v1\/([a-z]+)\.psb/.exec(url)
+  return match ? match[1] : 'chocola'
 }
 
 installPortraits(layoutFixture)
@@ -149,32 +162,42 @@ async function flushAsync() {
   for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve))
 }
 
+function psbResponseFor(urlOrActor: string) {
+  return psbResponse(frameFor(urlOrActor.includes('/') ? actorIdFromUrl(urlOrActor) : urlOrActor))
+}
+
 test('readFrame 校验命名 JSON 字段范围与时间轴名称，拒绝旧数组和非法控制字符', () => {
   const asciiHeader = psbResponse().headers.get('x-nekos-idle-frame')
-  assert.deepEqual(readFrame(asciiHeader), validFrame)
+  assert.deepEqual(readFrame(asciiHeader, 'chocola'), validFrame)
+  assert.deepEqual(readFrame(JSON.stringify(frameFor('vanilla')), 'vanilla'), frameFor('vanilla'))
+  assert.deepEqual(readFrame(JSON.stringify(frameFor('azuki')), 'azuki'), frameFor('azuki'))
 
   const edge: IdleFrame = {
     eyeX: 1200,
     eyeY: 1800,
     scale: 20,
     timelines: { lift, main: 'a'.repeat(128), waiting: 'b' },
-    expressions: {...validFrame.expressions, neutral: 'a'.repeat(128)}
+    expressions: {...validFrame.expressions, neutral: 'a'.repeat(128)},
+    eyes: validFrame.eyes
   }
-  assert.deepEqual(readFrame(JSON.stringify(edge)), edge)
+  assert.deepEqual(readFrame(JSON.stringify(edge), 'chocola'), edge)
   const extended = {...validFrame, timelines: {lift, main: '𠮷'.repeat(128), waiting: 'loop'},
     expressions: {...validFrame.expressions, neutral: '𠮷'.repeat(128)}}
-  assert.deepEqual(readFrame(JSON.stringify(extended)), extended)
+  assert.deepEqual(readFrame(JSON.stringify(extended), 'chocola'), extended)
   assert.deepEqual(
-    readFrame(JSON.stringify({ ...validFrame, scale: 0.01 })),
+    readFrame(JSON.stringify({ ...validFrame, scale: 0.01 }), 'chocola'),
     { ...validFrame, scale: 0.01 }
   )
   const serialized = JSON.stringify(validFrame)
   const exactBudget = ' '.repeat(8192 - Buffer.byteLength(serialized, 'utf8')) + serialized
   assert.equal(Buffer.byteLength(exactBudget, 'utf8'), 8192)
-  assert.deepEqual(readFrame(exactBudget), validFrame)
+  assert.deepEqual(readFrame(exactBudget, 'chocola'), validFrame)
   const multiByteOver = JSON.stringify({ ...validFrame, pad: '汉'.repeat(3000) })
   assert(multiByteOver.length < 8192 && Buffer.byteLength(multiByteOver, 'utf8') > 8192)
-  assert.throws(() => readFrame(multiByteOver), TypeError)
+  assert.throws(() => readFrame(multiByteOver, 'chocola'), TypeError)
+  assert.throws(() => readFrame(JSON.stringify(validFrame), 'unknown'), TypeError)
+  assert.throws(() => readFrame(JSON.stringify(validFrame), 'vanilla'), TypeError)
+  assert.throws(() => readFrame(JSON.stringify(validFrame), 'azuki'), TypeError)
 
   const invalidHeaders: (string | null)[] = [
     null,
@@ -236,10 +259,16 @@ test('readFrame 校验命名 JSON 字段范围与时间轴名称，拒绝旧数�
     JSON.stringify({ ...validFrame, timelines: { lift, main: 'a\tb', waiting: 'w' } }),
     JSON.stringify({ ...validFrame, timelines: { lift, main: 'a\x00b', waiting: 'w' } }),
     JSON.stringify({ ...validFrame, timelines: { lift, main: 'a', waiting: 'b\x7fc' } }),
-    JSON.stringify({ ...validFrame, timelines: { lift, main: 123, waiting: 'w' } })
+    JSON.stringify({ ...validFrame, timelines: { lift, main: 123, waiting: 'w' } }),
+    JSON.stringify({ ...validFrame, eyes: undefined }),
+    JSON.stringify({ ...validFrame, eyes: {} }),
+    JSON.stringify({ ...validFrame, eyes: { circle_eyes: 30, star_eyes: 30 } }),
+    JSON.stringify({ ...validFrame, eyes: { circle_eyes: 30, star_eyes: 38 } }),
+    JSON.stringify({ ...validFrame, eyes: { circle_eyes: 30, star_eyes: 31 } }),
+    JSON.stringify({ ...validFrame, eyes: { circle_eyes: 30, star_eyes: 34, extra: 36 } })
   ]
   for (const bad of invalidHeaders) {
-    assert.throws(() => readFrame(bad), TypeError, String(bad))
+    assert.throws(() => readFrame(bad, 'chocola'), TypeError, String(bad))
   }
   assert.equal(isLift(Object.assign(Object.create(lift), {a: 1, b: 2, c: 3})), false)
 })
@@ -249,7 +278,7 @@ test('八人预载最多并发两份响应体，重复请求去重，解除配�
   const requests: {url: string, signal: AbortSignal, finish(): void}[] = []
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     const body = Promise.withResolvers<ArrayBuffer>()
-    const response = psbResponse()
+    const response = psbResponseFor(url)
     response.arrayBuffer = () => body.promise
     const signal = init.signal!
     signal.addEventListener('abort', () => body.reject(signal.reason), {once:true})
@@ -280,7 +309,7 @@ test('触屏按后续镜头提前解压，不绘制画外角色，跨档复用�
   let opened = 0, draws = 0
   t.mock.method(globalThis, 'fetch', async (url: string) => {
     paths.push(url)
-    return new Response(new Uint8Array(gzipSync(validPsb())), {headers:psbResponse().headers})
+    return new Response(new Uint8Array(gzipSync(validPsb())), {headers:psbResponseFor(url).headers})
   })
   const session = createIdleSession(1600, () => false, async () => ({
     resize() {}, destroy() {},
@@ -360,8 +389,8 @@ test('触屏挂载合批后优先下载全部同屏及即将入镜角色，驱�
   // her valid gzip archive and reopens on retry without a second network
   // download. Corrupt gzip for coconut discards the archive so retry fetches again.
   const inflate = t.mock.method(Response.prototype, 'arrayBuffer')
-  requests[0].finish(new Response(new Uint8Array(gzipSync(validPsb())), {headers: psbResponse().headers}))
-  requests[1].finish(new Response(new Uint8Array([1, 2, 3, 4]), {headers: psbResponse().headers}))
+  requests[0].finish(new Response(new Uint8Array(gzipSync(validPsb())), {headers: psbResponseFor(requests[0].url).headers}))
+  requests[1].finish(new Response(new Uint8Array([1, 2, 3, 4]), {headers: psbResponseFor(requests[1].url).headers}))
   // The gzip worker may take more than a fixed number of event-loop turns.
   await t.waitFor(() => assert.equal(inflate.mock.callCount(), 2))
   await Promise.allSettled(inflate.mock.calls.map(call => call.result))
@@ -377,11 +406,11 @@ test('触屏挂载合批后优先下载全部同屏及即将入镜角色，驱�
   // Complete remaining queued downloads or trigger preload retry directly.
   session.preload(['vanilla', 'coconut'])
   for (const pending of requests.slice(2)) {
-    pending.finish(new Response(new Uint8Array(gzipSync(validPsb())), {headers: psbResponse().headers}))
+    pending.finish(new Response(new Uint8Array(gzipSync(validPsb())), {headers: psbResponseFor(pending.url).headers}))
   }
   await t.waitFor(() => assert.equal(requests.filter(r => r.url.endsWith('/coconut.psb.gz')).length, 2))
   const coconutRetry = requests.filter(r => r.url.endsWith('/coconut.psb.gz'))
-  coconutRetry[1].finish(new Response(new Uint8Array(gzipSync(validPsb())), {headers: psbResponse().headers}))
+  coconutRetry[1].finish(new Response(new Uint8Array(gzipSync(validPsb())), {headers: psbResponseFor(coconutRetry[1].url).headers}))
   await t.waitFor(() => assert.equal(opened, 3))
 
   assert.equal(requests.filter(r => r.url.endsWith('/vanilla.psb.gz')).length, 1)
@@ -392,11 +421,11 @@ test('初始减少动态时只挂静态层，下载中暂停或失败后能重�
   const env = setupEnv(t)
   let reduced = true, downloads = 0, draws = 0
   const first = Promise.withResolvers<Response>()
-  t.mock.method(globalThis, 'fetch', async () => {
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
     downloads++
     if (downloads === 1) return first.promise
     if (downloads === 2) return new Response(null, {status:503})
-    return psbResponse()
+    return psbResponseFor(url)
   })
   const session = createIdleSession(1600, () => reduced, async () => ({
     resize() {}, destroy() {},
@@ -414,7 +443,7 @@ test('初始减少动态时只挂静态层，下载中暂停或失败后能重�
   reduced = false
   preload()
   reduced = true
-  first.resolve(psbResponse())
+  first.resolve(psbResponseFor('vanilla'))
   await flushAsync()
   assert.equal(draws, 0)
   reduced = false
@@ -434,7 +463,7 @@ test('初始减少动态时只挂静态层，下载中暂停或失败后能重�
 
 test('单次驱动初始化失败后原角色和后续角色都可正常加载并绘制', async t => {
   const env = setupEnv(t)
-  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+  t.mock.method(globalThis, 'fetch', async (url: string) => psbResponseFor(url))
 
   let openDeviceCalls = 0
   const openedFrames: IdleFrame[] = []
@@ -467,7 +496,7 @@ test('单次驱动初始化失败后原角色和后续角色都可正常加载�
   session.preload(['chocola', 'vanilla'])
   await flushAsync()
   assert.equal(openDeviceCalls, 2)
-  assert.deepEqual(openedFrames, [validFrame, validFrame])
+  assert.deepEqual(openedFrames, [frameFor('chocola'), frameFor('vanilla')])
 
   const stage = session.attach(env.artEl, () => false)
   const img = env.makeImage('vanilla')
@@ -484,7 +513,7 @@ test('单次驱动初始化失败后原角色和后续角色都可正常加载�
 
 test('createDevice 尚在途时调用 destroy，resolved 后立即释放 ready.destroy 且不创建播放器', async t => {
   setupEnv(t)
-  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+  t.mock.method(globalThis, 'fetch', async (url: string) => psbResponseFor(url))
 
   const deferred = Promise.withResolvers<Device>()
   let openDeviceCalls = 0
@@ -523,7 +552,7 @@ test('createDevice 尚在途时调用 destroy，resolved 后立即释放 ready.d
 
 test('paused、document.hidden 和零宽舞台停止 rAF 空转，恢复后通过 wake 重启绘制并限帧', async t => {
   const env = setupEnv(t)
-  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+  t.mock.method(globalThis, 'fetch', async (url: string) => psbResponseFor(url))
 
   const elapsedCalls: number[] = []
   const fakeOpenDevice: DeviceFactory = async () => ({
@@ -613,7 +642,7 @@ test('paused、document.hidden 和零宽舞台停止 rAF 空转，恢复后通�
 
 test('不同刷新率下每秒绘制 60 次并按实际时间推进，长停顿后不追帧', async t => {
   const env = setupEnv(t)
-  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+  t.mock.method(globalThis, 'fetch', async (url: string) => psbResponseFor(url))
   const elapsed: number[] = []
   const session = createIdleSession(1600, () => false, async () => ({
     resize() {}, destroy() {},
@@ -647,7 +676,7 @@ test('不同刷新率下每秒绘制 60 次并按实际时间推进，长停顿�
 
 test('reduced() 隐藏画布、恢复静态立绘且不空转 rAF，关闭后可恢复绘制', async t => {
   const env = setupEnv(t)
-  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+  t.mock.method(globalThis, 'fetch', async (url: string) => psbResponseFor(url))
 
   let draws = 0
   const fakeOpenDevice: DeviceFactory = async () => ({
@@ -706,7 +735,7 @@ test('reduced() 隐藏画布、恢复静态立绘且不空转 rAF，关闭后可
 
 test('actor 仅包装授权地址、跨页复用图层、区分退场显隐并在 prune 时清理离场画布', async t => {
   const env = setupEnv(t)
-  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+  t.mock.method(globalThis, 'fetch', async (url: string) => psbResponseFor(url))
 
   const draws = new Map<string, number>()
   let nextActor = ''
@@ -785,14 +814,14 @@ test('actor 仅包装授权地址、跨页复用图层、区分退场显隐并�
 test('两人目标独立，晚到模型只恢复当前分支，退场重入和回放不沿用旧画布', async t => {
   const env = setupEnv(t)
   const late = Promise.withResolvers<Response>()
-  const draws: [number, string | null, boolean][] = []
+  const draws: [number, string | null, string | null, boolean][] = []
   let opened = 0
-  t.mock.method(globalThis, 'fetch', async (url: string) => url.endsWith('vanilla.psb') ? late.promise : psbResponse())
+  t.mock.method(globalThis, 'fetch', async (url: string) => url.endsWith('vanilla.psb') ? late.promise : psbResponseFor(url))
   const session = createIdleSession(1600, () => false, async () => ({
     resize() {}, destroy() {},
     open() {
       const player = ++opened
-      return { finish() {}, ...noLift, canTalk: false, silence() {}, draw(_ms, target, restore) { draws.push([player, target, restore]) } }
+      return { finish() {}, ...noLift, canTalk: false, silence() {}, draw(_ms, target, eye, restore) { draws.push([player, target, eye, restore]) } }
     }
   }))
   session.preload(['vanilla', 'chocola'])
@@ -806,49 +835,49 @@ test('两人目标独立，晚到模型只恢复当前分支，退场重入和�
   }
   const old = session.attach(env.artEl)
   show(old, 'vanilla')
-  old.expression('vanilla', 'sad', false)
+  old.expression('vanilla', 'sad', null, false)
   old.sync()
   const stage = session.attach(env.artEl)
   show(stage, 'chocola')
   const first = show(stage, 'vanilla')
-  stage.expression('vanilla', 'neutral', false)
-  stage.expression('chocola', 'smile', false)
+  stage.expression('vanilla', 'neutral', null, false)
+  stage.expression('chocola', 'smile', 'star_eyes', false)
   stage.sync()
-  assert.deepEqual(draws, [[1, 'smile', true]])
+  assert.deepEqual(draws, [[1, 'smile', 'star_eyes', true]])
   assert(stage.canPresent('chocola'))
   assert(!stage.canPresent('vanilla'))
-  stage.expression('vanilla', 'surprise', false)
-  old.expression('vanilla', 'sad', true)
+  stage.expression('vanilla', 'surprise', 'circle_eyes', false)
+  old.expression('vanilla', 'sad', null, true)
   old.sync()
-  late.resolve(psbResponse())
+  late.resolve(psbResponseFor('vanilla'))
   await flushAsync()
   assert(!stage.canPresent('vanilla'))
   const now = performance.now()
   env.tick(now + 100)
   assert(stage.canPresent('vanilla'))
-  assert.deepEqual(draws.slice(-2), [[1, 'smile', false], [2, 'surprise', true]])
-  stage.expression('chocola', 'sad', false)
+  assert.deepEqual(draws.slice(-2), [[1, 'smile', 'star_eyes', false], [2, 'surprise', 'circle_eyes', true]])
+  stage.expression('chocola', 'sad', null, false)
   env.tick(now + 200)
-  assert.deepEqual(draws.slice(-2), [[1, 'sad', false], [2, 'surprise', false]])
+  assert.deepEqual(draws.slice(-2), [[1, 'sad', null, false], [2, 'surprise', 'circle_eyes', false]])
   first.remove()
   stage.prune()
   assert(!stage.canPresent('vanilla'))
   const next = show(stage, 'vanilla')
   assert.equal(next.children[1].hidden, true)
-  stage.expression('vanilla', 'smile', false)
+  stage.expression('vanilla', 'smile', null, false)
   stage.sync()
-  assert.deepEqual(draws.at(-1), [2, 'smile', true])
+  assert.deepEqual(draws.at(-1), [2, 'smile', null, true])
   assert.equal(next.children[1].hidden, false)
-  stage.expression('vanilla', null, true)
+  stage.expression('vanilla', null, null, true)
   stage.sync()
-  assert.deepEqual(draws.at(-1), [2, null, true])
+  assert.deepEqual(draws.at(-1), [2, null, null, true])
   assert.equal(opened, 2)
   session.destroy()
 })
 
 test('微跳只交给当前可见的模型，减少动态、离场和卸载会撤销播放', async t => {
   const env = setupEnv(t)
-  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+  t.mock.method(globalThis, 'fetch', async (url: string) => psbResponseFor(url))
   let reduced = false, playing = false, starts = 0, stops = 0
   const session = createIdleSession(1600, () => reduced, async () => ({
     resize() {}, destroy() {},
@@ -895,7 +924,7 @@ test('微跳只交给当前可见的模型，减少动态、离场和卸载会�
 
 test('微跳切换目标先停前一位，startLift 或 stopLift 抛错时回退静态立绘', async t => {
   const env = setupEnv(t)
-  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+  t.mock.method(globalThis, 'fetch', async (url: string) => psbResponseFor(url))
   const events: string[] = []
   let failStart = false, failStop = false
   let opened = 0
@@ -952,7 +981,7 @@ test('微跳切换目标先停前一位，startLift 或 stopLift 抛错时回退
 test('口型只采样本页发言者，晚到、退场冻结、跨档复用与减少动态时不残留', async t => {
   const env = setupEnv(t)
   const late = Promise.withResolvers<Response>()
-  t.mock.method(globalThis, 'fetch', async (url: string) => url.endsWith('vanilla.psb') ? late.promise : psbResponse())
+  t.mock.method(globalThis, 'fetch', async (url: string) => url.endsWith('vanilla.psb') ? late.promise : psbResponseFor(url))
   const draws: [number, number][] = []
   const closed: number[] = []
   let reduced = false, opened = 0
@@ -962,7 +991,7 @@ test('口型只采样本页发言者，晚到、退场冻结、跨档复用与�
       const id = ++opened
       return {
         finish() {}, ...noLift, canTalk: id === 2,
-        draw(_ms, _target, _restore, aperture) { draws.push([id, aperture]) },
+        draw(_ms, _target, _eye, _restore, aperture) { draws.push([id, aperture]) },
         silence() { closed.push(id) }
       }
     }
@@ -979,7 +1008,7 @@ test('口型只采样本页发言者，晚到、退场冻结、跨档复用与�
   stage.silence()
   assert.equal(stage.mouth('vanilla', 2), false) // still downloading
   stage.silence()
-  late.resolve(psbResponse())
+  late.resolve(psbResponseFor('vanilla'))
   await flushAsync()
   assert.equal(stage.mouth('vanilla', 3), false) // ready, but not yet visible
   const now = performance.now()
@@ -1028,8 +1057,10 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
   const playing = new Set<string>()
   const updates: number[] = []
   const names = ['base_idle', 'joy', 'surprised', 'down']
-  const variables = ['face_mouth', 'face_talk']
+  const variables = ['face_mouth', 'face_eye_open', 'face_talk']
   const vertical: number[] = []
+  const eyeWrites: number[] = []
+  const eyeOps: string[] = []
   const differences: [number, string, string, number, number, number][] = []
   const samples: number[] = []
   let broken = false
@@ -1124,6 +1155,10 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
         EmotePlayer_SetColor() {},
         EmotePlayer_SetVariable(_id: number, key: string, value: number) {
           if (key === 'move_UD') vertical.push(value)
+          if (key === 'face_eye_open') {
+            eyeWrites.push(value)
+            eyeOps.push('eye:' + value)
+          }
         },
         EmotePlayer_CountVariables() { return variables.length },
         EmotePlayer_GetVariableLabelAt(_id: number, index: number) { return variables[index] },
@@ -1143,10 +1178,12 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
         },
         EmotePlayer_PlayTimeline(_id: number, name: string, flags: number) {
           timelines.push([name, flags])
+          eyeOps.push('play:' + name)
           if (name !== lift.timeline || liftPlayable) playing.add(name)
         },
         EmotePlayer_StopTimeline(_id: number, name: string) {
           stopped.push(name)
+          eyeOps.push('stop:' + name)
           playing.delete(name)
         },
         EmotePlayer_Update(_id: number, frames: number) {
@@ -1228,7 +1265,8 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
     eyeY: 600,
     scale: 1.2,
     timelines: { lift, main: 'base_idle', waiting: 'blink_loop' },
-    expressions: {...validFrame.expressions, neutral: 'base_idle'}
+    expressions: {...validFrame.expressions, neutral: 'base_idle'},
+    eyes: { circle_eyes: 30, star_eyes: 34 }
   }
   device.resize(512)
   assert.throws(() => device.open(validPsb(), {
@@ -1248,45 +1286,83 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
 
   // Hot-path draw must not call gl.getError()
   const errorsBeforeDraw = getErrorCalls
-  player.draw(16, 'smile', false, 0)
-  player.draw(33, 'smile', false, 0)
+  player.draw(16, 'smile', null, false, 0)
+  player.draw(33, 'smile', null, false, 0)
   assert.equal(getErrorCalls, errorsBeforeDraw)
   assert.equal(drawImageCalls.length, 2)
   assert.deepEqual(updates, [.96, 1.98])
   // Settle a transition in flight, then hold its last pose without restarting.
-  player.draw(0, 'smile', true, 2)
+  player.draw(0, 'smile', null, true, 2)
   assert(!playing.has('joy'))
-  player.draw(33, 'smile', false, 2)
-  player.draw(0, 'surprise', true, 4)
-  player.draw(0, null, true, 0)
-  player.draw(16, 'neutral', false, 0)
+  player.draw(33, 'smile', null, false, 2)
+  player.draw(0, 'surprise', null, true, 4)
+  player.draw(0, null, null, true, 0)
+  player.draw(16, 'neutral', null, false, 0)
   assert.deepEqual(updates.slice(2), [31, 1.98, 31, 31, .96])
   assert.deepEqual(samples, [0, 0, 2, 2, 4, 0, 0])
-  player.draw(16, 'neutral', false, 3)
+  player.draw(16, 'neutral', null, false, 3)
   player.silence()
   player.silence()
   assert.deepEqual(updates.slice(7), [.96, 0])
   assert.deepEqual(differences, [0, 2, 4, 0, 3, 0].map(value => [11, 'ADV', 'face_talk', value, 0, 0]))
   target.hidden = true
-  player.draw(0, 'neutral', true, 0)
+  player.draw(0, 'neutral', null, true, 0)
   target.hidden = false
   assert.equal(differences.length, 7)
   assert.deepEqual(stopped, ['base_idle', 'joy', 'surprised'])
   assert.deepEqual(timelines, [['base_idle', 1], ['blink_loop', 3], ['joy', 1], ['surprised', 1], ['base_idle', 1]])
   assert.deepEqual([...playing], ['blink_loop'])
   for (const bad of ['unknown', 'toString', 'constructor', '__proto__']) {
-    assert.throws(() => player.draw(0, bad, false, 0), /表情目标不可用/)
+    assert.throws(() => player.draw(0, bad, null, false, 0), /表情目标不可用/)
+    assert.throws(() => player.draw(0, 'neutral', bad, false, 0), /特殊眼型目标不可用/)
   }
 
-  // Missing channels and a broken optional API only disable speech.
+  // Comic-eye overlay: snap on same base, re-pin across base change, switch slot cleanly,
+  // reset to 0 and replay base when clearing so eyes return cleanly without flashing other slots.
+  const timelinesBeforeEye = timelines.length
+  eyeWrites.length = 0
+  eyeOps.length = 0
+  player.draw(16, 'neutral', 'circle_eyes', false, 0)
+  assert.equal(timelines.length, timelinesBeforeEye)
+  assert.deepEqual(eyeWrites, [30])
+  assert.deepEqual(eyeOps, ['eye:30'])
+  player.draw(16, 'neutral', 'circle_eyes', false, 0)
+  assert.deepEqual(eyeWrites, [30])
+  assert.deepEqual(eyeOps, ['eye:30'])
+  player.draw(16, 'neutral', 'star_eyes', false, 0)
+  assert.equal(timelines.length, timelinesBeforeEye)
+  assert.deepEqual(eyeWrites, [30, 34])
+  assert.deepEqual(eyeOps, ['eye:30', 'eye:34'])
+  player.draw(16, 'smile', 'star_eyes', false, 0)
+  assert.equal(timelines.length, timelinesBeforeEye + 1)
+  assert.deepEqual(timelines.at(-1), ['joy', 1])
+  assert.deepEqual(eyeWrites, [30, 34, 34])
+  assert.deepEqual(eyeOps.slice(-3), ['stop:base_idle', 'play:joy', 'eye:34'])
+  player.draw(16, 'smile', null, false, 0)
+  assert.equal(timelines.length, timelinesBeforeEye + 2)
+  assert.deepEqual(timelines.at(-1), ['joy', 1])
+  assert.deepEqual(eyeWrites, [30, 34, 34, 0])
+  assert.deepEqual(eyeOps.slice(-3), ['stop:joy', 'eye:0', 'play:joy'])
+  player.draw(0, 'neutral', null, true, 0)
+
+  // Missing channels and a broken optional API only disable speech or comic eyes.
   variables.pop()
   const silent = device.open(validPsb(), customFrame, target)
   assert.equal(silent.canTalk, false)
-  silent.draw(16, 'sad', false, 2)
+  silent.draw(16, 'sad', null, false, 2)
   silent.finish()
-  player.draw(16, 'smile', false, 2)
+  const eyeIndex = variables.indexOf('face_eye_open')
+  variables.splice(eyeIndex, 1)
+  const noEyeWritesBefore = eyeWrites.length
+  const noEyePlayer = device.open(validPsb(), customFrame, target)
+  noEyePlayer.draw(16, 'neutral', 'circle_eyes', false, 0)
+  noEyePlayer.draw(16, 'smile', null, false, 0)
+  assert.equal(eyeWrites.length, noEyeWritesBefore)
+  noEyePlayer.finish()
+  variables.splice(eyeIndex, 0, 'face_eye_open')
+  player.draw(16, 'smile', null, false, 2)
   broken = true
-  player.draw(33, 'smile', false, 3)
+  player.draw(33, 'smile', null, false, 3)
   assert.equal(player.canTalk, false)
   assert.deepEqual(differences.slice(7).map(args => args[3]), [2, 0])
   assert.deepEqual(updates.slice(-2), [.96, 1.98])
@@ -1297,15 +1373,15 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
   variables.push('move_UD', 'face_talk')
   const fallback = device.open(validPsb(), customFrame, target)
   assert(fallback.startLift())
-  fallback.draw(250, null, false, 0)
+  fallback.draw(250, null, null, false, 0)
   assert.equal(vertical.at(-1), -lift.fallbackHeight)
   fallback.stopLift()
   assert(!fallback.lifting)
   assert.equal(vertical.at(-1), 0)
   assert(fallback.startLift())
-  fallback.draw(250, null, false, 0)
+  fallback.draw(250, null, null, false, 0)
   assert.equal(vertical.at(-1), -lift.fallbackHeight)
-  fallback.draw(250, null, false, 0)
+  fallback.draw(250, null, null, false, 0)
   assert.equal(vertical.at(-1), 0)
   assert(!fallback.lifting)
   assert(!playing.has(lift.timeline))
@@ -1314,7 +1390,7 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
   broken = false
   names.push(lift.timeline)
   const jumper = device.open(validPsb(), customFrame, target)
-  jumper.draw(0, null, true, 0)
+  jumper.draw(0, null, null, true, 0)
   // Unplayable, looping or zero-length lift timelines roll back and return false.
   liftPlayable = false
   assert(!jumper.startLift())
@@ -1331,8 +1407,8 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
 
   assert(jumper.startLift())
   assert.deepEqual(timelines.at(-1), [lift.timeline, 1])
-  jumper.draw(250, 'smile', false, 3)
-  jumper.draw(200, 'surprise', false, 1)
+  jumper.draw(250, 'smile', null, false, 3)
+  jumper.draw(200, 'surprise', null, false, 1)
   assert(jumper.lifting)
   assert(playing.has(lift.timeline) && playing.has('surprised') && playing.has('blink_loop'))
   // Re-entering startLift resets an active jump even if the new attempt fails.
@@ -1341,7 +1417,7 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
   assert(!jumper.lifting && !playing.has(lift.timeline) && vertical.at(-1) === 0)
   liftPlayable = true
   assert(jumper.startLift())
-  jumper.draw(200, 'surprise', false, 1)
+  jumper.draw(200, 'surprise', null, false, 1)
   jumper.stopLift()
   assert(!jumper.lifting)
   assert.equal(stopped.at(-1), lift.timeline)
@@ -1349,7 +1425,7 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
   assert.equal(samples.at(-1), 1)
   assert(playing.has('surprised') && playing.has('blink_loop'))
   assert(jumper.startLift())
-  jumper.draw(520, 'surprise', false, 0)
+  jumper.draw(520, 'surprise', null, false, 0)
   assert(!jumper.lifting)
   assert(!playing.has(lift.timeline))
   assert(playing.has('blink_loop'))
@@ -1371,7 +1447,7 @@ test('createDevice 内存不足回退至 512 MiB、使用帧时间轴且每帧 d
   assert(!jumper.startLift())
   assert.equal(timelines.length, timelinesBeforeLoss)
   jumper.finish()
-  assert.throws(() => player.draw(16, 'smile', false, 0), /待机绘制失败/)
+  assert.throws(() => player.draw(16, 'smile', null, false, 0), /待机绘制失败/)
 
   player.finish()
   device.destroy()

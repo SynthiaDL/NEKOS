@@ -1024,11 +1024,11 @@ fn adv_probe_results_offline_multiturn_replay_jobs_story_and_drift_rejection() {
         }),
         Some(json!({
             "actions":[], "edits": [{"p": 2, "op": "in", "who": ["巧克力"]}],
-            "expressions": [{"p": 3, "who": "巧克力", "target": "smile", "phrase": "主人"}]
+            "expressions": [{"p": 3, "who": "巧克力", "target": "smile", "eye": null, "phrase": "主人"}]
         })),
         Some(json!({
             "edits": [],"actions":[{"p": 3, "op": "lift", "who": "巧克力"}],
-            "expressions": [{"p": 3, "who": "巧克力", "target": "surprise", "phrase": "加油"}]
+            "expressions": [{"p": 3, "who": "巧克力", "target": "surprise", "eye": "circle_eyes", "phrase": "加油"}]
         })),
     );
     let full_out = dir.path().join("out-full");
@@ -1092,7 +1092,7 @@ fn adv_probe_results_offline_multiturn_replay_jobs_story_and_drift_rejection() {
     assert_eq!(pages[2]["actors"][0]["src"], "./assets/actor-chocola.png");
     assert_eq!(
         pages[5]["actors"][0]["expression"],
-        json!({"initial": "smile", "after": [{"phrase": "加油", "target": "surprise"}]})
+        json!({"initial": "smile", "initial_eye": null, "after": [{"phrase": "加油", "target": "surprise", "eye": "circle_eyes"}]})
     );
     assert!(full_out.join("assets/living-morning.png").is_file());
     assert!(full_out.join("assets/shop-day.png").is_file());
@@ -1168,7 +1168,7 @@ fn adv_probe_results_offline_multiturn_replay_jobs_story_and_drift_rejection() {
         serde_json::to_vec(&json!({
             "value": {
                 "actions":[], "edits": [{"p": 2, "op": "in", "who": ["巧克力"]}],
-                "expressions": [{"p": 3, "who": "巧克力", "target": "not_an_expression", "phrase": null}]
+                "expressions": [{"p": 3, "who": "巧克力", "target": "not_an_expression", "eye": null, "phrase": null}]
             }
         }))
         .unwrap(),

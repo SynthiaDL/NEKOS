@@ -422,7 +422,7 @@ async fn drive_protocol_handles_repairs_no_repair_budget_and_locked_edits_replay
                 Ok(ModelOutput {
                     value: json!({
                         "actions":[], "edits": [{"p": 2, "op": "cut", "who": ["巧克力"]}],
-                        "expressions": [{"p": 3, "who": "巧克力", "target": "unknown_expr", "phrase": null}]
+                        "expressions": [{"p": 3, "who": "巧克力", "target": "unknown_expr", "eye": null, "phrase": null}]
                     }),
                     usage: sample_usage(50, 10),
                     metrics: ModelMetrics::default(),
@@ -434,7 +434,7 @@ async fn drive_protocol_handles_repairs_no_repair_budget_and_locked_edits_replay
                 Ok(ModelOutput {
                     value: json!({
                         "actions":[], "edits": [],
-                        "expressions": [{"p": 3, "who": "巧克力", "target": "smile", "phrase": "主人"}]
+                        "expressions": [{"p": 3, "who": "巧克力", "target": "smile", "eye": null, "phrase": "主人"}]
                     }),
                     usage: sample_usage(60, 12),
                     metrics: ModelMetrics::default(),
@@ -549,7 +549,7 @@ fn build_story_emits_preview_compatible_pages_and_assets_for_builtin_custom_and_
         ],"actions":[{"p": 3, "op": "lift", "who": "巧克力"}
         ],
         "expressions": [
-            {"p": 3, "who": "巧克力", "target": "smile", "phrase": "主人"}
+            {"p": 3, "who": "巧克力", "target": "smile", "eye": "star_eyes", "phrase": "主人"}
         ]
     });
     let Decision::Foreground(directed) = dir_protocol.accept(&dir_value).unwrap() else {
@@ -622,7 +622,7 @@ fn build_story_emits_preview_compatible_pages_and_assets_for_builtin_custom_and_
     assert_eq!(pages[2]["motion"], "step");
     assert_eq!(
         pages[2]["actors"][0]["expression"],
-        json!({"initial": "neutral", "after": [{"phrase": "主人", "target": "smile"}]})
+        json!({"initial": "neutral", "initial_eye": null, "after": [{"phrase": "主人", "target": "smile", "eye": "star_eyes"}]})
     );
 
     assert!(bundle.assets.contains_key("living-morning.png"));

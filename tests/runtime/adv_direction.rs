@@ -432,15 +432,15 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
             json!({
                 "edits":[{"p":2,"op":"cut","who":["巧克力","香草"]}],"actions":[{"p":3,"op":"lift","who":"香草"}],
                 "expressions":[
-                    {"p":4,"who":"巧克力","target":"smile","phrase":null},
-                    {"p":4,"who":"香草","target":"sad","phrase":"饼干🍪"},
-                    {"p":4,"who":"巧克力","target":"neutral","phrase":"给香草的"},
-                    {"p":4,"who":"香草","target":"surprise","phrase":"给香草的"}
+                    {"p":4,"who":"巧克力","target":"smile","eye":null,"phrase":null},
+                    {"p":4,"who":"香草","target":"sad","eye":null,"phrase":"饼干🍪"},
+                    {"p":4,"who":"巧克力","target":"neutral","eye":null,"phrase":"给香草的"},
+                    {"p":4,"who":"香草","target":"surprise","eye":null,"phrase":"给香草的"}
                 ]
             }),
             json!({
                 "actions":[], "edits":[{"p":1,"op":"out","who":["巧克力"]}],
-                "expressions":[{"p":1,"who":"香草","target":"sad","phrase":null}]
+                "expressions":[{"p":1,"who":"香草","target":"sad","eye":null,"phrase":null}]
             }),
             json!({"actions":[], "edits":[{"p":1,"op":"near","who":["香草"]}],"expressions":[]}),
         ],
@@ -478,15 +478,15 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     assert_eq!(frames[0]["actors"], json!([]));
     assert_eq!(
         frames[2]["actors"][1],
-        json!({"id":"vanilla","x":69,"focus":true,"expression":{"initial":"neutral","after":[]}})
+        json!({"id":"vanilla","x":69,"focus":true,"expression":{"initial":"neutral","initial_eye":null,"after":[]}})
     );
     assert_eq!(frames[2]["actors"][0]["focus"], false);
     assert_eq!(
         frames[3]["actors"],
         json!([
-            {"id":"chocola","x":31,"focus":true,"expression":{"initial":"smile","after":[{"target":"neutral","phrase":"给香草的"}]}},
+            {"id":"chocola","x":31,"focus":true,"expression":{"initial":"smile","initial_eye":null,"after":[{"target":"neutral","eye":null,"phrase":"给香草的"}]}},
             {"id":"vanilla","x":69,"focus":true,"expression":{
-                "initial":"neutral","after":[{"target":"sad","phrase":"饼干🍪"},{"target":"surprise","phrase":"给香草的"}]
+                "initial":"neutral","initial_eye":null,"after":[{"target":"sad","eye":null,"phrase":"饼干🍪"},{"target":"surprise","eye":null,"phrase":"给香草的"}]
             }}
         ])
     );
@@ -503,7 +503,16 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     assert_eq!(input["previous_expressions"], json!({}));
     assert_eq!(
         input["expressions"],
-        json!({"neutral":"neutral","labels":{"neutral":"平常","smile":"微笑","surprise":"惊讶","sad":"难过"},"overrides":{}})
+        json!({
+            "neutral":"neutral",
+            "labels":{"neutral":"平常","smile":"微笑","surprise":"惊讶","sad":"难过"},
+            "overrides":{},
+            "eyes":{
+                "labels":{"circle_eyes":"空心圆眼","star_eyes":"星眼"},
+                "actors":{"巧克力":["circle_eyes","star_eyes"],"香草":["circle_eyes"]},
+                "overrides":{"香草":{"circle_eyes":"冷面空心圆眼"}}
+            }
+        })
     );
     assert_eq!(input.as_object().unwrap().len(), 10);
     assert_eq!(input["history"], json!([]));
@@ -537,7 +546,7 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     assert_eq!(frames[0]["camera"], "near");
     assert_eq!(
         frames[0]["actors"][0]["expression"],
-        json!({"initial":"surprise","after":[]})
+        json!({"initial":"surprise","initial_eye":null,"after":[]})
     );
     let stages = db
         .stages(&db.attempts(&fork.id).await.unwrap()[0].id)
@@ -548,7 +557,7 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     assert_eq!(data["previous"], json!(["巧克力", "香草"]));
     assert_eq!(
         data["previous_expressions"],
-        json!({"巧克力":"neutral","香草":"surprise"})
+        json!({"巧克力":{"target":"neutral","eye":null},"香草":{"target":"surprise","eye":null}})
     );
     assert_eq!(data["pages"], json!([[1, "香草：*问*嗯？"]]));
     assert_eq!(
@@ -582,19 +591,19 @@ async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_fac
             json!({"changes":[]}),
         ],
         vec![
-            json!({"actions":[], "edits":[cut],"expressions":[{"p":1,"who":"巧克力","target":"smile","phrase":null}]}),
+            json!({"actions":[], "edits":[cut],"expressions":[{"p":1,"who":"巧克力","target":"smile","eye":null,"phrase":null}]}),
             json!({
                 "actions":[], "edits":[near],
                 "expressions":[
-                    {"p":1,"who":"巧克力","target":"surprise","phrase":null},
-                    {"p":1,"who":"香草","target":"sad","phrase":null}
+                    {"p":1,"who":"巧克力","target":"surprise","eye":null,"phrase":null},
+                    {"p":1,"who":"香草","target":"sad","eye":null,"phrase":null}
                 ]
             }),
             // Changing to another legal shot is itself an invalid repair.
             json!({"actions":[], "edits":[cut],"expressions":[]}),
-            json!({"edits":[],"actions":[],"expressions":[{"p":1,"who":"巧克力","target":"surprise","phrase":null}]}),
+            json!({"edits":[],"actions":[],"expressions":[{"p":1,"who":"巧克力","target":"surprise","eye":null,"phrase":null}]}),
             json!({"edits":[],"actions":[{"p":1,"op":"lift","who":"巧克力"}],
-                "expressions":[{"p":1,"who":"巧克力","target":"sad","phrase":"欢迎回来"}]}),
+                "expressions":[{"p":1,"who":"巧克力","target":"sad","eye":null,"phrase":"欢迎回来"}]}),
             json!({"actions":[], "edits":[cut],"expressions":[]}),
         ],
         None,
@@ -638,7 +647,7 @@ async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_fac
     assert_eq!(frames[0]["camera"], "near");
     assert_eq!(
         frames[0]["actors"][0]["expression"],
-        json!({"initial":"surprise","after":[]})
+        json!({"initial":"surprise","initial_eye":null,"after":[]})
     );
     let moved = snapshot.adv.get(&moved.turn_id).unwrap();
     assert_eq!(moved.backgrounds().unwrap(), [Some("/adv/shop-day.png")]);
@@ -648,13 +657,13 @@ async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_fac
     assert_eq!(
         frames[0]["actors"][0]["expression"],
         json!({
-            "initial":"surprise","after":[{"phrase":"欢迎回来","target":"sad"}]
+            "initial":"surprise","initial_eye":null,"after":[{"phrase":"欢迎回来","target":"sad","eye":null}]
         })
     );
     let frames = json!(snapshot.adv.get(&switched.turn_id).unwrap().frames());
     assert_eq!(
         frames[0]["actors"][0]["expression"],
-        json!({"initial":"neutral","after":[]})
+        json!({"initial":"neutral","initial_eye":null,"after":[]})
     );
 
     let attempts = db.attempts(&id).await.unwrap();
@@ -807,7 +816,7 @@ async fn offscreen_action_repairs_only_the_direction_and_saves_the_corrected_sho
             json!({"edits":[{"p":1,"op":"cut","who":["桂"]}],"actions":[{"p":1,"op":"lift","who":"枫"}],"expressions":[]}),
             json!({
                 "actions":[], "edits":[{"p":1,"op":"cut","who":["桂"]},{"p":2,"op":"in","who":["枫"]}],
-                "expressions":[{"p":2,"who":"枫","target":"smile","phrase":null}]
+                "expressions":[{"p":2,"who":"枫","target":"smile","eye":null,"phrase":null}]
             }),
         ],
         None,
@@ -885,7 +894,7 @@ async fn direction_and_expression_repairs_share_a_finite_budget_and_never_commit
             replies.push(
                 json!({"actions":[], "edits":[{"p":1,"op":"cut","who":["巧克力"]}],"expressions":"malformed"}),
             );
-            replies.push(json!({"actions":[], "edits":[],"expressions":[{"p":1,"who":"巧克力","target":"smile","phrase":"不在原文"}]}));
+            replies.push(json!({"actions":[], "edits":[],"expressions":[{"p":1,"who":"巧克力","target":"smile","eye":null,"phrase":"不在原文"}]}));
         } else {
             replies.resize(3, replies[0].clone());
         }

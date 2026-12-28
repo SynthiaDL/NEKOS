@@ -15,6 +15,7 @@ import {withBrowser, type BrowserSession} from './browser.ts';
 import {checkWorkspaceChange} from './test-web-workspace.ts';
 
 import type {HistoryPage, Snapshot} from '../src/cli/repl/web/frontend/boundary.ts';
+import {phraseTime, plan as speechPlan} from '../src/cli/repl/web/frontend/adv/speech.ts';
 
 type Command = {input:string; id:string; version:string}
 type State = Pick<Snapshot,'version'|'active'|'last'|'readyBackgrounds'|'pendingBackgrounds'> & {
@@ -696,6 +697,8 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   })
   await page.locator('[data-speed]').selectOption('slow')
   await page.locator('#adv [data-action=replay]').click()
+  await until(()=>(document.querySelector('#adv .adv-line')?.textContent??'').includes('欢'))
+  const speechStarted=performance.now()
   await until(()=>{
    const text=document.querySelector('#adv .adv-line')?.textContent??''
    return text.includes('欢迎回来')&&!text.includes('给巧克力的')
@@ -710,6 +713,11 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   await until(c=>c.adv.dataset.complete==='true'&&document.querySelector('#adv .adv-line')?.textContent?.endsWith('给巧克力的。')===true)
   assert.equal(await listener.isVisible(),true)
   assert.deepEqual(await listener.boundingBox(),before)
+  const spokenLine='欢迎回来。先别包最小的那盒，里面的饼干是给巧克力的。'
+  const spokenStart=spokenLine.indexOf('给巧克力的')
+  const cueMs=phraseTime(speechPlan(spokenLine).spans,spokenStart,spokenStart+'给巧克力的'.length)??0
+  const remaining=Math.ceil(cueMs+600-(performance.now()-speechStarted))
+  if(remaining>0)await wait(remaining)
   await poll(async()=>{
    const {pixels}=await sampleListener()
    let changed=0
@@ -720,6 +728,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
    }
    return changed>=24
   },'expression pixel change')
+  await screenshot('expression-after')
   // Interrupt the typewriter. Only the actor clock should continue.
   await page.locator('[data-speed]').selectOption('slow')
   await page.locator('#adv [data-action=replay]').click()
@@ -1152,7 +1161,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await web.evaluate(c=>c.openPage('debug'));
  await until(c=>c.element('summary').textContent.length>8);
  await page.getByRole('button',{name:'ADV 演出',exact:true}).click();
- await until(c=>c.element('summary').textContent.includes('起图 shop-day')&&c.element('summary').textContent.includes('立绘入镜'));
+ await until(c=>c.element('summary').textContent.includes('起图 shop-day')&&c.element('summary').textContent.includes('立绘入镜')&&c.element('summary').textContent.includes('漫画眼 2 次'));
  await web.evaluate(c=>c.element('summary').scrollIntoView({block:'end'}));
  await screenshot('mobile-debug');
  await page.locator('#debug-more > summary').click();
@@ -1160,9 +1169,11 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await until(c=>c.element('raw').textContent.includes('shop-day')&&c.element('raw').textContent.includes('vanilla')&&!c.element('details').hidden);
  const finalActors = await web.evaluate(c=>JSON.parse(c.element('raw').textContent).track.direction.frames.at(-1).actors)
  assert.equal(finalActors[0].expression.initial,'closed_smile')
+ assert.equal(finalActors[0].expression.initial_eye,null)
+ assert.equal(finalActors[1].expression.initial_eye,'circle_eyes')
  assert.deepEqual(finalActors[1].expression.after,[
-  {phrase:'欢迎回来',target:'smile'},
-  {phrase:'给巧克力的',target:'surprise'}
+  {phrase:'欢迎回来',target:'smile',eye:null},
+  {phrase:'给巧克力的',target:'surprise',eye:'circle_eyes'}
  ])
  await until(c=>!c.draft.disabled);
  const original=await web.evaluate(async c=>(await c.state()).session!.id);

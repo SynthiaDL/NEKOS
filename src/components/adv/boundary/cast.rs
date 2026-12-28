@@ -5,6 +5,7 @@ pub use idle::{IdleFrame, IdleTimelines};
 use serde::Deserialize;
 const LIMIT: u64 = 12 * 1024 * 1024;
 const MAX_EXPRESSIONS: usize = 64;
+const MAX_EXPRESSION_EYES: usize = 32;
 const MAX_EXPRESSION_LABEL_CHARS: usize = 128;
 use std::{
     collections::BTreeMap,
@@ -91,10 +92,28 @@ struct Lens {
 
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub(super) struct Eyes {
+    pub(super) labels: BTreeMap<String, String>,
+    pub(super) actors: BTreeMap<String, Vec<String>>,
+    pub(super) overrides: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Expressions {
     pub(super) neutral: String,
     pub(super) labels: BTreeMap<String, String>,
     pub(super) overrides: BTreeMap<String, BTreeMap<String, String>>,
+    pub(super) eyes: Eyes,
+}
+
+impl Expressions {
+    pub(super) fn actor_has_eye(&self, actor_id: &str, eye_id: &str) -> bool {
+        self.eyes
+            .actors
+            .get(actor_id)
+            .is_some_and(|list| list.iter().any(|id| id == eye_id))
+    }
 }
 
 #[derive(Deserialize, Serialize, PartialEq)]
@@ -229,19 +248,21 @@ impl Cast<Unchecked> {
             }
         }
         let labels = &cast.expressions.labels;
+        let valid_expression_id = |id: &str| {
+            id.len() <= 64
+                && id.starts_with(|c: char| c.is_ascii_lowercase())
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        };
         let valid_expression_label = |label: &str| {
             !invalid_label(label) && label.chars().count() <= MAX_EXPRESSION_LABEL_CHARS
         };
         if labels.len() > MAX_EXPRESSIONS
             || !labels.contains_key(&cast.expressions.neutral)
-            || labels.iter().any(|(id, label)| {
-                id.len() > 64
-                    || !id.starts_with(|c: char| c.is_ascii_lowercase())
-                    || !id
-                        .bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-                    || !valid_expression_label(label)
-            })
+            || labels
+                .iter()
+                .any(|(id, label)| !valid_expression_id(id) || !valid_expression_label(label))
             || cast.expressions.overrides.iter().any(|(actor_id, entries)| {
                 !ids.contains(actor_id)
                     || entries.is_empty()
@@ -253,6 +274,41 @@ impl Cast<Unchecked> {
             })
         {
             return Err(bad("expressions"));
+        }
+        let eyes = &cast.expressions.eyes;
+        let mut used_eyes = BTreeSet::new();
+        if eyes.labels.len() > MAX_EXPRESSION_EYES
+            || eyes
+                .labels
+                .iter()
+                .any(|(id, label)| !valid_expression_id(id) || !valid_expression_label(label))
+            || eyes.actors.iter().any(|(actor_id, list)| {
+                let mut seen = BTreeSet::new();
+                !ids.contains(actor_id)
+                    || list.is_empty()
+                    || list.iter().any(|eye_id| {
+                        !eyes.labels.contains_key(eye_id)
+                            || !seen.insert(eye_id.as_str())
+                            || {
+                                used_eyes.insert(eye_id.as_str());
+                                false
+                            }
+                    })
+            })
+            || used_eyes.len() != eyes.labels.len()
+            || eyes.overrides.iter().any(|(actor_id, entries)| {
+                entries.is_empty()
+                    || eyes.actors.get(actor_id).is_none_or(|allowed| {
+                        entries.iter().any(|(eye_id, label)| {
+                            !allowed.iter().any(|id| id == eye_id)
+                                || eyes.labels.get(eye_id).is_none_or(|shared| {
+                                    shared == label || !valid_expression_label(label)
+                                })
+                        })
+                    })
+            })
+        {
+            return Err(bad("expressions.eyes"));
         }
         if let Some(binding) = &cast.expression_tracks {
             binding.check(&cast, path)?;

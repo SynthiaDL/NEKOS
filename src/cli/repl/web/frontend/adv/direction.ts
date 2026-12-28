@@ -12,30 +12,41 @@ function expressionId(id: unknown) {
   return id
 }
 
-export function readExpression(value: unknown, line: Line) {
+function eyeId(actorId: string, id: unknown) {
+  if (id === null) return null
+  requireFrame(typeof id === 'string' && portraits.actorHasEye(actorId, id))
+  return id
+}
+
+export function readExpression(value: unknown, line: Line, actorId: string) {
   if (value === null) return null
-  requireFrame(value && typeof value === 'object' && 'initial' in value && 'after' in value &&
-    Object.keys(value).length === 2)
+  requireFrame(value && typeof value === 'object' && 'initial' in value && 'initial_eye' in value && 'after' in value &&
+    Object.keys(value).length === 3)
   const initial = expressionId(value.initial)
+  const initial_eye = eyeId(actorId, value.initial_eye)
   requireFrame(Array.isArray(value.after) && value.after.length <= 2)
-  const after: { phrase: string, target: string }[] = []
-  if (!value.after.length) return { initial, after }
+  const after: { phrase: string, target: string, eye: string | null }[] = []
+  if (!value.after.length) return { initial, initial_eye, after }
   const text = reactionText(line)
   let end = 0
   for (const item of value.after as unknown[]) {
-    requireFrame(item && typeof item === 'object' && 'phrase' in item && 'target' in item &&
-      Object.keys(item).length === 2)
+    requireFrame(item && typeof item === 'object' && 'phrase' in item && 'target' in item && 'eye' in item &&
+      Object.keys(item).length === 3)
     const { phrase } = item
     const target = expressionId(item.target)
-    requireFrame(target !== (after.at(-1)?.target ?? initial))
+    const eye = eyeId(actorId, item.eye)
+    const previous = after.at(-1)
+    const prevTarget = previous ? previous.target : initial
+    const prevEye = previous ? previous.eye : initial_eye
+    requireFrame(target !== prevTarget || eye !== prevEye)
     requireFrame(typeof phrase === 'string' && phrase && phrase.trim() === phrase && !/\p{Cs}/u.test(phrase))
     // Count overlapping occurrences too. Different phrases may overlap if their ends advance.
     const at = text.indexOf(phrase)
     requireFrame(at >= 0 && at === text.lastIndexOf(phrase) && at + phrase.length > end)
     end = at + phrase.length
-    after.push({ phrase, target })
+    after.push({ phrase, target, eye })
   }
-  return { initial, after }
+  return { initial, initial_eye, after }
 }
 
 export function framing(camera: unknown, cue: unknown, action: unknown, cast: Cast) {

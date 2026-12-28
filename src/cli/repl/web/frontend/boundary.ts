@@ -111,8 +111,10 @@ function direction(input: unknown, player: string[], body: string[]) {
   return input.map((value: unknown, index) => {
     const f = record(value)
     const line = index < player.length ? inputLine(player[index]) : bodyLine(body[index - player.length])
-    const actors = list(f.actors, a => ({ id: text(a.id), x: count(a.x), focus: flag(a.focus),
-      expression: readExpression(a.expression, line) }))
+    const actors = list(f.actors, a => {
+      const id = text(a.id)
+      return { id, x: count(a.x), focus: flag(a.focus), expression: readExpression(a.expression, line, id) }
+    })
     for (const actor of actors) {
       legacy ??= actor.expression === null
       if (legacy !== (actor.expression === null)) invalid()

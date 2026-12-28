@@ -127,7 +127,13 @@ fn full_snapshot_success_and_ascii_header_json() {
             "neutral":"通常_待機","smile":"笑み","surprise":"びっくり","sad":"悲しみ"
         })
     );
+    assert_eq!(
+        decoded["eyes"],
+        json!({"circle_eyes": 30, "star_eyes": 34})
+    );
     assert!(!header.contains("chocola-test"));
+    let azuki_decoded: Value = serde_json::from_str(&lib.actors["azuki"].frame.header_json()).unwrap();
+    assert_eq!(azuki_decoded["eyes"], json!({}));
 
     // Verify max_anchor_y considers actor nearFrame and pairFrame in addition to lenses.
     let cast_dir = tempfile::tempdir().unwrap();
@@ -302,7 +308,7 @@ fn expression_directory_rejects_unknown_bindings_and_incomplete_mappings() {
     let err = Cast::<Unchecked>::read(&path).err().unwrap();
     assert!(err.to_string().contains("overrides"), "{err}");
 
-    let mut bad = original;
+    let mut bad = original.clone();
     assert!(
         bad["expressionTracks"]["tracks"]
             .as_object_mut()
@@ -313,6 +319,145 @@ fn expression_directory_rejects_unknown_bindings_and_incomplete_mappings() {
     fs::write(&path, bad.to_string()).unwrap();
     let err = Cast::<Unchecked>::read(&path).err().unwrap();
     assert!(err.to_string().contains("expressionTracks"), "{err}");
+
+    for (label, mutate, field) in [
+        (
+            "missing_expressions_eyes",
+            Box::new(|v: &mut Value| {
+                assert!(
+                    v.pointer_mut("/expressions")
+                        .unwrap()
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("eyes")
+                        .is_some()
+                );
+            }) as Box<dyn Fn(&mut Value)>,
+            "eyes",
+        ),
+        (
+            "unused_eye_label",
+            Box::new(|v: &mut Value| {
+                assert!(
+                    v.pointer_mut("/expressions/eyes/labels")
+                        .unwrap()
+                        .as_object_mut()
+                        .unwrap()
+                        .insert("unused_eye".into(), json!("未绑定眼型"))
+                        .is_none()
+                );
+            }),
+            "expressions.eyes",
+        ),
+        (
+            "unknown_eye_actor",
+            Box::new(|v: &mut Value| {
+                assert!(
+                    v.pointer_mut("/expressions/eyes/actors")
+                        .unwrap()
+                        .as_object_mut()
+                        .unwrap()
+                        .insert("ghost".into(), json!(["circle_eyes"]))
+                        .is_none()
+                );
+            }),
+            "expressions.eyes",
+        ),
+        (
+            "duplicate_actor_eye",
+            Box::new(|v: &mut Value| {
+                *v.pointer_mut("/expressions/eyes/actors/chocola").unwrap() =
+                    json!(["circle_eyes", "circle_eyes"]);
+            }),
+            "expressions.eyes",
+        ),
+        (
+            "override_unowned_eye",
+            Box::new(|v: &mut Value| {
+                assert!(
+                    v.pointer_mut("/expressions/eyes/overrides/vanilla")
+                        .unwrap()
+                        .as_object_mut()
+                        .unwrap()
+                        .insert("star_eyes".into(), json!("越权星眼"))
+                        .is_none()
+                );
+            }),
+            "expressions.eyes",
+        ),
+        (
+            "override_redundant_eye",
+            Box::new(|v: &mut Value| {
+                *v.pointer_mut("/expressions/eyes/overrides/vanilla/circle_eyes")
+                    .unwrap() = json!("空心圆眼");
+            }),
+            "expressions.eyes",
+        ),
+        (
+            "missing_track_eyes",
+            Box::new(|v: &mut Value| {
+                assert!(
+                    v.pointer_mut("/expressionTracks")
+                        .unwrap()
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("eyes")
+                        .is_some()
+                );
+            }),
+            "eyes",
+        ),
+        (
+            "duplicate_eye_slot",
+            Box::new(|v: &mut Value| {
+                *v.pointer_mut("/expressionTracks/eyes/chocola/star_eyes")
+                    .unwrap() = json!(30);
+            }),
+            "expressionTracks",
+        ),
+        (
+            "hidden_eye_slot_38",
+            Box::new(|v: &mut Value| {
+                *v.pointer_mut("/expressionTracks/eyes/chocola/star_eyes")
+                    .unwrap() = json!(38);
+            }),
+            "expressionTracks",
+        ),
+        (
+            "missing_eye_track",
+            Box::new(|v: &mut Value| {
+                assert!(
+                    v.pointer_mut("/expressionTracks/eyes/chocola")
+                        .unwrap()
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("star_eyes")
+                        .is_some()
+                );
+            }),
+            "expressionTracks",
+        ),
+        (
+            "extra_eye_track_actor",
+            Box::new(|v: &mut Value| {
+                assert!(
+                    v.pointer_mut("/expressionTracks/eyes")
+                        .unwrap()
+                        .as_object_mut()
+                        .unwrap()
+                        .insert("azuki".into(), json!({"circle_eyes": 30}))
+                        .is_none()
+                );
+            }),
+            "expressionTracks",
+        ),
+    ] {
+        let mut invalid = original.clone();
+        mutate(&mut invalid);
+        fs::write(&path, invalid.to_string()).unwrap();
+        let err = Cast::<Unchecked>::read(&path).err().unwrap();
+        assert!(err.to_string().contains(field), "{label}: {err}");
+    }
 }
 
 #[test]
@@ -354,18 +499,23 @@ fn idle_frame_header_size_limit_and_early_track_validation() {
     for i in 0..60 {
         tracks.insert(format!("e{i:02}"), format!("t{i:02}_{}", "a".repeat(119)));
     }
-    let base_len = encode_header_json(600.0, 400.0, 1.2, &timelines, &tracks).len();
+    let empty_eyes = BTreeMap::new();
+    let geometry = IdleGeometry {
+        eye_x: 600.0,
+        eye_y: 400.0,
+        scale: 1.2,
+    };
+    let base_len = encode_header_json(geometry, &timelines, &tracks, &empty_eyes).len();
     assert!(base_len < MAX_FRAME_HEADER_BYTES);
     let pad = MAX_FRAME_HEADER_BYTES - base_len;
     assert!(pad > 12 && pad <= 128);
     let manifest_path = lib_dir.path().join("manifest.json");
     tracks.insert("pad".into(), "p".repeat(pad - r#","pad":"""#.len()));
     let exact = IdleFrame::new(
-        600.0,
-        400.0,
-        1.2,
+        geometry,
         timelines.clone(),
         &tracks,
+        &empty_eyes,
         &manifest_path,
         "chocola",
     )
@@ -373,11 +523,10 @@ fn idle_frame_header_size_limit_and_early_track_validation() {
     assert_eq!(exact.header_json().len(), MAX_FRAME_HEADER_BYTES);
     tracks.get_mut("pad").unwrap().push('p');
     let err = IdleFrame::new(
-        600.0,
-        400.0,
-        1.2,
+        geometry,
         timelines,
         &tracks,
+        &empty_eyes,
         &manifest_path,
         "chocola",
     )

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(super) const KIND: &str = "nekos.adv.direction";
-pub(super) const VERSION: u32 = 4;
+pub(super) const VERSION: u32 = 5;
 pub(crate) const STAGE: &str = "adv_direction";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, strum::VariantArray, PartialEq, Eq)]
@@ -84,9 +84,10 @@ fn schema(cast: &Cast) -> Value {
             "p":{"type":"integer"},
             "who":{"type":"string"},
             "target":{"type":"string"},
+            "eye":{"type":["string","null"]},
             "phrase":{"type":["string","null"]}
         },
-        "required":["p","who","target","phrase"],
+        "required":["p","who","target","eye","phrase"],
         "additionalProperties":false
     });
     json!({
@@ -366,7 +367,7 @@ impl Record {
                         return Err("立绘表情记录不完整");
                     }
                     if let Some(e) = &slot.expression {
-                        e.check(cast, &pages[i], i < input)?;
+                        e.check(cast, &slot.id, &pages[i], i < input)?;
                     }
                 }
             }
@@ -386,10 +387,29 @@ impl Record {
                     .filter_map(|a| a.expression.as_ref())
                     .map(|e| e.after.len())
                     .sum::<usize>();
-                format!(
+                let mut eyes = 0usize;
+                let mut prev_eyes = std::collections::BTreeMap::<&str, Option<&str>>::new();
+                for frame in frames {
+                    let mut next_eyes = std::collections::BTreeMap::new();
+                    for actor in &frame.actors {
+                        if let Some(expr) = &actor.expression {
+                            let prev = prev_eyes.get(actor.id.as_str()).copied().flatten();
+                            let (events, end_eye) = expr.count_eye_events(prev);
+                            eyes += events;
+                            next_eyes.insert(actor.id.as_str(), end_eye);
+                        }
+                    }
+                    prev_eyes = next_eyes;
+                }
+                let mut text = format!(
                     "立绘入镜 {visible}/{} 页，近景 {close} 页，微动作 {actions} 次，短语触发表情 {reactions} 次",
                     frames.len()
-                )
+                );
+                if eyes > 0 {
+                    use std::fmt::Write as _;
+                    let _ = write!(text, "，漫画眼 {eyes} 次");
+                }
+                text
             }
         }
     }
@@ -584,7 +604,8 @@ impl Direction {
             .iter()
             .filter_map(|s| {
                 let actor = cast.actors.iter().find(|m| m.id == s.id)?;
-                previous_expressions.insert(&actor.name, s.end_expression(cast));
+                let (target, eye) = s.end_expression(cast);
+                previous_expressions.insert(&actor.name, json!({"target": target, "eye": eye}));
                 Some(&actor.name)
             })
             .collect::<Vec<_>>();
@@ -599,6 +620,32 @@ impl Direction {
                     .map(|entries| (actor.name.as_str(), entries))
             })
             .collect::<std::collections::BTreeMap<_, _>>();
+        let mut eye_actors = std::collections::BTreeMap::new();
+        let mut eye_used = std::collections::BTreeSet::new();
+        let mut eye_overrides = std::collections::BTreeMap::new();
+        for actor in cast
+            .actors
+            .iter()
+            .filter(|m| cast.actor(&self.viewpoint).is_none_or(|p| p.id != m.id))
+        {
+            if let Some(list) = cast.expressions.eyes.actors.get(&actor.id) {
+                eye_actors.insert(actor.name.as_str(), list);
+                for eye_id in list {
+                    eye_used.insert(eye_id.as_str());
+                }
+            }
+            if let Some(entries) = cast.expressions.eyes.overrides.get(&actor.id) {
+                eye_overrides.insert(actor.name.as_str(), entries);
+            }
+        }
+        let eye_labels = cast
+            .expressions
+            .eyes
+            .labels
+            .iter()
+            .filter(|(id, _)| eye_used.contains(id.as_str()))
+            .map(|(id, label)| (id.as_str(), label.as_str()))
+            .collect::<std::collections::BTreeMap<_, _>>();
         json!({
             "history": history.iter().map(|entry| {
                 let (input_pages,pages) = turn_pages(&entry.turn.user_input, &entry.narrative);
@@ -612,6 +659,11 @@ impl Direction {
                 "neutral": cast.expressions.neutral,
                 "labels": cast.expressions.labels,
                 "overrides": overrides,
+                "eyes": {
+                    "labels": eye_labels,
+                    "actors": eye_actors,
+                    "overrides": eye_overrides,
+                },
             },
             "speakers": self.pages.iter().enumerate().map(|(i, line)| expression::speaker(line, i < self.input_pages)).collect::<Vec<_>>(),
             "camera": self.previous.camera,

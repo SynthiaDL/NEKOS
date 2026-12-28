@@ -38,7 +38,7 @@ impl StructuredClient for Gated {
                     json!({"changes":[{"page":77,"background":"shop-day"}]})
                 } else {
                     json!({"actions":[], "edits":[{"p":1,"op":"cut","who":["巧克力"]}],
-                           "expressions":[{"p":1,"who":"香草","target":"sad","phrase":null}]})
+                           "expressions":[{"p":1,"who":"香草","target":"sad","eye":null,"phrase":null}]})
                 }));
             }
             Ok(output(if background {

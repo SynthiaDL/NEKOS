@@ -91,7 +91,7 @@ fn offline_runtime(storage: Storage) -> Orchestrator<OfflineClient, OfflineClien
 }
 
 #[tokio::test]
-async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit_apply_upgrades_to_v4()
+async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit_apply_upgrades_to_v5()
  {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("adv-direction-v2.sqlite3");
@@ -222,7 +222,7 @@ async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit
     assert!(
         error
             .to_string()
-            .contains("nekos.adv.direction: unsupported version 2 (expected 4)"),
+            .contains("nekos.adv.direction: unsupported version 2 (expected 5)"),
         "{error}"
     );
 
@@ -251,22 +251,25 @@ async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit
     let runtime = offline_runtime(storage.clone());
     let snapshot = runtime.session_snapshot(&session.id).await.unwrap();
 
-    let mut expected_v4_t1 = legacy_reaction_payload.clone();
-    expected_v4_t1["frames"][0]["action"] = serde_json::Value::Null;
-    expected_v4_t1["frames"][0]["actors"][0]["expression"]["after"] =
-        json!([{"phrase": "早安", "target": "smile"}]);
-    let mut expected_v4_t2 = legacy_null_after_payload.clone();
-    expected_v4_t2["frames"][0]["action"] = serde_json::Value::Null;
-    expected_v4_t2["frames"][0]["actors"][0]["expression"]["after"] = json!([]);
-    expected_v4_t2["frames"][0]["actors"][1]["expression"]["after"] = json!([]);
+    let mut expected_v5_t1 = legacy_reaction_payload.clone();
+    expected_v5_t1["frames"][0]["action"] = serde_json::Value::Null;
+    expected_v5_t1["frames"][0]["actors"][0]["expression"]["initial_eye"] = serde_json::Value::Null;
+    expected_v5_t1["frames"][0]["actors"][0]["expression"]["after"] =
+        json!([{"phrase": "早安", "target": "smile", "eye": null}]);
+    let mut expected_v5_t2 = legacy_null_after_payload.clone();
+    expected_v5_t2["frames"][0]["action"] = serde_json::Value::Null;
+    expected_v5_t2["frames"][0]["actors"][0]["expression"]["initial_eye"] = serde_json::Value::Null;
+    expected_v5_t2["frames"][0]["actors"][0]["expression"]["after"] = json!([]);
+    expected_v5_t2["frames"][0]["actors"][1]["expression"]["initial_eye"] = serde_json::Value::Null;
+    expected_v5_t2["frames"][0]["actors"][1]["expression"]["after"] = json!([]);
 
     assert_eq!(
         json!(snapshot.adv.get("t-1").unwrap().frames()),
-        expected_v4_t1["frames"]
+        expected_v5_t1["frames"]
     );
     assert_eq!(
         json!(snapshot.adv.get("t-2").unwrap().frames()),
-        expected_v4_t2["frames"]
+        expected_v5_t2["frames"]
     );
 
     let stored_after = storage
@@ -275,18 +278,18 @@ async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit
         .unwrap();
     assert_eq!(
         stored_after["t-1"],
-        Document::encode("nekos.adv.direction", 4, &expected_v4_t1).unwrap()
+        Document::encode("nekos.adv.direction", 5, &expected_v5_t1).unwrap()
     );
     assert_eq!(
         stored_after["t-2"],
-        Document::encode("nekos.adv.direction", 4, &expected_v4_t2).unwrap()
+        Document::encode("nekos.adv.direction", 5, &expected_v5_t2).unwrap()
     );
 
     let mut legacy_reaction_payload = legacy_reaction_payload;
     let mut legacy_null_after_payload = legacy_null_after_payload;
     legacy_reaction_payload["frames"][0]["action"] = serde_json::Value::Null;
     legacy_null_after_payload["frames"][0]["action"] = serde_json::Value::Null;
-    // Even when labeled version 4, legacy v2 `after` object/null shapes must be rejected.
+    // Even when labeled version 5, legacy v2 `after` object/null shapes must be rejected.
     let db = Connection::open(&path).unwrap();
     db.execute(
         "UPDATE commit_documents SET payload_json = ?1 WHERE turn_id = 't-1' AND kind = 'nekos.adv.direction'",
@@ -297,7 +300,7 @@ async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit
 
     db.execute(
         "UPDATE commit_documents SET payload_json = ?1 WHERE turn_id = 't-1' AND kind = 'nekos.adv.direction'",
-        params![expected_v4_t1.to_string()],
+        params![expected_v5_t1.to_string()],
     )
     .unwrap();
     db.execute(
@@ -309,7 +312,7 @@ async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit
 }
 
 #[tokio::test]
-async fn runtime_rejects_legacy_v3_adv_direction_and_upgrades_actions_to_v4() {
+async fn runtime_rejects_legacy_v3_adv_direction_and_upgrades_actions_to_v5() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("adv-direction-v3.sqlite3");
     let storage = Storage::open(&path).await.unwrap();
@@ -441,7 +444,7 @@ async fn runtime_rejects_legacy_v3_adv_direction_and_upgrades_actions_to_v4() {
     assert!(
         error
             .to_string()
-            .contains("nekos.adv.direction: unsupported version 3 (expected 4)"),
+            .contains("nekos.adv.direction: unsupported version 3 (expected 5)"),
         "{error}"
     );
     drop(runtime);
@@ -463,12 +466,18 @@ async fn runtime_rejects_legacy_v3_adv_direction_and_upgrades_actions_to_v4() {
 
     let mut expected_cut = v3_cut.clone();
     expected_cut["frames"][0]["action"] = Value::Null;
+    expected_cut["frames"][0]["actors"][0]["expression"]["initial_eye"] = Value::Null;
     let mut expected_lift = v3_lift.clone();
     expected_lift["frames"][0]["cue"] = json!("hold");
     expected_lift["frames"][0]["action"] = json!("lift");
+    expected_lift["frames"][0]["actors"][0]["expression"]["initial_eye"] = Value::Null;
+    expected_lift["frames"][0]["actors"][0]["expression"]["after"][0]["eye"] = Value::Null;
+    expected_lift["frames"][0]["actors"][1]["expression"]["initial_eye"] = Value::Null;
     let mut expected_look = v3_look.clone();
     expected_look["frames"][0]["cue"] = json!("hold");
     expected_look["frames"][0]["action"] = json!("look");
+    expected_look["frames"][0]["actors"][0]["expression"]["initial_eye"] = Value::Null;
+    expected_look["frames"][0]["actors"][1]["expression"]["initial_eye"] = Value::Null;
 
     assert_eq!(
         json!(snapshot.adv.get("t-1").unwrap().frames()),
@@ -483,11 +492,20 @@ async fn runtime_rejects_legacy_v3_adv_direction_and_upgrades_actions_to_v4() {
         expected_look["frames"]
     );
 
-    // Even when labeled version 4, missing `action` or legacy `cue: "lift"` must be rejected.
+    // Even when labeled version 5, missing `action`, missing `initial_eye` or legacy `cue: "lift"` must be rejected.
     let db = Connection::open(&path).unwrap();
     db.execute(
         "UPDATE commit_documents SET payload_json = ?1 WHERE turn_id = 't-1' AND kind = 'nekos.adv.direction'",
         params![v3_cut.to_string()],
+    )
+    .unwrap();
+    assert!(runtime.session_snapshot(&session.id).await.is_err());
+
+    let mut v4_cut = v3_cut.clone();
+    v4_cut["frames"][0]["action"] = Value::Null;
+    db.execute(
+        "UPDATE commit_documents SET payload_json = ?1 WHERE turn_id = 't-1' AND kind = 'nekos.adv.direction'",
+        params![v4_cut.to_string()],
     )
     .unwrap();
     assert!(runtime.session_snapshot(&session.id).await.is_err());
@@ -506,4 +524,124 @@ async fn runtime_rejects_legacy_v3_adv_direction_and_upgrades_actions_to_v4() {
     )
     .unwrap();
     assert!(runtime.session_snapshot(&session.id).await.is_err());
+}
+
+#[tokio::test]
+async fn runtime_rejects_legacy_v4_adv_direction_and_upgrades_eyes_to_v5() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("adv-direction-v4.sqlite3");
+    let storage = Storage::open(&path).await.unwrap();
+    let scene = SceneFile::new(
+        2,
+        "la-soleil-friday".into(),
+        "测试场景".into(),
+        "2026-10-01T08:00:00Z".into(),
+        "开场前情".into(),
+    )
+    .check()
+    .unwrap();
+    let session = create_session_from_scene(&storage, &scene, "嘉祥")
+        .await
+        .unwrap();
+
+    let background = Document::encode(
+        "nekos.adv.backgrounds",
+        1,
+        &json!({
+            "status": "selected",
+            "start": "living-morning",
+            "input_pages": 0,
+            "pages": 1,
+            "changes": []
+        }),
+    )
+    .unwrap();
+
+    let v4_payload = json!({
+        "status": "directed",
+        "viewpoint": "嘉祥",
+        "input_pages": 0,
+        "frames": [{
+            "camera": "normal",
+            "cue": "cut",
+            "action": null,
+            "actors": [{
+                "id": "chocola",
+                "x": 50,
+                "focus": true,
+                "expression": {
+                    "initial": "neutral",
+                    "after": [{"phrase": "早安", "target": "smile"}]
+                }
+            }]
+        }]
+    });
+    storage
+        .commit_batch(CommitBatch {
+            expected: storage.boundary(&session.id).await.unwrap(),
+            turn_id: "t-1".into(),
+            request_id: "req-1".into(),
+            attempt_id: "att-1".into(),
+            turn_sequence: 1,
+            user_input: String::new(),
+            end_time: "2026-10-01T08:01:00Z".into(),
+            usage: vec![],
+            documents: vec![
+                Document::encode(
+                    "nekos.narrative",
+                    2,
+                    &json!({"elapsed_minutes": 1, "narrative": "巧克力：*笑*早安，嘉祥！"}),
+                )
+                .unwrap(),
+                background,
+                Document::encode("nekos.adv.direction", 4, &v4_payload).unwrap(),
+            ],
+        })
+        .await
+        .unwrap();
+
+    let runtime = offline_runtime(storage.clone());
+    let Err(error) = runtime.session_snapshot(&session.id).await else {
+        panic!("runtime accepted legacy v4 nekos.adv.direction without explicit migration");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("nekos.adv.direction: unsupported version 4 (expected 5)"),
+        "{error}"
+    );
+    drop(runtime);
+    drop(storage);
+
+    let before_audit = nekos_storage_migrate::audit(&path).unwrap();
+    assert!(before_audit.issues.is_empty(), "{before_audit:?}");
+    assert_eq!(before_audit.legacy_records, 1);
+
+    nekos_storage_migrate::apply(&path).unwrap();
+
+    let after_audit = nekos_storage_migrate::audit(&path).unwrap();
+    assert!(after_audit.issues.is_empty(), "{after_audit:?}");
+    assert_eq!(after_audit.legacy_records, 0);
+
+    let storage = Storage::open(&path).await.unwrap();
+    let runtime = offline_runtime(storage.clone());
+    let snapshot = runtime.session_snapshot(&session.id).await.unwrap();
+    assert_eq!(
+        json!(snapshot.adv.get("t-1").unwrap().frames()),
+        json!([{
+            "camera": "normal",
+            "cue": "cut",
+            "action": null,
+            "actors": [{
+                "id": "chocola",
+                "x": 50,
+                "focus": true,
+                "expression": {
+                    "initial": "neutral",
+                    "initial_eye": null,
+                    "after": [{"phrase": "早安", "target": "smile", "eye": null}]
+                }
+            }]
+        }])
+    );
 }

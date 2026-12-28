@@ -116,13 +116,18 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
             }}}
         ]}]
     });
-    let mut current = legacy.clone();
-    current["frames"][0]["actors"][0]["expression"]["after"] = json!([]);
-    current["frames"][0]["actors"][1]["expression"]["after"] =
+    let mut v4 = legacy.clone();
+    v4["frames"][0]["actors"][0]["expression"]["after"] = json!([]);
+    v4["frames"][0]["actors"][1]["expression"]["after"] =
         json!([{"phrase":"给你的","target":"surprise_2"}]);
-    let old = current.clone();
-    current["frames"][0]["action"] = Value::Null;
-    assert_eq!(inspect(3, &old).unwrap(), (4, current.to_string(), false));
+    let old = v4.clone();
+    v4["frames"][0]["action"] = Value::Null;
+    let mut current = v4.clone();
+    current["frames"][0]["actors"][0]["expression"]["initial_eye"] = Value::Null;
+    current["frames"][0]["actors"][1]["expression"]["initial_eye"] = Value::Null;
+    current["frames"][0]["actors"][1]["expression"]["after"][0]["eye"] = Value::Null;
+    assert_eq!(inspect(3, &old).unwrap(), (5, current.to_string(), false));
+    assert_eq!(inspect(4, &v4).unwrap(), (5, current.to_string(), false));
     for op in ["look", "lift"] {
         let mut previous = old.clone();
         previous["frames"][0]["cue"] = json!(op);
@@ -132,17 +137,22 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
         let migrated: Value = serde_json::from_str(&encoded).unwrap();
         previous["frames"][0]["cue"] = json!("hold");
         previous["frames"][0]["action"] = json!(op);
+        previous["frames"][0]["actors"][0]["expression"]["initial_eye"] = Value::Null;
+        previous["frames"][0]["actors"][1]["expression"]["initial_eye"] = Value::Null;
+        previous["frames"][0]["actors"][1]["expression"]["after"][0]["eye"] = Value::Null;
         assert_eq!(migrated, previous);
     }
     assert!(inspect(4, &old).is_err());
-    assert!(inspect(3, &current).is_err());
+    assert!(inspect(3, &v4).is_err());
+    assert!(inspect(4, &current).is_err());
+    assert!(inspect(5, &v4).is_err());
     assert_eq!(
         inspect(2, &legacy).unwrap(),
-        (4, current.to_string(), false)
+        (5, current.to_string(), false)
     );
     assert_eq!(
-        inspect(4, &current).unwrap(),
-        (4, current.to_string(), false)
+        inspect(5, &current).unwrap(),
+        (5, current.to_string(), false)
     );
     assert!(
         inspect(1, &legacy)
@@ -151,7 +161,7 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
             .contains("legacy expression")
     );
     assert!(
-        inspect(2, &current)
+        inspect(2, &v4)
             .unwrap_err()
             .to_string()
             .contains("legacy triggered expression")
@@ -163,7 +173,7 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
             .contains("triggered expression list")
     );
     assert!(
-        inspect(5, &current)
+        inspect(6, &current)
             .unwrap_err()
             .to_string()
             .contains("version")
@@ -172,16 +182,21 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
     after
         .as_array_mut()
         .unwrap()
-        .push(json!({"phrase":"收好","target":"neutral"}));
+        .push(json!({"phrase":"收好","target":"surprise_2","eye":"star_eyes"}));
     assert_eq!(
-        inspect(4, &current).unwrap(),
-        (4, current.to_string(), false)
+        inspect(5, &current).unwrap(),
+        (5, current.to_string(), false)
     );
     for (expression, cause) in [
         (Value::Null, "mixed idle"),
         (json!({"initial":"smile"}), "initial expression"),
+        (json!({"initial":"smile","after":[]}), "initial expression"),
         (
-            json!({"initial":"../smile","after":[]}),
+            json!({"initial":"../smile","initial_eye":null,"after":[]}),
+            "initial expression",
+        ),
+        (
+            json!({"initial":"smile","initial_eye":"../star","after":[]}),
             "initial expression",
         ),
         (
@@ -189,59 +204,81 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
             "initial expression",
         ),
         (
-            json!({"initial":"smile","after":{"phrase":"你","target":"neutral"}}),
+            json!({"initial":"smile","initial_eye":null,"after":[],"extra":1}),
+            "initial expression",
+        ),
+        (
+            json!({"initial":"smile","initial_eye":null,"after":{"phrase":"你","target":"neutral","eye":null}}),
             "triggered expression list",
         ),
         (
-            json!({"initial":"smile","after":[{"phrase":"你","target":"smile"}]}),
+            json!({"initial":"smile","initial_eye":null,"after":[{"phrase":"你","target":"smile","eye":null}]}),
             "triggered expression",
         ),
         (
-            json!({"initial":"smile","after":[{"phrase":"你 ","target":"neutral"}]}),
+            json!({"initial":"smile","initial_eye":"star_eyes","after":[{"phrase":"你","target":"smile","eye":"star_eyes"}]}),
             "triggered expression",
         ),
         (
-            json!({"initial":"smile","after":[{"phrase":"\u{feff}你","target":"neutral"}]}),
+            json!({"initial":"smile","initial_eye":null,"after":[{"phrase":"你 ","target":"neutral","eye":null}]}),
             "triggered expression",
         ),
         (
-            json!({"initial":"smile","after":[{"phrase":"你","target":"!"}]}),
+            json!({"initial":"smile","initial_eye":null,"after":[{"phrase":"\u{feff}你","target":"neutral","eye":null}]}),
             "triggered expression",
         ),
         (
-            json!({"initial":"smile","after":[
-                {"phrase":"你","target":"neutral"},{"phrase":"他","target":"neutral"}
+            json!({"initial":"smile","initial_eye":null,"after":[{"phrase":"你","target":"!","eye":null}]}),
+            "triggered expression",
+        ),
+        (
+            json!({"initial":"smile","initial_eye":null,"after":[{"phrase":"你","target":"neutral","eye":"!"}]}),
+            "triggered expression",
+        ),
+        (
+            json!({"initial":"smile","initial_eye":null,"after":[
+                {"phrase":"你","target":"neutral","eye":null},{"phrase":"他","target":"neutral","eye":null}
             ]}),
             "triggered expression at item 2",
         ),
         (
-            json!({"initial":"smile","after":[
-                {"phrase":"你","target":"neutral"},{"phrase":"你","target":"smile"}
+            json!({"initial":"smile","initial_eye":null,"after":[
+                {"phrase":"你","target":"neutral","eye":null},{"phrase":"你","target":"smile","eye":null}
             ]}),
             "triggered expression at item 2",
         ),
         (
-            json!({"initial":"smile","after":[
-                {"phrase":"你","target":"neutral"},{"phrase":"他","target":"smile","time":1}
+            json!({"initial":"smile","initial_eye":null,"after":[{"phrase":"你","target":"neutral","extra":1}]}),
+            "triggered expression at item 1",
+        ),
+        (
+            json!({"initial":"smile","initial_eye":null,"after":[
+                {"phrase":"你","target":"neutral","eye":null},{"phrase":"他","target":"smile","time":1}
             ]}),
             "triggered expression at item 2",
         ),
         (
-            json!({"initial":"smile","after":[
-                {"phrase":"你","target":"neutral"},{"phrase":"他","target":"smile"},
-                {"phrase":"我","target":"sad"}
+            json!({"initial":"smile","initial_eye":null,"after":[
+                {"phrase":"你","target":"neutral","eye":null},{"phrase":"他","target":"smile","eye":null,"time":1}
+            ]}),
+            "triggered expression at item 2",
+        ),
+        (
+            json!({"initial":"smile","initial_eye":null,"after":[
+                {"phrase":"你","target":"neutral","eye":null},{"phrase":"他","target":"smile","eye":null},
+                {"phrase":"我","target":"sad","eye":null}
             ]}),
             "too many triggered expressions",
         ),
     ] {
         current["frames"][0]["actors"][1]["expression"] = expression;
-        let err = inspect(4, &current).unwrap_err();
+        let err = inspect(5, &current).unwrap_err();
         assert!(err.to_string().contains(cause), "{err}");
     }
     let slot = current["frames"][0]["actors"][1].as_object_mut().unwrap();
     assert!(slot.remove("expression").is_some());
     assert!(
-        inspect(4, &current)
+        inspect(5, &current)
             .unwrap_err()
             .to_string()
             .contains("slot")
@@ -288,7 +325,7 @@ fn expression_renames_validate_bijectivity_and_rewrite_initial_and_triggered_tar
         &renames,
     )
     .unwrap();
-    assert_eq!(ver, 4);
+    assert_eq!(ver, 5);
     assert!(!reset);
     let parsed: Value = serde_json::from_str(&converted).unwrap();
     assert_eq!(
@@ -296,8 +333,12 @@ fn expression_renames_validate_bijectivity_and_rewrite_initial_and_triggered_tar
         "new_a"
     );
     assert_eq!(
+        parsed["frames"][0]["actors"][0]["expression"]["initial_eye"],
+        Value::Null
+    );
+    assert_eq!(
         parsed["frames"][0]["actors"][1]["expression"]["after"],
-        json!([{"phrase":"给你的","target":"new_b"}])
+        json!([{"phrase":"给你的","target":"new_b","eye":null}])
     );
 
     // Renaming into a target that already matches the other side of a reaction is rejected.

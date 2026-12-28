@@ -148,6 +148,7 @@ export type IdleFrame = {
   eyeX: number, eyeY: number, scale: number
   timelines: IdleTimelines
   expressions: Record<string, string>
+  eyes: Record<string, number>
 }
 export type Device = Awaited<ReturnType<typeof createDevice>>
 export type Player = ReturnType<Device['open']>
@@ -276,6 +277,8 @@ export async function createDevice(url: string, source: {width: number, height: 
         let pixels = 0
         const variables = playerVariables(driver, id)
         let canTalk = !!driver.EmotePlayer_SetVariableDiff && variables.has('face_talk')
+        const canEye = variables.has('face_eye_open')
+        let currentEye: number | null = null
         let lastAperture: number | undefined
         const {timeline, fallbackHeight, fallbackFrames} = frame.timelines.lift
         const native = main.has(timeline)
@@ -315,17 +318,29 @@ export async function createDevice(url: string, source: {width: number, height: 
           resetLift()
           render(0, lastAperture ?? 0)
         }
-        function draw(ms: number, expression: string | null, restore: boolean, aperture: number) {
+        function draw(ms: number, expression: string | null, specialEye: string | null, restore: boolean, aperture: number) {
           if (lost || gl.isContextLost()) throw Error('待机绘制失败')
           const next = expression === null
             ? frame.timelines.main
             : Object.hasOwn(frame.expressions, expression) ? frame.expressions[expression] : undefined
           if (next === undefined || !main.has(next)) throw Error('表情目标不可用')
-          if (next !== current) {
+          const nextEye = specialEye === null
+            ? null
+            : Object.hasOwn(frame.eyes, specialEye) ? frame.eyes[specialEye] : undefined
+          if (nextEye === undefined) throw Error('特殊眼型目标不可用')
+          const appliedEye = canEye ? nextEye : null
+          const prevCurrent = current
+          const clearingEye = currentEye !== null && appliedEye === null
+          if (next !== current || clearingEye) {
             driver.EmotePlayer_StopTimeline(id, current)
+            if (clearingEye) driver.EmotePlayer_SetVariable(id, 'face_eye_open', 0, 0, 0)
             play(next)
             current = next
           }
+          if (appliedEye !== null && (appliedEye !== currentEye || next !== prevCurrent)) {
+            driver.EmotePlayer_SetVariable(id, 'face_eye_open', appliedEye, 0, 0)
+          }
+          currentEye = appliedEye
           if (pixels !== canvas.width) {
             target.width = pixels = canvas.width
             target.height = canvas.height

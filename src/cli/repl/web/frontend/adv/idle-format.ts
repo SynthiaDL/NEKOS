@@ -6,6 +6,12 @@ export function isTimelineName(value: unknown): value is string {
     Array.from(value).length <= 128 && !/[\p{Cc}\p{Cs}]/u.test(value)
 }
 
+export const SPECIAL_EYE_SLOTS = new Set([30, 32, 34, 36])
+
+export function isSpecialEyeSlot(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && SPECIAL_EYE_SLOTS.has(value)
+}
+
 export type Lift = {timeline: string, fallbackHeight: number, fallbackFrames: number}
 
 export function isLift(value: unknown): value is Lift {

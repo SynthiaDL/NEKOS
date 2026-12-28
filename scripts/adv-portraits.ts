@@ -2,7 +2,7 @@
 // Keep the schema compiler out of the browser bundle.
 import { Ajv, type AnySchema } from 'ajv'
 import type { PortraitCatalog } from '../src/cli/repl/web/frontend/adv/portraits.ts'
-import { isLift, isTimelineName, type Lift } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
+import { isLift, isTimelineName, SPECIAL_EYE_SLOTS, type Lift } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
 
 function object(properties: Record<string, AnySchema>, required = Object.keys(properties)) {
   return { type: 'object', properties, required, additionalProperties: false }
@@ -40,7 +40,25 @@ const valid = ajv.compile<PortraitCatalog>(object({
         propertyNames: expressionId,
         additionalProperties: label
       }
-    }
+    },
+    eyes: object({
+      labels: {type: 'object', propertyNames: expressionId, additionalProperties: label},
+      actors: {
+        type: 'object',
+        propertyNames: actorId,
+        additionalProperties: {type: 'array', minItems: 1, items: expressionId}
+      },
+      overrides: {
+        type: 'object',
+        propertyNames: actorId,
+        additionalProperties: {
+          type: 'object',
+          minProperties: 1,
+          propertyNames: expressionId,
+          additionalProperties: label
+        }
+      }
+    })
   }),
   canvas: object({ width: dimension, height: dimension }),
   motion: object({ enterCqw: positive, exitCqw: positive, liftCqh: positive }),
@@ -52,6 +70,7 @@ const valid = ajv.compile<PortraitCatalog>(object({
 }))
 
 const MAX_EXPRESSIONS = 64
+const MAX_EXPRESSION_EYES = 32
 const MAX_EXPRESSION_LABEL_CHARS = 128
 
 export function checkPortraitCatalog(input: unknown) {
@@ -63,11 +82,14 @@ export function checkPortraitCatalog(input: unknown) {
   const validLabel = (text: string) => text.trim() === text &&
     Array.from(text).length <= MAX_EXPRESSION_LABEL_CHARS &&
     !/[\p{Cc}\p{Cs}]/u.test(text)
-  const {neutral, labels: descriptions, overrides} = input.expressions
+  const {neutral, labels: descriptions, overrides, eyes} = input.expressions
   const entries = Object.values(descriptions)
   require(entries.length <= MAX_EXPRESSIONS, 'expressions.labels')
   require(Object.hasOwn(descriptions, neutral), 'expressions.neutral')
   require(entries.every(validLabel), 'expressions.labels')
+  const eyeLabels = Object.values(eyes.labels)
+  require(eyeLabels.length <= MAX_EXPRESSION_EYES, 'expressions.eyes.labels')
+  require(eyeLabels.every(validLabel), 'expressions.eyes.labels')
   // Match the decoded image budget at the PNG boundary.
   require(canvas.width * canvas.height * 4 <= 64 * 1024 * 1024, 'canvas')
   require(layouts.length <= actors.length, 'layouts')
@@ -118,10 +140,40 @@ export function checkPortraitCatalog(input: unknown) {
       )
     }
   }
+  const usedEyes = new Set<string>()
+  for (const [id, list] of Object.entries(eyes.actors)) {
+    require(ids.has(id) && list.length > 0, 'expressions.eyes.actors.' + id)
+    const seen = new Set<string>()
+    for (const eyeId of list) {
+      require(
+        Object.hasOwn(eyes.labels, eyeId) && !seen.has(eyeId),
+        'expressions.eyes.actors.' + id + '.' + eyeId
+      )
+      seen.add(eyeId)
+      usedEyes.add(eyeId)
+    }
+  }
+  require(usedEyes.size === Object.keys(eyes.labels).length, 'expressions.eyes.labels')
+  for (const [id, actorOverrides] of Object.entries(eyes.overrides)) {
+    const items = Object.entries(actorOverrides)
+    const allowed = Object.hasOwn(eyes.actors, id) ? eyes.actors[id] : undefined
+    require(allowed !== undefined && items.length > 0, 'expressions.eyes.overrides.' + id)
+    for (const [eyeId, text] of items) {
+      require(
+        allowed!.includes(eyeId) && validLabel(text) && text !== eyes.labels[eyeId],
+        'expressions.eyes.overrides.' + id + '.' + eyeId
+      )
+    }
+  }
   return input
 }
 
-type ExpressionTracks = {models: Record<string, string>, tracks: Record<string, string>, lift: Lift}
+type ExpressionTracks = {
+  models: Record<string, string>
+  tracks: Record<string, string>
+  eyes: Record<string, Record<string, number>>
+  lift: Lift
+}
 const validTracks = ajv.compile<ExpressionTracks>(object({
   lift: object({
     timeline: {type: 'string'},
@@ -129,7 +181,17 @@ const validTracks = ajv.compile<ExpressionTracks>(object({
     fallbackFrames: {type: 'integer', minimum: 2, maximum: 255}
   }),
   models: {type: 'object', additionalProperties: {type: 'string', maxLength: 100, pattern: '^[a-z]+(?:-[a-z0-9]+)+$'}},
-  tracks: {type: 'object', additionalProperties: {type: 'string'}}
+  tracks: {type: 'object', additionalProperties: {type: 'string'}},
+  eyes: {
+    type: 'object',
+    propertyNames: actorId,
+    additionalProperties: {
+      type: 'object',
+      minProperties: 1,
+      propertyNames: expressionId,
+      additionalProperties: {type: 'integer', enum: [...SPECIAL_EYE_SLOTS]}
+    }
+  }
 }))
 
 // Only the public projection goes to /content.json, including in standalone previews.
@@ -141,13 +203,27 @@ export function readPortraitManifest(input: unknown) {
   const portraits = checkPortraitCatalog(layout)
   if (expressionTracks === null) return {portraits, binding: null}
   if (!validTracks(expressionTracks)) throw Error('立绘表情映射 ' + ajv.errorsText(validTracks.errors))
-  const {models, tracks, lift} = expressionTracks
+  const {models, tracks, eyes, lift} = expressionTracks
   const labels = Object.keys(portraits.expressions.labels)
+  const eyeActors = Object.entries(portraits.expressions.eyes.actors)
+  const eyesValid = Object.keys(eyes).length === eyeActors.length && eyeActors.every(([actorId, expected]) => {
+    if (!Object.hasOwn(eyes, actorId)) return false
+    const slots = eyes[actorId]
+    const used = new Set<number>()
+    return Object.keys(slots).length === expected.length && expected.every(eyeId => {
+      if (!Object.hasOwn(slots, eyeId)) return false
+      const slot = slots[eyeId]
+      if (used.has(slot)) return false
+      used.add(slot)
+      return true
+    })
+  })
   if (!isLift(lift) || Object.values(tracks).includes(lift.timeline) ||
       Object.keys(models).length !== portraits.actors.length ||
       portraits.actors.some(({id}) => !Object.hasOwn(models, id) || !models[id].startsWith(id + '-')) ||
       Object.keys(tracks).length !== labels.length ||
       labels.some(id => !Object.hasOwn(tracks, id) || !isTimelineName(tracks[id])) ||
-      new Set(Object.values(tracks)).size !== labels.length) throw Error('立绘清单型号或表情主轨映射无效')
+      new Set(Object.values(tracks)).size !== labels.length ||
+      !eyesValid) throw Error('立绘清单型号、表情主轨或特殊眼型映射无效')
   return {portraits, binding: expressionTracks}
 }

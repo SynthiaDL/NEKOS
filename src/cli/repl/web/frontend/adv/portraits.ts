@@ -20,6 +20,11 @@ export type PortraitCatalog = {
     neutral: string
     labels: Record<string, string>
     overrides: Record<string, Record<string, string>>
+    eyes: {
+      labels: Record<string, string>
+      actors: Record<string, string[]>
+      overrides: Record<string, Record<string, string>>
+    }
   }
   canvas: { width: number, height: number }
   motion: { enterCqw: number, exitCqw: number, liftCqh: number }
@@ -75,7 +80,11 @@ export function portraitPack(pack: PortraitCatalog) {
       maxHeightCqw, anchorY, crop
     }
   }
-  return { actors, speakerId, shot, canvas: pack.canvas, pair: pack.pair, motion: pack.motion,
+  function actorHasEye(actorId: string, eyeId: string) {
+    return Object.hasOwn(pack.expressions.eyes.actors, actorId) &&
+      pack.expressions.eyes.actors[actorId].includes(eyeId)
+  }
+  return { actors, speakerId, actorHasEye, shot, canvas: pack.canvas, pair: pack.pair, motion: pack.motion,
     capacity: pack.layouts.length, expressions: pack.expressions }
 }
 

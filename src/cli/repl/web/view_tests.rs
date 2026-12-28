@@ -327,8 +327,8 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
         let first_frame = if seq == 2 {
             json!({
                 "actors": [
-                    {"id": "chocola", "x": 31, "focus": true, "expression":{"initial":"smile","after":[]}},
-                    {"id": "shigure", "x": 69, "focus": true, "expression":{"initial":"surprise","after":[]}}
+                    {"id": "chocola", "x": 31, "focus": true, "expression":{"initial":"smile","initial_eye":"star_eyes","after":[]}},
+                    {"id": "shigure", "x": 69, "focus": true, "expression":{"initial":"surprise","initial_eye":null,"after":[]}}
                 ],
                 "camera": "normal",
                 "cue":"hold","action":null
@@ -340,9 +340,9 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
             json!({
                 "actors": [
                     {"id": "chocola", "x": 31, "focus": true, "expression":{
-                        "initial":"neutral","after":[{"phrase":"body","target":"surprise"},{"phrase":"-1","target":"smile"}]
+                        "initial":"neutral","initial_eye":null,"after":[{"phrase":"body","target":"surprise","eye":"circle_eyes"},{"phrase":"-1","target":"smile","eye":null}]
                     }},
-                    {"id": "shigure", "x": 69, "focus": true, "expression":{"initial":"surprise","after":[]}}
+                    {"id": "shigure", "x": 69, "focus": true, "expression":{"initial":"surprise","initial_eye":null,"after":[]}}
                 ],
                 "camera": "normal",
                 "cue":"enter","action":null
@@ -358,7 +358,7 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
         };
         let direction = Document::encode(
             "nekos.adv.direction",
-            4,
+            5,
             &json!({
                 "status": "directed",
                 "viewpoint": "嘉祥",
@@ -385,7 +385,8 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
     }
 
     let snapshot = runtime.session_snapshot(&session.id).await.unwrap();
-    let frame_json = r#"{"eyeX":600.0,"eyeY":400.0,"scale":1.2,"timelines":{"main":"\u901a\u5e38","waiting":"\u5f85\u6a5f","lift":{"timeline":"\u8df3\u3076","fallbackHeight":6,"fallbackFrames":30}},"expressions":{"neutral":"\u901a\u5e38","smile":"\u7b11\u307f","surprise":"surprise_track","sad":"sad_track"}}"#;
+    let chocola_frame_json = r#"{"eyeX":600.0,"eyeY":400.0,"scale":1.2,"timelines":{"main":"\u901a\u5e38","waiting":"\u5f85\u6a5f","lift":{"timeline":"\u8df3\u3076","fallbackHeight":6,"fallbackFrames":30}},"expressions":{"neutral":"\u901a\u5e38","smile":"\u7b11\u307f","surprise":"surprise_track","sad":"sad_track"},"eyes":{"circle_eyes":30,"star_eyes":34}}"#;
+    let vanilla_frame_json = r#"{"eyeX":600.0,"eyeY":400.0,"scale":1.2,"timelines":{"main":"\u901a\u5e38","waiting":"\u5f85\u6a5f","lift":{"timeline":"\u8df3\u3076","fallbackHeight":6,"fallbackFrames":30}},"expressions":{"neutral":"\u901a\u5e38","smile":"\u7b11\u307f","surprise":"surprise_track","sad":"sad_track"},"eyes":{"circle_eyes":32}}"#;
     let model_bytes: Arc<[u8]> = Arc::from(b"fake-gzip-psb".as_slice());
     let driver_bytes: Arc<[u8]> = Arc::from(b"export const driver = 1;".as_slice());
 
@@ -403,7 +404,7 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
                 (
                     "chocola".into(),
                     IdlePayload {
-                        frame_json: frame_json.into(),
+                        frame_json: chocola_frame_json.into(),
                         model: Arc::clone(&model_bytes),
                         driver: Arc::clone(&driver_bytes),
                     },
@@ -411,7 +412,7 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
                 (
                     "vanilla".into(),
                     IdlePayload {
-                        frame_json: frame_json.into(),
+                        frame_json: vanilla_frame_json.into(),
                         model: Arc::clone(&model_bytes),
                         driver: Arc::clone(&driver_bytes),
                     },
@@ -432,6 +433,16 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
     assert_eq!(archive.status(), Code::OK);
     assert_eq!(archive.headers()[header::CONTENT_TYPE], "application/gzip");
     assert!(!archive.headers().contains_key(header::CONTENT_ENCODING));
+    let vanilla_frame: Value = serde_json::from_str(
+        archive
+            .headers()
+            .get("x-nekos-idle-frame")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(vanilla_frame["eyes"], json!({"circle_eyes": 32}));
     assert_eq!(
         to_bytes(archive.into_body(), 65536).await.unwrap().as_ref(),
         model_bytes.as_ref()
@@ -514,6 +525,10 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
         json!({"timeline":"跳ぶ","fallbackHeight":6,"fallbackFrames":30})
     );
     assert_eq!(parsed_frame["expressions"]["smile"], "笑み");
+    assert_eq!(
+        parsed_frame["eyes"],
+        json!({"circle_eyes": 30, "star_eyes": 34})
+    );
     let body = to_bytes(model_resp.into_body(), 65_536).await.unwrap();
     assert_eq!(body.as_ref(), model_bytes.as_ref());
 
@@ -533,11 +548,11 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
     let shot = &first_json["turns"][0]["direction"][1]["actors"];
     assert_eq!(
         shot[0]["expression"],
-        json!({"initial":"neutral","after":[{"phrase":"body","target":"surprise"},{"phrase":"-1","target":"smile"}]})
+        json!({"initial":"neutral","initial_eye":null,"after":[{"phrase":"body","target":"surprise","eye":"circle_eyes"},{"phrase":"-1","target":"smile","eye":null}]})
     );
     assert_eq!(
         shot[1]["expression"],
-        json!({"initial":"surprise","after":[]})
+        json!({"initial":"surprise","initial_eye":null,"after":[]})
     );
     assert!(!first_json.to_string().contains("笑み"));
     let latest = published.page(16);
@@ -550,11 +565,11 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
     let actors = &latest_json["turns"][0]["direction"][0]["actors"];
     assert_eq!(
         actors[0]["expression"],
-        json!({"initial":"smile","after":[]})
+        json!({"initial":"smile","initial_eye":"star_eyes","after":[]})
     );
     assert_eq!(
         actors[1]["expression"],
-        json!({"initial":"surprise","after":[]})
+        json!({"initial":"surprise","initial_eye":null,"after":[]})
     );
     let legacy = &latest_json["turns"][1]["direction"][1]["actors"][0];
     assert_eq!(legacy.get("expression"), Some(&Value::Null));

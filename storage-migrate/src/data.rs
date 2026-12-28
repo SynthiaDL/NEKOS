@@ -134,7 +134,7 @@ fn document_payload<'a>(
         }
         "nekos.adv.direction" => {
             ensure!(
-                turn.is_some() && matches!(version, 1..=4),
+                turn.is_some() && matches!(version, 1..=5),
                 "unsupported ADV direction location/version"
             );
             if version == 1 {
@@ -146,12 +146,15 @@ fn document_payload<'a>(
             if version <= 3 {
                 migrate_direction_v3_to_v4(&mut value)?;
             }
+            if version <= 4 {
+                migrate_direction_v4_to_v5(&mut value)?;
+            }
             inspect_direction(&value)?;
             if !renames.is_empty() {
                 rename_direction_expressions(&mut value, renames)?;
                 inspect_direction(&value)?;
             }
-            4
+            5
         }
         "nekos.adv.scenery" => {
             ensure!(
@@ -266,6 +269,39 @@ fn migrate_direction_v3_to_v4(value: &mut Value) -> Result<()> {
     Ok(())
 }
 
+fn migrate_direction_v4_to_v5(value: &mut Value) -> Result<()> {
+    update_direction_slots(value, |slot| {
+        let expression = slot
+            .get_mut("expression")
+            .context("invalid direction slot")?;
+        if !expression.is_null() {
+            let expr = expression
+                .as_object_mut()
+                .context("invalid initial expression")?;
+            ensure!(
+                !expr.contains_key("initial_eye"),
+                "unexpected initial_eye in legacy expression"
+            );
+            expr.insert("initial_eye".into(), Value::Null);
+            for reaction in expr
+                .get_mut("after")
+                .and_then(Value::as_array_mut)
+                .context("invalid triggered expression list")?
+            {
+                let item = reaction
+                    .as_object_mut()
+                    .context("invalid triggered expression")?;
+                ensure!(
+                    !item.contains_key("eye"),
+                    "unexpected eye in legacy triggered expression"
+                );
+                item.insert("eye".into(), Value::Null);
+            }
+        }
+        Ok(())
+    })
+}
+
 fn rename_direction_expressions(
     value: &mut Value,
     renames: &crate::ExpressionRenames,
@@ -304,33 +340,40 @@ pub(crate) fn is_expression_id(s: &str) -> bool {
 // Pack membership and phrase uniqueness in the actual text are checked by the runtime.
 fn inspect_expression(value: &Value) -> Result<()> {
     let id = |v: &Value| v.as_str().is_some_and(is_expression_id);
+    let eye = |v: &Value| v.is_null() || id(v);
+    let Some(object) = value.as_object() else {
+        bail!("invalid initial expression");
+    };
     ensure!(
-        value
-            .as_object()
-            .is_some_and(|o| o.len() == 2 && o.contains_key("after"))
-            && id(&value["initial"]),
+        object.len() == 3
+            && object.contains_key("after")
+            && object.get("initial").is_some_and(id)
+            && object.get("initial_eye").is_some_and(eye),
         "invalid initial expression"
     );
-    let after = value["after"]
+    let after = object["after"]
         .as_array()
         .context("invalid triggered expression list")?;
     ensure!(after.len() <= 2, "too many triggered expressions");
-    let mut previous_target = &value["initial"];
+    let mut previous = (&object["initial"], &object["initial_eye"]);
     let mut previous_phrase = None;
     for (index, reaction) in after.iter().enumerate() {
         ensure!(
-            reaction.as_object().is_some_and(|o| o.len() == 2)
-                && id(&reaction["target"])
-                && &reaction["target"] != previous_target
-                && reaction["phrase"].as_str().is_some_and(|s| {
-                    // Match the Web reader's trim semantics, including BOM.
-                    let space = |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
-                    !s.is_empty() && s.trim_matches(space) == s && previous_phrase != Some(s)
-                }),
+            reaction.as_object().is_some_and(|o| {
+                o.len() == 3
+                    && o.get("target").is_some_and(id)
+                    && o.get("eye").is_some_and(eye)
+                    && o.get("phrase").and_then(Value::as_str).is_some_and(|s| {
+                        // Match the Web reader's trim semantics, including BOM.
+                        let space =
+                            |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
+                        !s.is_empty() && s.trim_matches(space) == s && previous_phrase != Some(s)
+                    })
+            }) && (&reaction["target"], &reaction["eye"]) != previous,
             "invalid triggered expression at item {}",
             index + 1
         );
-        previous_target = &reaction["target"];
+        previous = (&reaction["target"], &reaction["eye"]);
         previous_phrase = reaction["phrase"].as_str();
     }
     Ok(())
@@ -940,7 +983,7 @@ fn plan(db: &Connection, invalidate: bool, renames: &crate::ExpressionRenames) -
             let Some(payload) = payload else {
                 let current = match kind.as_str() {
                     "nekos.narrative" if (1..=2).contains(&version) => 2,
-                    "nekos.adv.direction" if matches!(version, 1..=4) => 4,
+                    "nekos.adv.direction" if matches!(version, 1..=5) => 5,
                     "nekos.adv.scenery" if matches!(version, 1 | 2) => 2,
                     "nekos.response.writer"
                     | "nekos.options"

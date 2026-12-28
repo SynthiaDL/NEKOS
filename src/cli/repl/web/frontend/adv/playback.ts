@@ -69,16 +69,18 @@ function prepareLine(page: Page, previous: Page | undefined, animation: IdleStag
   const actors = (animation ? page.actors : []).map(({id, expression}) => {
     const prior = previous?.actors.find(actor => actor.id === id)?.expression
     const inherited = prior?.after.at(-1)?.target ?? prior?.initial ?? portraits.expressions.neutral
+    const inheritedEye = prior ? (prior.after.length ? prior.after.at(-1)!.eye : prior.initial_eye) : null
     const current = expression?.initial ?? null
+    const currentEye = expression?.initial_eye ?? null
     // A changed page-start target participates in spacing even on replay.
     // Simply carrying over a pose must not delay the first reaction.
-    const last = !resume && current && current !== inherited ? 0 : undefined
-    const events = (expression?.after ?? []).map(({phrase, target}) => {
+    const last = !resume && current && (current !== inherited || currentEye !== inheritedEye) ? 0 : undefined
+    const events = (expression?.after ?? []).map(({phrase, target, eye}) => {
       const start = text.lastIndexOf(phrase)
       const end = ends.find(boundary => boundary >= start + phrase.length)!
-      return {end, target, time: voice && phraseTime(voice.spans, start, end)}
+      return {end, target, eye, time: voice && phraseTime(voice.spans, start, end)}
     })
-    return {id, current, last, events, next: 0}
+    return {id, current, currentEye, last, events, next: 0}
   })
   type Actor = typeof actors[number]
   const pending = (actor: Actor) => actor.next < actor.events.length
@@ -97,17 +99,21 @@ function prepareLine(page: Page, previous: Page | undefined, animation: IdleStag
     if (first && resume) {
       // Bookmarks carry the text cursor but no speech phase.
       actor.next = through
-      if (through) actor.current = events[through - 1].target
+      if (through) {
+        actor.current = events[through - 1].target
+        actor.currentEye = events[through - 1].eye
+      }
     }
-    if (first) animation?.expression(id, actor.current, mode !== 'play')
+    if (first) animation?.expression(id, actor.current, actor.currentEye, mode !== 'play')
     if (through === actor.next || transitioning(actor)) return
-    const {target} = events[through - 1]
-    const changed = target !== actor.current
+    const {target, eye} = events[through - 1]
+    const changed = target !== actor.current || eye !== actor.currentEye
     actor.next = through
     if (changed) {
       actor.current = target
+      actor.currentEye = eye
       actor.last = at
-      animation?.expression(id, target, false)
+      animation?.expression(id, target, eye, false)
     }
   }
 
@@ -146,10 +152,14 @@ function prepareLine(page: Page, previous: Page | undefined, animation: IdleStag
       let restore = false
       for (const actor of actors) {
         if (!pending(actor) && !transitioning(actor)) continue
-        actor.current = actor.events.at(-1)?.target ?? actor.current
+        if (actor.events.length) {
+          const final = actor.events.at(-1)!
+          actor.current = final.target
+          actor.currentEye = final.eye
+        }
         actor.next = actor.events.length
         actor.last = undefined
-        animation?.expression(actor.id, actor.current, true)
+        animation?.expression(actor.id, actor.current, actor.currentEye, true)
         restore = true
       }
       // An exiting actor freezes its canvas, so settle before rebinding.

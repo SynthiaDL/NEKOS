@@ -4030,16 +4030,16 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
                         serde_json::json!({
                             "actions":[], "edits": [{"p": 1, "op": "cut", "who": ["香草", "巧克力"]}],
                             "expressions": [
-                                {"p": 1, "who": "香草", "target": "smile", "phrase": null},
-                                {"p": 1, "who": "巧克力", "target": "smile", "phrase": "欢迎回来"},
-                                {"p": 1, "who": "巧克力", "target": "surprise", "phrase": "给巧克力的"}
+                                {"p": 1, "who": "香草", "target": "smile", "eye": null, "phrase": null},
+                                {"p": 1, "who": "巧克力", "target": "smile", "eye": null, "phrase": "欢迎回来"},
+                                {"p": 1, "who": "巧克力", "target": "surprise", "eye": null, "phrase": "给巧克力的"}
                             ]
                         })
                     } else if call == 1 {
                         serde_json::json!({
                             "actions":[], "edits": [{"p": 1, "op": "near", "who": ["香草"]}],
                             "expressions": [
-                                {"p": 1, "who": "香草", "target": "sad", "phrase": "不存在的短语"}
+                                {"p": 1, "who": "香草", "target": "sad", "eye": null, "phrase": "不存在的短语"}
                             ]
                         })
                     } else {
@@ -4052,7 +4052,7 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
                         serde_json::json!({
                             "actions":[], "edits": [],
                             "expressions": [
-                                {"p": 1, "who": "香草", "target": "sad", "phrase": "给巧克力的"}
+                                {"p": 1, "who": "香草", "target": "sad", "eye": null, "phrase": "给巧克力的"}
                             ]
                         })
                     }
@@ -4157,9 +4157,9 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
     let parsed: serde_json::Value = serde_json::from_str(&adv_turn1_json).unwrap();
     assert_eq!(
         parsed["track"]["direction"]["frames"][0]["actors"][1]["expression"],
-        serde_json::json!({"initial": "neutral", "after": [
-            {"phrase": "欢迎回来", "target": "smile"},
-            {"phrase": "给巧克力的", "target": "surprise"}
+        serde_json::json!({"initial": "neutral", "initial_eye": null, "after": [
+            {"phrase": "欢迎回来", "target": "smile", "eye": null},
+            {"phrase": "给巧克力的", "target": "surprise", "eye": null}
         ]})
     );
     let attempt_turn1 = render_cmd(
@@ -4223,9 +4223,9 @@ impl nekos_inference::types::StructuredClient for WebModel {
                     "actions":[{"p":p,"op":"lift","who":"巧克力"}],
                     "edits":[{"p":p,"op":"cut","who":["香草","巧克力"]}],
                     "expressions":[
-                        {"p":p,"who":"香草","target":"closed_smile","phrase":null},
-                        {"p":p,"who":"巧克力","target":"smile","phrase":"欢迎回来"},
-                        {"p":p,"who":"巧克力","target":"surprise","phrase":"给巧克力的"}
+                        {"p":p,"who":"香草","target":"closed_smile","eye":null,"phrase":null},
+                        {"p":p,"who":"巧克力","target":"smile","eye":null,"phrase":"欢迎回来"},
+                        {"p":p,"who":"巧克力","target":"surprise","eye":"circle_eyes","phrase":"给巧克力的"}
                     ]
                 })
             } else if props.get("changes").is_some() {

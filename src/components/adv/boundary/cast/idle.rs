@@ -49,12 +49,18 @@ pub struct IdleFrame {
     header_json: String,
 }
 
-fn encode_header_json(
+#[derive(Clone, Copy)]
+struct IdleGeometry {
     eye_x: f64,
     eye_y: f64,
     scale: f64,
+}
+
+fn encode_header_json(
+    geometry: IdleGeometry,
     timelines: &IdleTimelines,
     expressions: &BTreeMap<String, String>,
+    eyes: &BTreeMap<String, u8>,
 ) -> String {
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -64,13 +70,15 @@ fn encode_header_json(
         scale: f64,
         timelines: &'a IdleTimelines,
         expressions: &'a BTreeMap<String, String>,
+        eyes: &'a BTreeMap<String, u8>,
     }
     let raw = serde_json::to_string(&Wire {
-        eye_x,
-        eye_y,
-        scale,
+        eye_x: geometry.eye_x,
+        eye_y: geometry.eye_y,
+        scale: geometry.scale,
         timelines,
         expressions,
+        eyes,
     })
     .expect("validated finite idle frame");
     let mut escaped = String::with_capacity(raw.len());
@@ -89,15 +97,14 @@ fn encode_header_json(
 
 impl IdleFrame {
     fn new(
-        eye_x: f64,
-        eye_y: f64,
-        scale: f64,
+        geometry: IdleGeometry,
         timelines: IdleTimelines,
         expressions: &BTreeMap<String, String>,
+        eyes: &BTreeMap<String, u8>,
         manifest_path: &Path,
         actor: &str,
     ) -> Result<Self> {
-        let header_json = encode_header_json(eye_x, eye_y, scale, &timelines, expressions);
+        let header_json = encode_header_json(geometry, &timelines, expressions, eyes);
         if header_json.len() > MAX_FRAME_HEADER_BYTES {
             return Err(Error::InvalidConfiguration(format!(
                 "本地待机清单 {} 的角色 {actor} 定位响应头超出大小上限（{} > {MAX_FRAME_HEADER_BYTES} 字节）",
@@ -106,9 +113,9 @@ impl IdleFrame {
             )));
         }
         Ok(Self {
-            eye_x,
-            eye_y,
-            scale,
+            eye_x: geometry.eye_x,
+            eye_y: geometry.eye_y,
+            scale: geometry.scale,
             timelines,
             header_json,
         })
@@ -264,18 +271,35 @@ fn model_id(actor: &str, model: &str) -> bool {
             })
 }
 
+// Reviewed comic-eye slots on FreeMote `face_eye_open`; excludes unreviewed or hidden slots (e.g. 38).
+fn valid_special_eye_slot(value: u8) -> bool {
+    matches!(value, 30 | 32 | 34 | 36)
+}
+
 // One shared set of main timelines, limited to the exact models reviewed for this cast.
 #[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ExpressionTracks {
     models: BTreeMap<String, String>,
     tracks: BTreeMap<String, String>,
+    eyes: BTreeMap<String, BTreeMap<String, u8>>,
     lift: Lift,
 }
 
 impl ExpressionTracks {
     pub(super) fn check(&self, cast: &Cast<Unchecked>, path: &Path) -> Result<()> {
         let mut names = BTreeSet::from([&self.lift.timeline]);
+        let eyes_valid = self.eyes.keys().eq(cast.expressions.eyes.actors.keys())
+            && self.eyes.iter().all(|(actor_id, slots)| {
+                let expected = &cast.expressions.eyes.actors[actor_id];
+                let mut used_slots = BTreeSet::new();
+                slots.len() == expected.len()
+                    && expected.iter().all(|eye_id| {
+                        slots.get(eye_id).is_some_and(|&slot| {
+                            valid_special_eye_slot(slot) && used_slots.insert(slot)
+                        })
+                    })
+            });
         if !timeline_name(&self.lift.timeline)
             || !(1..=30).contains(&self.lift.fallback_height)
             || self.lift.fallback_frames < 2
@@ -289,9 +313,10 @@ impl ExpressionTracks {
                 .tracks
                 .values()
                 .any(|track| !timeline_name(track) || !names.insert(track))
+            || !eyes_valid
         {
             return Err(Error::InvalidConfiguration(format!(
-                "立绘清单 {} 的 expressionTracks 型号或主轨映射无效",
+                "立绘清单 {} 的 expressionTracks 型号、主轨或特殊眼型映射无效",
                 path.display()
             )));
         }
@@ -352,12 +377,17 @@ impl SnapshotContext<'_> {
                 manifest_path.display()
             )));
         }
+        let empty_eyes = BTreeMap::new();
+        let eyes = self.binding.eyes.get(id).unwrap_or(&empty_eyes);
         let frame = IdleFrame::new(
-            selection.eye_x,
-            selection.eye_y,
-            selection.scale,
+            IdleGeometry {
+                eye_x: selection.eye_x,
+                eye_y: selection.eye_y,
+                scale: selection.scale,
+            },
             self.timelines.clone(),
             &self.binding.tracks,
+            eyes,
             manifest_path,
             id,
         )?;

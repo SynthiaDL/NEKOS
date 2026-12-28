@@ -254,14 +254,19 @@ export function validateIdleFrameHeader(
   frame: Pick<Idle, 'eyeX' | 'eyeY' | 'scale'>,
   timelines: Timelines & {lift: Lift},
   expressions: Record<string, string>,
+  eyes: Record<string, number>,
 ): string {
   const sortedExpressions = Object.fromEntries(
     Object.keys(expressions).sort().map(key => [key, expressions[key]] as const),
   )
+  const sortedEyes = Object.fromEntries(
+    Object.keys(eyes).sort().map(key => [key, eyes[key]] as const),
+  )
   const raw =
     `{"eyeX":${formatFloat(frame.eyeX)},"eyeY":${formatFloat(frame.eyeY)},"scale":${formatFloat(frame.scale)},` +
     `"timelines":${JSON.stringify(timelines)},` +
-    `"expressions":${JSON.stringify(sortedExpressions)}}`
+    `"expressions":${JSON.stringify(sortedExpressions)},` +
+    `"eyes":${JSON.stringify(sortedEyes)}}`
   const header = escapeHeaderJson(raw)
   const bytes = Buffer.byteLength(header, 'utf8')
   if (bytes > MAX_FRAME_HEADER_BYTES) {
@@ -283,7 +288,7 @@ export function validateEmoteSettings(
   }
   const { portraits: cast, binding } = readPortraitManifest(rawCast)
   if (!binding) throw Error('立绘清单仅支持静态立绘')
-  const { tracks, models: reviewed, lift } = binding
+  const { tracks, models: reviewed, eyes, lift } = binding
   const bottom = validateBottom(rawSettings.bottom, cast)
   const timelines = validateTimelines({ main: tracks[cast.expressions.neutral], waiting: rawSettings.waiting })
   const expressions = Object.values(tracks)
@@ -298,7 +303,7 @@ export function validateEmoteSettings(
   const idle: Record<string, Idle> = {}
   for (const id of castIds) {
     idle[id] = validateIdleFrame(id, rawSettings.idle[id], reviewed[id], cast.canvas)
-    validateIdleFrameHeader(id, idle[id], {...timelines, lift}, tracks)
+    validateIdleFrameHeader(id, idle[id], {...timelines, lift}, tracks, Object.hasOwn(eyes, id) ? eyes[id] : {})
   }
   const shigure: [string, string][] = []
   for (const [rawId, part] of Object.entries(rawSettings.shigure)) {

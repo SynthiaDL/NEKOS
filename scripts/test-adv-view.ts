@@ -919,16 +919,16 @@ test('生成中的回复只预览第一段，署名和动作与提交后相同�
 
 test('同镜两人按正文和发言进度换脸，补全、回退、重播、书签和溢出都只提交当前目标', t => {
   const {element} = fakeStage(t)
-  const change = {initial:'neutral',after:[{phrase:'给香草的',target:'surprise'}]}
+  const change = {initial:'neutral',initial_eye:null,after:[{phrase:'给香草的',target:'surprise',eye:'circle_eyes'}]}
   const rows = replayPages({turns:[{turn:6,input:'',body:'巧克力：*给香草的*👩‍🍳给香草的呀！\n[门响。]',
     direction:[
       {camera:'normal',cue:'hold', action:null,actors:[
-        {id:'chocola',x:30,focus:true,expression:{initial:'smile',after:[]}},
+        {id:'chocola',x:30,focus:true,expression:{initial:'smile',initial_eye:'star_eyes',after:[]}},
         {id:'vanilla',x:70,focus:true,expression:change}
       ]},
       {camera:'normal',cue:'hold', action:null,actors:[
-        {id:'chocola',x:30,focus:true,expression:{initial:'neutral',after:[]}},
-        {id:'vanilla',x:70,focus:true,expression:{initial:'surprise',after:[]}}
+        {id:'chocola',x:30,focus:true,expression:{initial:'neutral',initial_eye:null,after:[]}},
+        {id:'vanilla',x:70,focus:true,expression:{initial:'surprise',initial_eye:'circle_eyes',after:[]}}
       ]}
     ]
   }]})
@@ -953,8 +953,8 @@ test('同镜两人按正文和发言进度换脸，补全、回退、重播、�
     showText() {}, onPage() {}, onAuto() {}, onComplete() {}, onOverflow() {}
   }
   const reader = createPlayback('饼干', pages, surface)
-  const initial = [['chocola','smile',true],['vanilla','neutral',true]]
-  const settled = [['chocola','smile',true],['vanilla','surprise',true]]
+  const initial = [['chocola','smile','star_eyes',true],['vanilla','neutral',null,true]]
+  const settled = [['chocola','smile','star_eyes',true],['vanilla','surprise','circle_eyes',true]]
   reader.start(0)
   tick(10*47)
   assert.equal(words.firstChild.text,'（给香草的）👩‍🍳给香草')
@@ -966,11 +966,11 @@ test('同镜两人按正文和发言进度换脸，补全、回退、重播、�
   reader.advance()
   assert.deepEqual(sent.splice(0),[])
   tick(3000)
-  assert.deepEqual(sent.splice(0),[['vanilla','surprise',false]])
+  assert.deepEqual(sent.splice(0),[['vanilla','surprise','circle_eyes',false]])
   reader.advance()
-  assert.deepEqual(sent.splice(0),[['vanilla','surprise',true],['chocola','neutral',false],['vanilla','surprise',false]])
+  assert.deepEqual(sent.splice(0),[['vanilla','surprise','circle_eyes',true],['chocola','neutral',null,false],['vanilla','surprise','circle_eyes',false]])
   reader.back()
-  assert.deepEqual(sent.splice(0),[['chocola','neutral',true],...settled])
+  assert.deepEqual(sent.splice(0),[['chocola','neutral',null,true],...settled])
   reader.replay()
   assert.deepEqual(sent.splice(0),initial)
   reader.advance()
@@ -980,7 +980,7 @@ test('同镜两人按正文和发言进度换脸，补全、回退、重播、�
   assert.equal(words.firstChild.text,'（给香草的）👩‍🍳给香草')
   assert.deepEqual(sent.splice(0),initial)
   tick(20)
-  assert.deepEqual(sent.splice(0),[['vanilla','surprise',false]])
+  assert.deepEqual(sent.splice(0),[['vanilla','surprise','circle_eyes',false]])
   surface.speed = ()=>'normal'
   reader.start(0,after)
   assert.deepEqual(sent.splice(0),settled)
@@ -994,13 +994,13 @@ test('同镜两人按正文和发言进度换脸，补全、回退、重播、�
   assert.equal(words.firstChild.text,'（给香草的）👩‍🍳给香草的呀！')
   assert.deepEqual(sent.splice(0),initial)
   tick(3000)
-  assert.deepEqual(sent.splice(0),[['vanilla','surprise',false]])
+  assert.deepEqual(sent.splice(0),[['vanilla','surprise','circle_eyes',false]])
   words.scrollHeight = 80
   surface.speed = ()=>'instant'
   reader.replay()
   assert.deepEqual(sent.splice(0),initial)
   tick(3000)
-  assert.deepEqual(sent.splice(0),[['vanilla','surprise',false]])
+  assert.deepEqual(sent.splice(0),[['vanilla','surprise','circle_eyes',false]])
   reader.destroy()
 })
 
@@ -1008,7 +1008,7 @@ const spokenLine = '这盘刚烤好的饼干是送给你的。'
 function speechPages() {
   const shot: Direction = {camera:'normal', cue:'hold', action:null, actors:[
     {id:'chocola', x:30, focus:false, expression:null},
-    {id:'vanilla', x:70, focus:true, expression:{initial:'neutral',after:[]}}
+    {id:'vanilla', x:70, focus:true, expression:{initial:'neutral',initial_eye:null,after:[]}}
   ]}
   const first = '巧克力：*点头*' + spokenLine
   const other = '香草：*笑*嗯。'
@@ -1183,10 +1183,10 @@ test('动态模型拒绝微跳或晚到时回退静态舞台位移，本页不�
 
 function reactionPage(text: string, first: string, last: string, final = 'smile'): Page {
   const actors = [
-    {...actor('chocola',30), expression:{initial:'surprise', after:[
-      {phrase:first, target:'sad'}, {phrase:last, target:final}
+    {...actor('chocola',30), expression:{initial:'surprise', initial_eye:null, after:[
+      {phrase:first, target:'sad', eye:null}, {phrase:last, target:final, eye:null}
     ]}},
-    {...actor('vanilla',70), expression:{initial:'neutral',after:[{phrase:first,target:'surprise'}]}}
+    {...actor('vanilla',70), expression:{initial:'neutral',initial_eye:null,after:[{phrase:first,target:'surprise',eye:null}]}}
   ]
   const row = {...page('react',actors), origin:'body', text, speaker:'巧克力'}
   return readStory({title:'演出',pages:[row]},base).pages[0]
@@ -1198,12 +1198,12 @@ test('瞬显保留页首和两次变化，组合字素同词独立计时，暂�
   const {spans:[first], speech} = plan(row.text)
   const deadline = Math.ceil(first.start + (first.end - first.start) / first.count)
   reader.start(0)
-  const initial = [['chocola','surprise',true],['vanilla','neutral',true]]
+  const initial = [['chocola','surprise',null,true],['vanilla','neutral',null,true]]
   assert.deepEqual(faces.splice(0),initial)
   step(deadline - 1)
   assert.deepEqual(faces,[])
   step(1)
-  assert.deepEqual(faces.splice(0),[['vanilla','surprise',false]])
+  assert.deepEqual(faces.splice(0),[['vanilla','surprise',null,false]])
   state.paused = true
   reader.wake()
   step(15000)
@@ -1212,11 +1212,11 @@ test('瞬显保留页首和两次变化，组合字素同词独立计时，暂�
   step(599 - deadline)
   assert.deepEqual(faces,[])
   step(1)
-  assert.deepEqual(faces.splice(0),[['chocola','sad',false]])
+  assert.deepEqual(faces.splice(0),[['chocola','sad',null,false]])
   step(speech - 601)
   assert.deepEqual(faces,[])
   step(1)
-  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  assert.deepEqual(faces.splice(0),[['chocola','smile',null,false]])
   assert.deepEqual(samples.at(-1),['closed',0])
   assert(!pending())
   reader.replay()
@@ -1227,7 +1227,7 @@ test('瞬显保留页首和两次变化，组合字素同词独立计时，暂�
   oldFrame(150000)
   assert.deepEqual(faces,[])
   step(speech)
-  assert.deepEqual(faces.splice(0),[['chocola','smile',false],['vanilla','surprise',false]])
+  assert.deepEqual(faces.splice(0),[['chocola','smile',null,false],['vanilla','surprise',null,false]])
   reader.destroy()
 })
 
@@ -1238,21 +1238,21 @@ test('过密目标只留已到期的最后一项，合并后回到原表情时�
   reader.start(0)
   faces.length = 0
   step(350)
-  assert.deepEqual(faces.splice(0),[['vanilla','surprise',false]])
+  assert.deepEqual(faces.splice(0),[['vanilla','surprise',null,false]])
   step(249)
   assert.deepEqual(faces,[])
   step(1)
-  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  assert.deepEqual(faces.splice(0),[['chocola','smile',null,false]])
   reader.start(1)
   faces.length = 0
   step(600)
-  assert.deepEqual(faces,[['vanilla','surprise',false]])
+  assert.deepEqual(faces,[['vanilla','surprise',null,false]])
   reader.destroy()
 })
 
 test('末字收口后仍等待短语完整显示，下一页继承相同目标不占间隔', t => {
   const text = '啊' + ' '.repeat(20) + '！'
-  const first = {...actor('chocola',50),expression:{initial:'neutral',after:[{phrase:text,target:'surprise'}]}}
+  const first = {...actor('chocola',50),expression:{initial:'neutral',initial_eye:null,after:[{phrase:text,target:'surprise',eye:null}]}}
   const rows:Page[] = [{...page('slow',[first]),origin:'body',speaker:'巧克力',text},
     reactionPage('甲乙丙丁戊己庚辛','甲','辛')]
   const {reader, surface, faces, samples, step, words} = speechReader(t,rows)
@@ -1261,15 +1261,48 @@ test('末字收口后仍等待短语完整显示，下一页继承相同目标�
   step(82)
   step(plan(text).speech)
   assert.deepEqual(samples.at(-1),['closed',0])
-  assert.deepEqual(faces.splice(0),[['chocola','neutral',true]])
+  assert.deepEqual(faces.splice(0),[['chocola','neutral',null,true]])
   assert(!words.firstChild.text.endsWith('！'))
   step(2000)
-  assert.deepEqual(faces.splice(0),[['chocola','surprise',false]])
+  assert.deepEqual(faces.splice(0),[['chocola','surprise',null,false]])
   surface.speed = ()=>'instant'
   reader.advance()
   faces.length = 0
   step(350)
-  assert.deepEqual(faces,[['chocola','sad',false],['vanilla','surprise',false]])
+  assert.deepEqual(faces,[['chocola','sad',null,false],['vanilla','surprise',null,false]])
+  reader.destroy()
+})
+
+test('仅切换或撤回漫画眼时同样参与间隔、离页结算与跨页 null 继承', t => {
+  const first = {...actor('chocola',50), expression:{
+    initial:'neutral', initial_eye:'circle_eyes',
+    after:[{phrase:'甲',target:'neutral',eye:null}]
+  }}
+  const second = {...actor('chocola',50), expression:{
+    initial:'neutral', initial_eye:null,
+    after:[{phrase:'甲',target:'neutral',eye:'star_eyes'}, {phrase:'辛',target:'neutral',eye:null}]
+  }}
+  const rows: Page[] = [
+    {...page('p1',[first]), origin:'body', speaker:'巧克力', text:'甲乙丙丁戊己庚辛'},
+    {...page('p2',[second]), origin:'body', speaker:'巧克力', text:'甲乙丙丁戊己庚辛'},
+    {...page('p3',[]), origin:'body', speaker:null, text:'结束。'}
+  ]
+  const {reader, faces, step} = speechReader(t, rows)
+  // Page 1: eye-only page-start change (neutral/null -> neutral/circle_eyes) enforces 600ms spacing.
+  reader.start(0)
+  assert.deepEqual(faces.splice(0), [['chocola','neutral','circle_eyes',true]])
+  step(599)
+  assert.deepEqual(faces, [])
+  step(1)
+  assert.deepEqual(faces.splice(0), [['chocola','neutral',null,false]])
+  // Page 2: inherits the null eye cleared by page 1's last reaction, so no page-start spacing delay.
+  reader.advance()
+  assert.deepEqual(faces.splice(0), [['chocola','neutral',null,true], ['chocola','neutral',null,false]])
+  step(350)
+  assert.deepEqual(faces.splice(0), [['chocola','neutral','star_eyes',false]])
+  // Leaving mid-page settles the pending eye-only clear back to null.
+  reader.advance()
+  assert.deepEqual(faces.splice(0), [['chocola','neutral',null,true]])
   reader.destroy()
 })
 
@@ -1282,14 +1315,14 @@ test('玩家回复即时展示并只驱动听者，手动跨页、回看、结�
   assert(reader.bookmark().complete)
   faces.length = 0
   step(600)
-  assert.deepEqual(faces.splice(0),[['chocola','sad',false],['vanilla','surprise',false]])
+  assert.deepEqual(faces.splice(0),[['chocola','sad',null,false],['vanilla','surprise',null,false]])
   reader.advance()
   assert.equal(reader.current(),'next')
-  assert.deepEqual(faces.splice(0),[['chocola','smile',true],['vanilla','surprise',true]])
+  assert.deepEqual(faces.splice(0),[['chocola','smile',null,true],['vanilla','surprise',null,true]])
   step(8000)
   assert.deepEqual(faces,[])
   reader.back()
-  assert.deepEqual(faces.splice(0),[['chocola','smile',true],['vanilla','surprise',true]])
+  assert.deepEqual(faces.splice(0),[['chocola','smile',null,true],['vanilla','surprise',null,true]])
   reader.append([{...reply,id:'end',turn:3}],'reply')
   faces.length = 0
   state.canEnd = false
@@ -1299,7 +1332,7 @@ test('玩家回复即时展示并只驱动听者，手动跨页、回看、结�
   state.canEnd = true
   reader.advance()
   assert(state.ended)
-  assert.deepEqual(faces.splice(0),[['chocola','smile',true],['vanilla','surprise',true]])
+  assert.deepEqual(faces.splice(0),[['chocola','smile',null,true],['vanilla','surprise',null,true]])
   step(9000)
   assert.deepEqual(faces,[])
   reader.replay()
@@ -1321,7 +1354,7 @@ test('镜外发言只等可见听者最后一次过渡，静态降级与减少�
   step(wait - 800)
   assert.equal(reader.current(),'react')
   step(speech - wait)
-  assert.deepEqual(faces.at(-1),['chocola','smile',false])
+  assert.deepEqual(faces.at(-1),['chocola','smile',null,false])
   step(599)
   assert.equal(reader.current(),'react')
   step(1)
@@ -1347,11 +1380,11 @@ test('旁白只等文字，标点可立即触发，读完后继续处理间隔�
   step(82)
   assert.deepEqual(faces,[])
   step(82)
-  assert.deepEqual(faces.splice(0),[['vanilla','surprise',false]])
+  assert.deepEqual(faces.splice(0),[['vanilla','surprise',null,false]])
   reader.advance()
   assert(reader.bookmark().complete)
   step(600 - 164)
-  assert.deepEqual(faces,[['chocola','smile',false]])
+  assert.deepEqual(faces,[['chocola','smile',null,false]])
   assert.deepEqual(samples,[])
   assert(!pending())
   reader.destroy()
@@ -1365,7 +1398,7 @@ test('手动停留在已完成页满间隔后翻页或结束不再重复定格�
   reader.start(0)
   faces.length = 0
   step(600)
-  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  assert.deepEqual(faces.splice(0),[['chocola','smile',null,false]])
   assert(!pending())
   const syncsBefore = syncs()
   elapse(600)
@@ -1378,18 +1411,18 @@ test('手动停留在已完成页满间隔后翻页或结束不再重复定格�
   reader.start(0)
   faces.length = 0
   step(600)
-  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  assert.deepEqual(faces.splice(0),[['chocola','smile',null,false]])
   assert(!pending())
   elapse(599)
   reader.advance()
   assert.equal(reader.current(),'next')
-  assert.deepEqual(faces.splice(0),[['chocola','smile',true]])
+  assert.deepEqual(faces.splice(0),[['chocola','smile',null,true]])
 
   // Pausing while < 600ms, waiting 5000ms while paused, unpausing and immediately advancing still settles.
   reader.start(0)
   faces.length = 0
   step(600)
-  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  assert.deepEqual(faces.splice(0),[['chocola','smile',null,false]])
   assert(!pending())
   elapse(200)
   state.paused = true
@@ -1399,13 +1432,13 @@ test('手动停留在已完成页满间隔后翻页或结束不再重复定格�
   reader.wake()
   reader.advance()
   assert.equal(reader.current(),'next')
-  assert.deepEqual(faces.splice(0),[['chocola','smile',true]])
+  assert.deepEqual(faces.splice(0),[['chocola','smile',null,true]])
 
   // Unpaused time before pause plus unpaused time after resume accumulates accurately without leaking pause time.
   reader.start(0)
   faces.length = 0
   step(600)
-  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  assert.deepEqual(faces.splice(0),[['chocola','smile',null,false]])
   assert(!pending())
   elapse(200)
   state.paused = true
@@ -1424,7 +1457,7 @@ test('手动停留在已完成页满间隔后翻页或结束不再重复定格�
   reader.start(0)
   faces.length = 0
   step(600)
-  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  assert.deepEqual(faces.splice(0),[['chocola','smile',null,false]])
   assert(!pending())
   elapse(600)
   reader.setAuto(true)
@@ -1438,7 +1471,7 @@ test('手动停留在已完成页满间隔后翻页或结束不再重复定格�
   reader.start(0)
   faces.length = 0
   step(600)
-  assert.deepEqual(faces.splice(0),[['chocola','smile',false]])
+  assert.deepEqual(faces.splice(0),[['chocola','smile',null,false]])
   assert(!pending())
   elapse(200)
   state.paused = true
@@ -1448,7 +1481,7 @@ test('手动停留在已完成页满间隔后翻页或结束不再重复定格�
   state.paused = false
   reader.wake()
   assert.equal(reader.current(),'reply-end')
-  assert.deepEqual(faces.splice(0),[['chocola','smile',true]])
+  assert.deepEqual(faces.splice(0),[['chocola','smile',null,true]])
   reader.destroy()
 
   // Final page onEnd() also flushes unpaused idle time before leave().
@@ -1456,7 +1489,7 @@ test('手动停留在已完成页满间隔后翻页或结束不再重复定格�
   ending.reader.start(0)
   ending.faces.length = 0
   ending.step(600)
-  assert.deepEqual(ending.faces.splice(0),[['chocola','smile',false]])
+  assert.deepEqual(ending.faces.splice(0),[['chocola','smile',null,false]])
   assert(!ending.pending())
   const endSyncs = ending.syncs()
   ending.elapse(600)

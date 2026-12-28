@@ -67,7 +67,8 @@ test('窗口首轮自带表情，短语只匹配本页实际文字，拒绝署�
   const frame = (expression: unknown) => ({
     camera:'normal', cue:'hold', action:null, actors:[{id:'chocola',x:50,focus:true,expression}]
   })
-  const cue = (phrase:string, target = 'surprise') => ({initial:'neutral', after:[{phrase,target}]})
+  const cue = (phrase:string, target = 'surprise', eye: string | null = null) =>
+    ({initial:'neutral', initial_eye:null, after:[{phrase,target,eye}]})
   const phrases = ['早安', '开门', '给香草的', '到了。', '好呀', '再会']
   const frames = phrases.map(phrase => frame(cue(phrase)))
   const history = (direction: unknown) => historyPage({
@@ -86,20 +87,29 @@ test('窗口首轮自带表情，短语只匹配本页实际文字，拒绝署�
   reject(2, cue('到了。'))
   reject(3, cue('到了。]'))
   reject(4, cue('好好'))
-  for (const value of [null, undefined, {}, {initial:'neutral'}, {initial:'constructor',after:[]},
-    cue(''), cue('再会 '), cue('再会','__proto__'), cue('再会','neutral'), {...cue('再会'),track:'hidden'},
-    {initial:'neutral', after:[{phrase:'再会',target:'smile',offset:1}]}]) reject(5, value)
+  for (const value of [null, undefined, {}, {initial:'neutral'}, {initial:'neutral',after:[]},
+    {initial:'constructor',initial_eye:null,after:[]}, {initial:'neutral',initial_eye:'unknown',after:[]},
+    cue(''), cue('再会 '), cue('再会','__proto__'), cue('再会','neutral'), cue('再会','surprise','unknown'),
+    {...cue('再会'),track:'hidden'},
+    {initial:'neutral', initial_eye:null, after:[{phrase:'再会',target:'smile',eye:null,offset:1}]}]) reject(5, value)
+  // Eye-only change on the same base target is valid for an actor that owns the eye,
+  // and rejected for an actor that does not own it.
+  assert(history(frames.with(5, frame(cue('再会', 'neutral', 'circle_eyes')))).turns.length === 1)
+  assert.throws(() => history(frames.with(5, {
+    camera:'normal', cue:'hold', action:null,
+    actors:[{id:'vanilla',x:50,focus:true,expression:cue('再会','neutral','star_eyes')}]
+  })), TypeError)
 })
 
 test('历史窗口与故事页逐人复核两段表情，允许共用短语和回到页首目标', () => {
-  const first = {phrase:'早安', target:'surprise'}
-  const second = {phrase:'早安呀', target:'neutral'}
+  const first = {phrase:'早安', target:'surprise', eye:null}
+  const second = {phrase:'早安呀', target:'neutral', eye:null}
   const history = (after:unknown) => historyPage({
     before:12, opening:null, openingTime:null, openingBackground:null, assets:{backgrounds:[],portraits:true},
     turns:[{turn:13,time:'10:00',input:'',body:'巧克力：*说早安*早安呀！',backgrounds:null,direction:[
       {camera:'normal',cue:'hold', action:null,actors:[
-        {id:'chocola',x:30,focus:true,expression:{initial:'neutral',after}},
-        {id:'vanilla',x:70,focus:true,expression:{initial:'smile',after:[first]}}
+        {id:'chocola',x:30,focus:true,expression:{initial:'neutral',initial_eye:null,after}},
+        {id:'vanilla',x:70,focus:true,expression:{initial:'smile',initial_eye:null,after:[first]}}
       ]}
     ]}]
   },13)
@@ -107,12 +117,13 @@ test('历史窗口与故事页逐人复核两段表情，允许共用短语和�
     const pages = replayPages(history(after))
     const [page] = readStory({title:'新回合',pages},'https://localhost/').pages
     assert.deepEqual(page.actors.map(a=>a.expression),[
-      {initial:'neutral',after}, {initial:'smile',after:[first]}
+      {initial:'neutral',initial_eye:null,after}, {initial:'smile',initial_eye:null,after:[first]}
     ])
   }
   for (const invalid of [
-    null, first, [null], [first,null], [first,second,{phrase:'！',target:'smile'}],
+    null, first, [null], [first,null], [first,second,{phrase:'！',target:'smile',eye:null}],
     [first,{...second,target:'surprise'}], [first,{...second,target:'unknown'}],
+    [first,{...second,eye:'unknown'}],
     [first,{...second,phrase:'早安'}], [first,{...second,phrase:'安'}],
     [first,{...second,phrase:'早'}], [first,{...second,phrase:'说早安'}],
     [first,{...second,offset:3}]
@@ -243,7 +254,7 @@ test('立绘表情与 Web 读者对署名和短语锚点使用同一跨语言边
     const parsed = sample.origin === 'input' ? inputLine(sample.line) : bodyLine(sample.line)
     assert.equal(parsed.speaker, sample.speaker, sample.line)
     assert.equal(reactionText(parsed), sample.anchor, sample.line)
-    const cue = (phrase: string) => ({initial: 'neutral', after: [{phrase, target: 'smile'}]})
+    const cue = (phrase: string) => ({initial: 'neutral', initial_eye: null, after: [{phrase, target: 'smile', eye: null}]})
     const shot = (phrase: string) => ({
       camera: 'normal', cue:'hold', action:null, actors: [{id: 'vanilla', x: 50, focus: true, expression: cue(phrase)}]
     })
@@ -262,7 +273,7 @@ test('立绘表情与 Web 读者对署名和短语锚点使用同一跨语言边
     }, 1)
     for (const phrase of sample.accept) {
       assert.deepEqual(
-        readExpression(cue(phrase), parsed),
+        readExpression(cue(phrase), parsed, 'vanilla'),
         cue(phrase),
         `${sample.line} -> ${phrase}`
       )
@@ -270,7 +281,7 @@ test('立绘表情与 Web 读者对署名和短语锚点使用同一跨语言边
     }
     for (const phrase of sample.reject) {
       assert.throws(
-        () => readExpression(cue(phrase), parsed),
+        () => readExpression(cue(phrase), parsed, 'vanilla'),
         TypeError,
         `${sample.line} !-> ${phrase}`
       )

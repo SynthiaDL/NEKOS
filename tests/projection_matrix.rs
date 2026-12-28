@@ -2212,8 +2212,9 @@ fn adv_projects_only_current_pages_viewpoint_start_and_space_catalog() {
     story.session.scene_id = Some("la-soleil-sunday".into());
     let req = request(&story, "玩家原话").unwrap();
     assert_eq!(req.instructions, "test selection");
-    for field in ["expressions", "previous_expressions", "speakers"] {
+    for field in ["expressions", "previous_expressions", "speakers", "expressionTracks", "eyes"] {
         assert!(!req.schema.to_string().contains(field));
+        assert!(!req.input.text().contains(field));
     }
     let ctx = req.logical_context.as_ref().unwrap();
     assert!(ctx.fixed.is_empty() && ctx.history.is_empty());
@@ -2276,7 +2277,38 @@ fn adv_projects_only_current_pages_viewpoint_start_and_space_catalog() {
         ])
     );
     assert_eq!(payload["previous"], serde_json::json!([]));
-    assert!(!dir.input.text().contains("EXCLUDED_OLDER"));
+    assert_eq!(
+        payload["expressions"]["eyes"],
+        serde_json::json!({
+            "labels": {"circle_eyes": "空心圆眼", "star_eyes": "星眼"},
+            "actors": {"巧克力": ["circle_eyes", "star_eyes"], "香草": ["circle_eyes"]},
+            "overrides": {"香草": {"circle_eyes": "冷面空心圆眼"}}
+        })
+    );
+    for forbidden in [
+        "EXCLUDED_OLDER",
+        "expressionTracks",
+        "face_eye_open",
+        "chocola-test",
+        "通常_待機",
+        "笑み",
+    ] {
+        assert!(!dir.input.text().contains(forbidden), "{forbidden}");
+        assert!(!dir.schema.to_string().contains(forbidden), "{forbidden}");
+    }
+    let mut chocola_view = story.clone();
+    chocola_view.session.player_character = "巧克力".into();
+    let chocola_dir = direction(&chocola_view);
+    assert_eq!(chocola_dir.schema, dir.schema);
+    let chocola_payload: serde_json::Value = serde_json::from_str(&chocola_dir.input.text()).unwrap();
+    assert_eq!(
+        chocola_payload["expressions"]["eyes"],
+        serde_json::json!({
+            "labels": {"circle_eyes": "空心圆眼"},
+            "actors": {"香草": ["circle_eyes"]},
+            "overrides": {"香草": {"circle_eyes": "冷面空心圆眼"}}
+        })
+    );
     assert_eq!(
         request(&story, "玩家原话").unwrap().input.text(),
         req.input.text()

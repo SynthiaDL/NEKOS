@@ -71,6 +71,40 @@
         "embarrassed": "闭眼羞窘，明显低头平直闭眼、双颊泛红并撇嘴，深色刘海遮挡下皱眉极淡",
         "wry_smile": "闭眼苦笑，明显歪头、弯月闭眼微笑配八字眉，但深色刘海弱化眉形，与歪头闭眼笑静态接近"
       }
+    },
+    "eyes": {
+      "labels": {
+        "circle_eyes": "空心白圆眼（○○），漫画感呆住、发懵、石化或面瘫吐槽",
+        "line_eyes": "平直粗横线眼（ーー），漫画感无语、放弃思考、敷衍或冷场",
+        "tear_circle_eyes": "空心白圆眼带双侧外下泪滴，漫画感委屈发懵、受惊快哭或可怜巴巴",
+        "tear_line_eyes": "细横线挂泪眼（ー̡ ー̡），漫画感无语流泪、委屈忍泪或哭笑不得",
+        "stare_eyes": "T字半睁盯视眼（上平直眼线配白眼底与短竖瞳），死鱼眼、怀疑盯人或冷漠无语",
+        "squeeze_eyes": "尖角紧闭挤眼（＞＜），用力紧闭双眼、怕痛怕痒、激动欢呼或害羞躲闪",
+        "slant_white_eyes": "斜角尖白眼（内倾上眼睑纯白无瞳），嫌弃翻白眼、傲娇瞪人或气鼓鼓吐槽",
+        "tear_slant_white_eyes": "斜角尖白眼带双侧外下泪滴，傲娇嘴硬气哭或又急又委屈",
+        "dread_circle_eyes": "空心白圆眼配单侧眼下三条黑竖线，石化、僵住、受打击冒冷汗",
+        "spiral_eyes": "螺旋蚊香眼（◎◎），头晕目眩、大脑过载或被绕晕",
+        "star_eyes": "左金右蓝异色四角星眼（✦✦），两眼放光、极度期待、惊艳或崇拜",
+        "drop_white_eyes": "大号尖顶带底蒂纯白眼（♤♤），大惊失色、魂飞魄散或大脑一片空白"
+      },
+      "actors": {
+        "chocola": ["circle_eyes", "line_eyes", "tear_circle_eyes", "squeeze_eyes"],
+        "vanilla": ["circle_eyes", "stare_eyes", "line_eyes", "tear_line_eyes"],
+        "azuki": ["slant_white_eyes", "tear_circle_eyes", "line_eyes", "stare_eyes"],
+        "coconut": ["stare_eyes", "squeeze_eyes", "star_eyes", "spiral_eyes"],
+        "maple": ["slant_white_eyes", "dread_circle_eyes", "tear_slant_white_eyes", "spiral_eyes"],
+        "cinnamon": ["line_eyes", "tear_line_eyes", "squeeze_eyes", "spiral_eyes"],
+        "shigure": ["line_eyes", "circle_eyes", "stare_eyes", "tear_line_eyes"],
+        "fraise": ["line_eyes", "spiral_eyes", "circle_eyes", "drop_white_eyes"]
+      },
+      "overrides": {
+        "coconut": {
+          "spiral_eyes": "螺旋蚊香眼（◎◎）配右眼下暗红细斜线晕纹，晕头转向、羞窘犯迷糊或被绕晕"
+        },
+        "cinnamon": {
+          "spiral_eyes": "螺旋蚊香眼（◎◎）配左眼周两颗小汗珠，妄想过载、慌乱冒冷汗或大脑当机"
+        }
+      }
     }
   },
   "expressionTracks": {
@@ -84,6 +118,16 @@
       "coconut": "coconut-maid",
       "fraise": "fraise-maid-a",
       "shigure": "shigure-maid-a"
+    },
+    "eyes": {
+      "chocola": { "circle_eyes": 30, "line_eyes": 32, "tear_circle_eyes": 34, "squeeze_eyes": 36 },
+      "vanilla": { "circle_eyes": 30, "stare_eyes": 32, "line_eyes": 34, "tear_line_eyes": 36 },
+      "azuki": { "slant_white_eyes": 30, "tear_circle_eyes": 32, "line_eyes": 34, "stare_eyes": 36 },
+      "coconut": { "stare_eyes": 30, "squeeze_eyes": 32, "star_eyes": 34, "spiral_eyes": 36 },
+      "maple": { "slant_white_eyes": 30, "dread_circle_eyes": 32, "tear_slant_white_eyes": 34, "spiral_eyes": 36 },
+      "cinnamon": { "line_eyes": 30, "tear_line_eyes": 32, "squeeze_eyes": 34, "spiral_eyes": 36 },
+      "shigure": { "line_eyes": 30, "circle_eyes": 32, "stare_eyes": 34, "tear_line_eyes": 36 },
+      "fraise": { "line_eyes": 30, "spiral_eyes": 32, "circle_eyes": 34, "drop_white_eyes": 36 }
     },
     "tracks": {
       "neutral": "平常",

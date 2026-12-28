@@ -1,5 +1,5 @@
 import { createDevice, prepareDriver, type Device, type IdleFrame, type IdleTimelines, type Player } from './emote.ts'
-import { isLift, isTimelineName, MAX_FRAME_HEADER_BYTES } from './idle-format.ts'
+import { isLift, isSpecialEyeSlot, isTimelineName, MAX_FRAME_HEADER_BYTES } from './idle-format.ts'
 import { portraits } from './portraits.ts'
 import { portraitUrl } from './direction.ts'
 import { sourceOf } from './images.ts'
@@ -20,6 +20,7 @@ type Appearance = {
   model: Model
   exiting: boolean
   target: string | null
+  eye: string | null
   restore: boolean
 }
 
@@ -30,8 +31,9 @@ function plainObject(value: unknown): Record<string, unknown> {
 
 const utf8 = new TextEncoder()
 
-export function readFrame(header: string | null): IdleFrame {
-  if (!header || header.length > MAX_FRAME_HEADER_BYTES || utf8.encode(header).length > MAX_FRAME_HEADER_BYTES) {
+export function readFrame(header: string | null, actorId: string): IdleFrame {
+  if (!portraits.actors.has(actorId) || !header || header.length > MAX_FRAME_HEADER_BYTES ||
+      utf8.encode(header).length > MAX_FRAME_HEADER_BYTES) {
     throw new TypeError('待机定位无效')
   }
   let parsed: unknown
@@ -51,7 +53,7 @@ export function readFrame(header: string | null): IdleFrame {
   if (!isTimelineName(main) || !isTimelineName(waiting)) throw new TypeError('待机定位无效')
   if (!Object.hasOwn(names, 'lift') || !isLift(lift) || lift.timeline === waiting) throw new TypeError('微跳映射无效')
   const tracks = plainObject(frame.expressions)
-  const {labels, neutral} = portraits.expressions
+  const {labels, neutral, eyes: eyeCatalog} = portraits.expressions
   const ids = Object.keys(labels)
   if (Object.keys(tracks).length !== ids.length || !Object.hasOwn(tracks, neutral) || tracks[neutral] !== main) throw new TypeError('表情映射无效')
   const used = new Set([waiting, lift.timeline])
@@ -62,7 +64,18 @@ export function readFrame(header: string | null): IdleFrame {
     used.add(name)
     return [id, name] as const
   }))
-  return { eyeX, eyeY, scale, timelines: { main, waiting, lift }, expressions }
+  const rawEyes = plainObject(frame.eyes)
+  const expectedEyes = Object.hasOwn(eyeCatalog.actors, actorId) ? eyeCatalog.actors[actorId] : []
+  if (Object.keys(rawEyes).length !== expectedEyes.length) throw new TypeError('特殊眼型映射无效')
+  const usedSlots = new Set<number>()
+  const eyes = Object.fromEntries(expectedEyes.map(id => {
+    if (!Object.hasOwn(rawEyes, id)) throw new TypeError('特殊眼型映射无效')
+    const slot = rawEyes[id]
+    if (!isSpecialEyeSlot(slot) || usedSlots.has(slot)) throw new TypeError('特殊眼型映射无效')
+    usedSlots.add(slot)
+    return [id, slot] as const
+  }))
+  return { eyeX, eyeY, scale, timelines: { main, waiting, lift }, expressions, eyes }
 }
 
 export type IdleSession = ReturnType<typeof createIdleSession>
@@ -144,7 +157,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
           await response.body?.cancel()
           return
         }
-        frame = readFrame(response.headers.get('x-nekos-idle-frame'))
+        frame = readFrame(response.headers.get('x-nekos-idle-frame'), id)
         if (mobile) {
           model.archive = {blob: await response.blob(), frame}
           if (!openDevice && !loading && !signal.aborted && !reduced()) {
@@ -373,7 +386,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       for (const actor of active) {
         const {model, image} = actor
         try {
-          model.player!.draw(elapsed, actor.target, actor.restore, actor === speaker ? aperture : 0)
+          model.player!.draw(elapsed, actor.target, actor.eye, actor.restore, actor === speaker ? aperture : 0)
           actor.restore = false
           if (model.canvas.hidden) {
             model.canvas.hidden = false
@@ -435,16 +448,17 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       image.style.visibility = model.canvas.hidden ? '' : 'hidden'
       layer.append(image, model.canvas)
       visible.set(id, {layer, image, model, exiting, target: old?.target ?? null,
-        restore: !old || old.restore || old.exiting})
+        eye: old?.eye ?? null, restore: !old || old.restore || old.exiting})
       return layer
     }
 
     // Targets belong to this mount, never to a download or a cached model.
     // Late loads and resumed stages draw the latest requested pose directly.
-    function expression(id: string, target: string | null, restore: boolean) {
+    function expression(id: string, target: string | null, eye: string | null, restore: boolean) {
       const actor = visible.get(id)
       if (!actor || actor.exiting) return
       actor.target = target
+      actor.eye = eye
       actor.restore ||= restore || !actor.model.player || reduced()
     }
 
