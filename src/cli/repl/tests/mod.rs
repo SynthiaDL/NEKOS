@@ -41,7 +41,9 @@ fn command_parser_parses_core_repl_commands() {
         (":session new", Command::SessionNew(None)),
         (
             ":session new bakery",
-            Command::SessionNew(Some(super::command::SessionSceneSource::Id("bakery".into()))),
+            Command::SessionNew(Some(super::command::SessionSceneSource::Id(
+                "bakery".into(),
+            ))),
         ),
         (
             ":session new --file my-scene.toml",
@@ -580,8 +582,7 @@ struct ReplComponentConfig {
 fn repl_component_config() -> ReplComponentConfig {
     use nekos::{
         components::{
-            options::config::file::OptionsConfigFile,
-            review::config::file::load_review_config,
+            options::config::file::OptionsConfigFile, review::config::file::load_review_config,
             writing::config::file::WritingConfigFile,
         },
         orchestrator::config::{WorkflowConfig, WorkflowConfigData},
@@ -589,9 +590,11 @@ fn repl_component_config() -> ReplComponentConfig {
     let root = Path::new(CONFIG_FIXTURES);
     let writing = WritingConfigFile::load(&root.join("writing.toml")).unwrap();
     ReplComponentConfig {
-        workflow: WorkflowConfig::new(WorkflowConfigData { max_revision_rounds: 3 })
-            .check()
-            .unwrap(),
+        workflow: WorkflowConfig::new(WorkflowConfigData {
+            max_revision_rounds: 3,
+        })
+        .check()
+        .unwrap(),
         writer: writing.draft(root).unwrap(),
         revision_writer: writing.revision(root).unwrap(),
         review: load_review_config(&root.join("review.toml")).unwrap(),
@@ -784,10 +787,7 @@ fn presentation_preserves_completed_effects_before_a_later_failure() {
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     terminal::render(&execution, &mut out, &mut err).unwrap();
-    assert_eq!(
-        String::from_utf8(out).unwrap(),
-        "主控角色已设置为：嘉祥\n"
-    );
+    assert_eq!(String::from_utf8(out).unwrap(), "主控角色已设置为：嘉祥\n");
     assert_eq!(
         String::from_utf8(err).unwrap(),
         "命令执行失败: create failed\n请修正输入后重试。\n"
@@ -891,7 +891,10 @@ async fn debug_config_and_lanes_return_structured_data() {
     let config_res = executor.execute(Command::DebugConfig).await;
     assert!(config_res.failure.is_none());
     let [Event::Config(config_info)] = config_res.events.as_slice() else {
-        panic!("expected single Event::Config, got {} events", config_res.events.len());
+        panic!(
+            "expected single Event::Config, got {} events",
+            config_res.events.len()
+        );
     };
     let mut rendered_config = Vec::new();
     super::terminal::render_config(&mut rendered_config, config_info).unwrap();
@@ -1677,7 +1680,9 @@ fn debug_state_and_config_and_planning_render_details() {
         "{config_str}"
     );
     assert!(
-        config_str.contains("建议选项: 启用=true, 数量=3, history=full, 纠错预算=1, 绑定=opt_backend:opt_model"),
+        config_str.contains(
+            "建议选项: 启用=true, 数量=3, history=full, 纠错预算=1, 绑定=opt_backend:opt_model"
+        ),
         "{config_str}"
     );
     assert!(
@@ -1750,9 +1755,17 @@ fn debug_state_and_config_and_planning_render_details() {
     assert!(plan_str.contains("红豆@厨房"), "{plan_str}");
     assert!(plan_str.contains("背景人物数: 1"), "{plan_str}");
     let mut bg_out = Vec::new();
-    render_planning(&mut bg_out, &planning_state, Some(&PlanningAction::Background)).unwrap();
+    render_planning(
+        &mut bg_out,
+        &planning_state,
+        Some(&PlanningAction::Background),
+    )
+    .unwrap();
     let bg_str = String::from_utf8(bg_out).unwrap();
-    assert!(bg_str.contains("红豆@厨房（离屏自 2026-10-01T12:00:00Z"), "{bg_str}");
+    assert!(
+        bg_str.contains("红豆@厨房（离屏自 2026-10-01T12:00:00Z"),
+        "{bg_str}"
+    );
 }
 
 #[test]
@@ -2546,9 +2559,10 @@ async fn options_warning_reaches_stderr_through_executor_and_renderer() {
     let dir = tempfile::tempdir().unwrap();
     let runtime =
         offline_runtime_with_options(&dir.path().join("db"), Some(Box::new(WarningOptions))).await;
-    let mut executor = super::execute::Executor::new(&runtime, "嘉祥", PathBuf::from(SCENE_FIXTURES))
-        .await
-        .unwrap();
+    let mut executor =
+        super::execute::Executor::new(&runtime, "嘉祥", PathBuf::from(SCENE_FIXTURES))
+            .await
+            .unwrap();
     assert!(
         executor
             .execute(Command::SessionNew(None))
@@ -2604,7 +2618,12 @@ context = """
     assert!(first.failure.is_none());
     let first_id = executor.current_session_id().unwrap().to_owned();
     assert_eq!(
-        executor.session_echo(&first_id).await.unwrap().scene_title.as_deref(),
+        executor
+            .session_echo(&first_id)
+            .await
+            .unwrap()
+            .scene_title
+            .as_deref(),
         Some("Morning v1")
     );
 
@@ -2633,13 +2652,19 @@ context = """
         .await;
     assert!(forked.failure.is_none());
     let fork_id = executor.current_session_id().unwrap().to_owned();
-    let fork_ctx = nekos::components::context::persistence::load_context(runtime.storage(), &fork_id)
-        .await
-        .unwrap();
+    let fork_ctx =
+        nekos::components::context::persistence::load_context(runtime.storage(), &fork_id)
+            .await
+            .unwrap();
     assert!(fork_ctx.scene_context.contains("第一版场景前情"));
     assert_eq!(fork_ctx.current_time, "2026-09-04T08:00:00+09:00");
     assert_eq!(
-        executor.session_echo(&fork_id).await.unwrap().scene_title.as_deref(),
+        executor
+            .session_echo(&fork_id)
+            .await
+            .unwrap()
+            .scene_title
+            .as_deref(),
         Some("Morning v1")
     );
 
@@ -2658,7 +2683,12 @@ context = """
     assert!(second_ctx.scene_context.contains("第二版场景前情"));
     assert_eq!(second_ctx.current_time, "2026-09-04T08:30:00+09:00");
     assert_eq!(
-        executor.session_echo(&second_id).await.unwrap().scene_title.as_deref(),
+        executor
+            .session_echo(&second_id)
+            .await
+            .unwrap()
+            .scene_title
+            .as_deref(),
         Some("Morning v2")
     );
 
@@ -2682,7 +2712,9 @@ context = "[外部路径场景]"
     )
     .unwrap();
     let third = executor
-        .execute(Command::SessionNew(Some(SessionSceneSource::File(external))))
+        .execute(Command::SessionNew(Some(SessionSceneSource::File(
+            external,
+        ))))
         .await;
     assert!(third.failure.is_none());
     assert!(third.events.iter().any(|e| matches!(
@@ -2699,7 +2731,12 @@ context = "[外部路径场景]"
             .unwrap();
     assert!(third_ctx.scene_context.contains("外部路径场景"));
     assert_eq!(
-        executor.session_echo(&third_id).await.unwrap().scene_title.as_deref(),
+        executor
+            .session_echo(&third_id)
+            .await
+            .unwrap()
+            .scene_title
+            .as_deref(),
         Some("External Scene")
     );
 }
@@ -2804,9 +2841,7 @@ async fn zero_turn_scene_session_displays_scene_context_until_first_turn_commits
         .await
         .unwrap();
 
-    let mut resumed_executor = Executor::new(&runtime, "嘉祥", scenes_dir)
-        .await
-        .unwrap();
+    let mut resumed_executor = Executor::new(&runtime, "嘉祥", scenes_dir).await.unwrap();
     let reloaded = resumed_executor
         .execute(Command::SessionLoad(scene_session_id))
         .await;
@@ -3272,15 +3307,14 @@ async fn orchestrator_debug_config_populates_writing_expression_and_drama_interv
         .unwrap();
     let root = Path::new(CONFIG_FIXTURES);
     let prompts = repl_component_config();
-    let planner =
-        nekos::components::planning::config::file::PlanningConfigFile::load(&root.join("planning.toml"))
-            .unwrap()
-            .resolve_checked(root)
-            .unwrap()
-            .expect("fixture enables planner");
-    let drama = planner
-        .drama()
-        .expect("fixture enables drama_designer");
+    let planner = nekos::components::planning::config::file::PlanningConfigFile::load(
+        &root.join("planning.toml"),
+    )
+    .unwrap()
+    .resolve_checked(root)
+    .unwrap()
+    .expect("fixture enables planner");
+    let drama = planner.drama().expect("fixture enables drama_designer");
     let iv = drama.intervention();
 
     let mut review = prompts.review.clone().into_unchecked();
@@ -3396,7 +3430,13 @@ async fn orchestrator_debug_config_populates_writing_expression_and_drama_interv
         )),
         "{rendered}"
     );
-    for secret_marker in ["API_KEY", "Bearer ", "sk-", "SECRET", "prompts/writing/turn-reminder.md"] {
+    for secret_marker in [
+        "API_KEY",
+        "Bearer ",
+        "sk-",
+        "SECRET",
+        "prompts/writing/turn-reminder.md",
+    ] {
         assert!(!rendered.contains(secret_marker), "{rendered}");
     }
 }
@@ -3582,10 +3622,7 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
         "drama_draw should render Chinese summary instead of dumping DramaState JSON:\n{drama_rendered}"
     );
     let drama_disabled = render_single("drama_draw", "null".into());
-    assert!(
-        drama_disabled.contains("Drama 未启用"),
-        "{drama_disabled}"
-    );
+    assert!(drama_disabled.contains("Drama 未启用"), "{drama_disabled}");
     let drama_no_trace = render_single(
         "drama_draw",
         serde_json::to_string(&nekos::components::planning::drama::DramaState::default()).unwrap(),
@@ -3764,7 +3801,10 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
         "{proposal_out}"
     );
     let proposal_empty = render_single("proposal_rejections", "[]".into());
-    assert!(proposal_empty.contains("本轮无被否决提案"), "{proposal_empty}");
+    assert!(
+        proposal_empty.contains("本轮无被否决提案"),
+        "{proposal_empty}"
+    );
     let proposal_fallback = render_single("proposal_rejections", r#"{"oops":1}"#.into());
     assert!(
         proposal_fallback.contains("\"oops\": 1"),
@@ -3822,7 +3862,8 @@ fn local_diagnostic_stages_render_chinese_summaries_and_fall_back_on_malformed_j
     .to_string();
     let wish_solo_out = render_single("drama_wish_seed", wish_solo_json);
     assert!(
-        wish_solo_out.contains("偏置对象=独自") && wish_solo_out.contains("独自(1000)（骰点=1 -> 独自）"),
+        wish_solo_out.contains("偏置对象=独自")
+            && wish_solo_out.contains("独自(1000)（骰点=1 -> 独自）"),
         "{wish_solo_out}"
     );
     let wish_fallback = render_single("drama_wish_seed", r#"{"seed":"incomplete"}"#.into());
@@ -4028,7 +4069,9 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
                     let call = self.0.fetch_add(1, Ordering::SeqCst);
                     if call == 0 {
                         serde_json::json!({
-                            "actions":[], "edits": [{"p": 1, "op": "cut", "who": ["香草", "巧克力"]}],
+                            "actions":[],
+                            "moves":[{"p": 1, "op": "enter_toward", "who": "香草", "to": "玩家", "side": "auto", "evidence": "欢迎回来"}],
+                            "shots": [{"p": 1, "cast": ["香草", "巧克力"]}],
                             "expressions": [
                                 {"p": 1, "who": "香草", "target": "smile", "eye": null, "phrase": null},
                                 {"p": 1, "who": "巧克力", "target": "smile", "eye": null, "phrase": "欢迎回来"},
@@ -4037,7 +4080,9 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
                         })
                     } else if call == 1 {
                         serde_json::json!({
-                            "actions":[], "edits": [{"p": 1, "op": "near", "who": ["香草"]}],
+                            "actions":[],
+                            "moves":[{"p": 1, "op": "bow", "who": "香草", "to": "玩家", "side": "auto", "evidence": "点头"}],
+                            "shots": [{"p": 1, "cast": ["香草"]}],
                             "expressions": [
                                 {"p": 1, "who": "香草", "target": "sad", "eye": null, "phrase": "不存在的短语"}
                             ]
@@ -4047,10 +4092,14 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
                             serde_json::from_str(&request.input.text()).unwrap();
                         let repair = &data["protocol_correction"];
                         assert_eq!(repair["scope"], "expressions");
-                        assert_eq!(repair["locked_edits"][0]["op"], "near");
+                        assert_eq!(repair["locked_shots"][0]["cast"][0], "香草");
+                        assert_eq!(
+                            repair["locked_moves"],
+                            serde_json::json!([{"p": 1, "op": "bow", "who": "香草", "to": "玩家", "side": "auto", "evidence": "点头"}])
+                        );
                         assert_eq!(repair["instruction"], "fixture repair direction");
                         serde_json::json!({
-                            "actions":[], "edits": [],
+                            "actions":[], "moves":[], "shots": [],
                             "expressions": [
                                 {"p": 1, "who": "香草", "target": "sad", "eye": null, "phrase": "给巧克力的"}
                             ]
@@ -4099,14 +4148,8 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
         adv_portraits::install(&dir.path().join("cast"), &catalog),
     )
     .unwrap();
-    let runtime = fixture_runtime(
-        &dir.path().join("db"),
-        None,
-        client,
-        catalog,
-        Some(binding),
-    )
-    .await;
+    let runtime =
+        fixture_runtime(&dir.path().join("db"), None, client, catalog, Some(binding)).await;
     let scenes = dir.path().join("scenes");
     std::fs::create_dir(&scenes).unwrap();
     std::fs::write(
@@ -4135,7 +4178,11 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
             .execute(Command::parse(":session new la-soleil-friday").unwrap())
             .await,
     );
-    let empty_adv = render_cmd(&executor.execute(Command::parse(":debug adv").unwrap()).await);
+    let empty_adv = render_cmd(
+        &executor
+            .execute(Command::parse(":debug adv").unwrap())
+            .await,
+    );
     assert!(
         empty_adv.contains("[ADV 演出] 当前提交没有演出记录"),
         "{empty_adv}"
@@ -4143,10 +4190,16 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
 
     // Turn 1: valid camera + phrase-triggered expression
     render_cmd(&executor.execute(Command::parse(":continue").unwrap()).await);
-    let adv_turn1 = render_cmd(&executor.execute(Command::parse(":debug adv").unwrap()).await);
+    let adv_turn1 = render_cmd(
+        &executor
+            .execute(Command::parse(":debug adv").unwrap())
+            .await,
+    );
     assert!(
         adv_turn1.contains("[ADV 演出]")
-            && adv_turn1.contains("立绘入镜 1/1 页，近景 0 页，微动作 0 次，短语触发表情 2 次"),
+            && adv_turn1.contains(
+                "立绘入镜 1/1 页，近景 0 页，走位与身体动作 1 次，微动作 0 次，短语触发表情 2 次"
+            ),
         "{adv_turn1}"
     );
     let adv_turn1_json = render_cmd(
@@ -4178,10 +4231,16 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
 
     // Turn 2 keeps the validated camera while correcting the expression cue.
     render_cmd(&executor.execute(Command::parse(":continue").unwrap()).await);
-    let adv_turn2 = render_cmd(&executor.execute(Command::parse(":debug adv").unwrap()).await);
+    let adv_turn2 = render_cmd(
+        &executor
+            .execute(Command::parse(":debug adv").unwrap())
+            .await,
+    );
     assert!(
         adv_turn2.contains("[ADV 演出]")
-            && adv_turn2.contains("立绘入镜 1/1 页，近景 1 页，微动作 0 次，短语触发表情 1 次"),
+            && adv_turn2.contains(
+                "立绘入镜 1/1 页，近景 0 页，走位与身体动作 1 次，微动作 0 次，短语触发表情 1 次"
+            ),
         "{adv_turn2}"
     );
     let attempt_turn2 = render_cmd(
@@ -4221,7 +4280,7 @@ impl nekos_inference::types::StructuredClient for WebModel {
                 let p = data["pages"].as_array().unwrap().len();
                 serde_json::json!({
                     "actions":[{"p":p,"op":"lift","who":"巧克力"}],
-                    "edits":[{"p":p,"op":"cut","who":["香草","巧克力"]}],
+                    "moves":[], "shots":[{"p":p,"cast":["香草","巧克力"]}],
                     "expressions":[
                         {"p":p,"who":"香草","target":"closed_smile","eye":null,"phrase":null},
                         {"p":p,"who":"巧克力","target":"smile","eye":null,"phrase":"欢迎回来"},

@@ -56,10 +56,10 @@ export function portraitPack(pack: PortraitCatalog) {
     }
     return match
   }
-  function shot(camera: string | undefined, cast: readonly { id: string }[]) {
+  function shot(camera: string | undefined, cast: readonly { id: string }[], basis=cast.length) {
     if (!camera || camera === 'empty') return
-    const pair = camera === 'normal' && cast.length === 2
-    const lens = pack.lenses[camera === 'near' ? 'near' : pack.layouts[cast.length - 1].lens]
+    const pair = basis === 2 && camera !== 'near'
+    const lens = pack.lenses[camera === 'near' ? 'near' : pack.layouts[basis - 1].lens]
     const close = camera === 'near' ? actors.get(cast[0].id)!.nearFrame : undefined
     let { anchorY, crop } = close ?? lens
     let { maxHeightCqw } = lens

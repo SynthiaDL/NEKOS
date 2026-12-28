@@ -6,7 +6,7 @@ import { readPortraitManifest } from './adv-portraits.ts'
 import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
 import { isLift } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
 import { createIdleSession, readFrame, type DeviceFactory, type IdleFrame } from '../src/cli/repl/web/frontend/adv/idle.ts'
-import { createDevice, prepareDriver, type Device } from '../src/cli/repl/web/frontend/adv/emote.ts'
+import { createDevice, prepareDriver, type BodyPose, type Device } from '../src/cli/repl/web/frontend/adv/emote.ts'
 
 const { portraits: layoutFixture, binding: layoutBinding } = readPortraitManifest(manifestFixture)
 
@@ -1520,4 +1520,230 @@ test('createDevice 初始化失败时立即释放 WebGL 上下文并移除监听
   await assert.rejects(loading, /待机驱动不可用/)
   assert.equal(frames, 0)
   assert.equal(loseContextCalls, 2)
+})
+
+test('idle pose() 驱动差分并支持可见退场姿态更新，未变化与隐藏退场不误绘', async t => {
+  const env = setupEnv(t)
+  t.mock.method(globalThis, 'fetch', async (url: string) => psbResponseFor(url))
+
+  const calls: { actor: string; elapsed: number; restore: boolean; aperture: number; pose: BodyPose | undefined }[] = []
+  let nextActor = ''
+  const session = createIdleSession(1600, () => false, async () => ({
+    resize() {},
+    destroy() {},
+    open() {
+      const actor = nextActor
+      return {
+        finish() {},
+        ...noLift,
+        canTalk: false,
+        silence() {},
+        draw(elapsed, _target, _eye, restore, aperture, pose) {
+          calls.push({ actor, elapsed, restore, aperture, pose: pose ? { ...pose } : undefined })
+        }
+      }
+    }
+  }))
+
+  nextActor = 'vanilla'
+  session.preload(['vanilla'])
+  await flushAsync()
+  nextActor = 'chocola'
+  session.preload(['chocola'])
+  await flushAsync()
+
+  const stage = session.attach(env.artEl, () => false)
+  const vImg = env.makeImage('vanilla') as unknown as HTMLImageElement
+  const vLayer = stage.actor('vanilla', vImg, false) as unknown as FakeElement
+  env.art.append(vLayer)
+
+  // Initial pose set before sync() is delivered on the first synchronous draw.
+  stage.pose('vanilla', { body_UD: 24, body_slant: -8, head_LR: -12 })
+  stage.sync()
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].pose, { body_UD: 24, body_slant: -8, head_LR: -12 })
+
+  // Clearing pose to undefined / {} triggers synchronous pose update on sync() and clears to undefined.
+  stage.pose('vanilla', undefined)
+  stage.sync()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].pose, undefined)
+
+  // Setting same empty pose again does not trigger a redundant sync draw.
+  stage.pose('vanilla', {})
+  stage.sync()
+  assert.equal(calls.length, 2)
+
+  // Re-apply lean, then mark vanilla exiting: updating pose while exiting draws once with elapsed=0, restore=false, no rAF spin.
+  stage.pose('vanilla', { body_UD: 24, head_UD: 22 })
+  stage.sync()
+  assert.equal(calls.length, 3)
+  assert.equal(stage.actor('vanilla', vImg, true), vLayer)
+  // Unchanged pose on exiting actor does not draw.
+  stage.pose('vanilla', { body_UD: 24, head_UD: 22 })
+  stage.sync()
+  assert.equal(calls.length, 3)
+
+  // Changing pose on visible exiting actor (clearing lean while walking out) schedules draw and runs once with elapsed=0.
+  stage.pose('vanilla', {})
+  assert.equal(env.queue.size, 1)
+  env.tick(performance.now() + 30)
+  assert.equal(calls.length, 4)
+  assert.deepEqual(calls[3], { actor: 'vanilla', elapsed: 0, restore: false, aperture: 0, pose: {} })
+  // Exiting-only draw does not spin rAF after clearing dirty state.
+  assert.equal(env.queue.size, 0)
+
+  // Hidden exiting actor must never pop in even if pose() is called.
+  const cImg = env.makeImage('chocola') as unknown as HTMLImageElement
+  const cLayer = stage.actor('chocola', cImg, true) as unknown as FakeElement
+  env.art.append(cLayer)
+  stage.pose('chocola', { body_UD: 12 })
+  stage.sync()
+  assert.equal(calls.length, 4)
+  assert.equal(cLayer.children[1].hidden, true)
+  assert.equal((cImg as unknown as FakeElement).style.visibility, '')
+
+  session.destroy()
+})
+
+test('emote pose 通过 staging 差分层写入已知轴、跳过缺失变量、清空归零并与口型表情微跳共存', async t => {
+  const variables = ['face_talk', 'face_eye_open', 'move_UD', 'body_UD', 'head_LR', 'body_slant']
+  const mainTimelines = ['base_idle', 'joy', lift.timeline]
+  const playing = new Set<string>()
+  const diffs: [number, string, string, number, number, number][] = []
+  const eyeWrites: number[] = []
+
+  class FakeWebGL {
+    NO_ERROR = 0; VERTEX_SHADER = 1; FRAGMENT_SHADER = 2; LINK_STATUS = 3; ARRAY_BUFFER = 4
+    STATIC_DRAW = 5; FRAMEBUFFER = 6; SCISSOR_TEST = 7; BLEND = 8; STENCIL_TEST = 9; FLOAT = 10
+    TEXTURE0 = 11; TEXTURE_2D = 12; TEXTURE_MIN_FILTER = 13; TEXTURE_MAG_FILTER = 14; LINEAR = 15
+    TEXTURE_WRAP_S = 16; TEXTURE_WRAP_T = 17; CLAMP_TO_EDGE = 18; TRIANGLES = 19
+    drawingBufferWidth = 256; drawingBufferHeight = 384
+    isContextLost() { return false }
+    getError() { return 0 }
+    getExtension() { return { loseContext() {} } }
+    createProgram() { return {} }
+    createShader() { return {} }
+    shaderSource() {}
+    compileShader() {}
+    attachShader() {}
+    deleteShader() {}
+    bindAttribLocation() {}
+    linkProgram() {}
+    getProgramParameter() { return true }
+    createBuffer() { return {} }
+    bindBuffer() {}
+    bufferData() {}
+    bindFramebuffer() {}
+    viewport() {}
+    disable() {}
+    useProgram() {}
+    enableVertexAttribArray() {}
+    vertexAttribPointer() {}
+    activeTexture() {}
+    bindTexture() {}
+    texParameteri() {}
+    drawArrays() {}
+  }
+
+  const fakeGl = new FakeWebGL()
+  const fakeScript = {
+    src: '',
+    onload: null as (() => void) | null,
+    onerror: null as (() => void) | null,
+    createDevice() {
+      return {
+        GL: { init() {}, createContext() { return 1 }, makeContextCurrent() {}, contexts: [undefined, { GLctx: fakeGl }] },
+        EmoteDevice_Initialize() {}, EmoteDevice_Finish() {}, EmoteDevice_ChangeFrameBufferSize() {},
+        EmoteDevice_SetMaskMode() {}, EmoteDevice_SetProtectTranslucentTextureColor() {}, EmoteDevice_SetMaskRegionClipping() {},
+        EmoteDevice_CreateEmoteTexture2() { return 9 }, EmoteDevice_DeleteEmoteTexture2() {},
+        EmoteDevice_GetEmoteTexture2Tex() { return {} },
+        EmotePlayer_Initialize() { return 21 },
+        EmotePlayer_GetCharaProfile() { return 0 },
+        EmotePlayer_SetMeshDivisionRatio() {}, EmotePlayer_SetCoord() {}, EmotePlayer_SetScale() {}, EmotePlayer_SetColor() {},
+        EmotePlayer_SetVariable(_id: number, key: string, value: number) { if (key === 'face_eye_open') eyeWrites.push(value) },
+        EmotePlayer_CountVariables() { return variables.length },
+        EmotePlayer_GetVariableLabelAt(_id: number, index: number) { return variables[index] },
+        EmotePlayer_SetVariableDiff(...args: [number, string, string, number, number, number]) { diffs.push(args) },
+        EmotePlayer_CountMainTimelines() { return mainTimelines.length },
+        EmotePlayer_GetMainTimelineLabelAt(_id: number, i: number) { return mainTimelines[i] },
+        EmotePlayer_IsTimelinePlaying(_id: number, name: string) { return playing.has(name) ? 1 : 0 },
+        EmotePlayer_IsLoopTimeline(_id: number, name: string) { return name === 'blink_loop' ? 1 : 0 },
+        EmotePlayer_GetTimelineTotalFrameCount() { return 30 },
+        EmotePlayer_PlayTimeline(_id: number, name: string) { playing.add(name) },
+        EmotePlayer_StopTimeline(_id: number, name: string) { playing.delete(name) },
+        EmotePlayer_Update() {}, EmotePlayer_DrawToTexture2() {}, EmotePlayer_Finish() {}
+      }
+    },
+    remove() {}
+  }
+  const fakeDoc = {
+    body: { append() {} },
+    head: { append(node: typeof fakeScript) { queueMicrotask(() => node.onload?.()) } },
+    createElement(tag: string) {
+      if (tag === 'iframe') return { contentDocument: fakeDoc, remove() {} }
+      if (tag === 'script') return fakeScript
+      return { width: 0, height: 0, getContext: (k: string) => k === 'webgl' ? fakeGl : null, addEventListener() {}, removeEventListener() {} }
+    }
+  }
+  for (const [name, value] of Object.entries({ document: fakeDoc, WebGLRenderingContext: FakeWebGL })) {
+    const prior = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+    t.after(() => {
+      if (prior) Object.defineProperty(globalThis, name, prior)
+      else Reflect.deleteProperty(globalThis, name)
+    })
+  }
+
+  const device = await createDevice('/api/adv/idle/v1/chocola.js', { width: 1200, height: 1800 }, new AbortController().signal)
+  device.resize(512)
+  const target = {
+    width: 0, height: 0, hidden: false,
+    getContext: (k: string) => k === '2d' ? { globalCompositeOperation: '', drawImage() {} } : null
+  } as unknown as HTMLCanvasElement
+  const frame: IdleFrame = {
+    eyeX: 500, eyeY: 600, scale: 1.2,
+    timelines: { lift, main: 'base_idle', waiting: 'blink_loop' },
+    expressions: { neutral: 'base_idle', smile: 'joy', surprise: 'joy', sad: 'joy' },
+    eyes: { circle_eyes: 30 }
+  }
+  const player = device.open(validPsb(), frame, target)
+
+  // Apply pose with both present axes (body_UD, head_LR) and missing axes (head_UD, face_eye_UD) + face_talk + expression + comic eye + lift
+  assert(player.startLift())
+  player.draw(16, 'smile', 'circle_eyes', false, 3, { body_UD: 24, head_LR: -12, head_UD: 22, face_eye_UD: 18 })
+  assert.deepEqual(diffs, [
+    [21, 'staging', 'body_UD', 24, 0, 0],
+    [21, 'staging', 'head_LR', -12, 0, 0],
+    [21, 'ADV', 'face_talk', 3, 0, 0]
+  ])
+  assert.deepEqual(eyeWrites, [30])
+  assert(player.lifting && playing.has('joy'))
+
+  // Same pose values on next frame are deduplicated; changing only body_slant writes only body_slant
+  diffs.length = 0
+  player.draw(16, 'smile', 'circle_eyes', false, 3, { body_UD: 24, head_LR: -12, body_slant: -8 })
+  assert.deepEqual(diffs, [[21, 'staging', 'body_slant', -8, 0, 0]])
+
+  // Clearing pose to {} clears only previously driven axes back to 0; face_talk stays independent
+  diffs.length = 0
+  player.draw(16, 'smile', 'circle_eyes', false, 3, {})
+  assert.deepEqual(diffs, [
+    [21, 'staging', 'body_UD', 0, 0, 0],
+    [21, 'staging', 'body_slant', 0, 0, 0],
+    [21, 'staging', 'head_LR', 0, 0, 0]
+  ])
+
+  // Setting pose then clearing with undefined also resets driven axes cleanly to 0
+  diffs.length = 0
+  player.draw(16, 'smile', 'circle_eyes', false, 2, { body_UD: 12 })
+  player.draw(16, 'smile', 'circle_eyes', false, 2, undefined)
+  assert.deepEqual(diffs, [
+    [21, 'staging', 'body_UD', 12, 0, 0],
+    [21, 'ADV', 'face_talk', 2, 0, 0],
+    [21, 'staging', 'body_UD', 0, 0, 0]
+  ])
+
+  player.finish()
+  device.destroy()
 })

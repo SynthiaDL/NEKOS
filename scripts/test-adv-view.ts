@@ -1,3 +1,5 @@
+import {choreography} from '../src/cli/repl/web/frontend/adv/motion.ts'
+import type {Move, PoseState} from '../src/cli/repl/web/frontend/adv/staging.ts'
 import { idleBottom, installPortraits, maxAnchorY } from '../src/cli/repl/web/frontend/adv/portraits.ts'
 import manifestFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
 import { readPortraitManifest } from './adv-portraits.ts'
@@ -12,7 +14,7 @@ import { syncBackgrounds, prepareIdle, prepareStage, releaseImages, renderStage,
 import { type Page, actorTracks, frameAt, readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 import { createImagePool } from '../src/cli/repl/web/frontend/adv/images.ts'
 import type { IdleStage } from '../src/cli/repl/web/frontend/adv/idle.ts'
-const noLift = {startLift: () => false, stopLift() {}, lifting: () => false}
+const noLift = {pose() {}, startLift: () => false, stopLift() {}, lifting: () => false}
 
 const base = 'http://localhost:3000/reader/'
 const actor = (id: string, x: number) => ({ id, src: './assets/' + id + '.png', x, focus: true, expression: null })
@@ -107,7 +109,7 @@ function fakeStage(t: TestContext) {
     decoded = Promise.withResolvers<void>()
     requests = 0
     dataset: Record<string,string> = {}
-    style = { translate:'', opacity:'', setProperty(name:string, value:string) { Reflect.set(this,name,value) } }
+    style = { left:'', zIndex:'', translate:'', transform:'', transformOrigin:'', opacity:'', setProperty(name:string, value:string) { Reflect.set(this,name,value) } }
     classList = { contains: (key:string) => this.className.split(' ').includes(key) }
     get previousElementSibling(): FakeImage | undefined { return art.children[art.children.indexOf(this)-1] }
     get parentElement(): unknown { return art.children.includes(this) ? art : null }
@@ -1993,4 +1995,380 @@ test('renderStage 与 prepareStage 兼容待机图层包装，复用内层图片
   exitPaint(1)
   assert.equal(pruneCalls, 1)
   assert.equal(art.children.includes(firstWrapper as unknown as typeof art.children[number]), false)
+})
+
+const basePose = (): PoseState => ({playerNear:null,nearPlayer:[],facing:null,leaning:[],pan:0})
+function move(op: Move['op'],who:string,to:string|null=null,side:Move['side']='auto',evidence='早上好'): Move {
+  return {p:1,op,who,to,side,evidence}
+}
+function staged(before:Page|undefined, cast:Record<string,number>, cue:NonNullable<Page['cue']>, moves:Move[], change:Partial<PoseState>={}, lens?: number):Page {
+  const entries=Object.entries(cast)
+  const start=before?.staging?.state??basePose()
+  const staging={before:before?.actors.map(a=>a.id)??[],moves,start,state:{...start,...change},lens:lens ?? (entries.length?1:0)}
+  const raw={...page('story',entries.map(([id,x])=>actor(id,x))),
+    camera:entries.length===0?'empty':entries.length>2?'group':'normal',cue,action:null,staging}
+  return readStory({title:'试镜',pages:[raw]},base).pages[0]
+}
+
+test('实进退不透明且让位单调，离开不补位；同侧交接先出后入', t=>{
+  const solo=staged(undefined,{maple:50},'cut',[])
+  const pair=staged(solo,{maple:31,cinnamon:69},'enter',[move('enter','cinnamon',null,'right')])
+  const exit=staged(pair,{maple:31},'exit',[move('exit','cinnamon')])
+  const plan=choreography(solo,pair)!
+  assert.equal(plan.sample('maple',110).x,50)
+  let x=50
+  for(let ms=0;ms<=plan.duration;ms+=5){
+    const stayed=plan.sample('maple',ms),guest=plan.sample('cinnamon',ms)
+    assert(stayed.x<=x&&stayed.x>=31)
+    assert.equal(stayed.opacity,1)
+    assert.equal(guest.opacity,1)
+    assert.equal(guest.pan,0)
+    x=stayed.x
+  }
+  assert.equal(x,31)
+  assert.equal(plan.sample('cinnamon',0).path,1)
+  assert.equal(plan.sample('cinnamon',plan.duration).path,0)
+  assert(plan.sample('maple',300).dip>.9)
+  const out=choreography(pair,exit)!
+  assert.equal(out.sample('maple',out.duration).x,31)
+  assert.equal(out.sample('cinnamon',out.duration).path,1)
+  const handoff=staged(pair,{maple:31,vanilla:69},'exchange',[move('exit','cinnamon'),move('enter','vanilla')])
+  const exchange=choreography(pair,handoff)!
+  assert.equal(exchange.sample('vanilla',500).path,1)
+  assert.equal(exchange.sample('cinnamon',700).path,1)
+  const {art,element,preload}=fakeStage(t)
+  const paint=renderStage(element,pair,handoff,preload)
+  paint(.3)
+  assert.equal(art.children.filter(a=>a.dataset.actor).length,3)
+  paint(1)
+  assert.equal(art.children.filter(a=>a.dataset.actor).length,2)
+  assert(!art.children.some(a=>a.dataset.actor==='cinnamon'))
+})
+
+test('换位有前后通道，欠身和解除俯身只撤回姿态，快速补完与重播落点一致',()=>{
+  const group=staged(undefined,{maple:22,cinnamon:50,vanilla:78},'cut',[])
+  const swapped=staged(group,{cinnamon:22,maple:50,vanilla:78},'hold',[move('swap','maple','cinnamon')])
+  const plan=choreography(group,swapped)!
+  assert(plan.sample('maple',500).layer>plan.sample('cinnamon',500).layer)
+  assert.equal(plan.sample('vanilla',500).x,78)
+  assert.equal(plan.sample('maple',0).x,22)
+  assert.equal(plan.sample('maple',plan.duration).x,50)
+  const cast={cinnamon:22,maple:61,vanilla:78}
+  const joined=staged(swapped,cast,'hold',[move('join','maple','vanilla')])
+  const join=choreography(swapped,joined)!
+  assert.equal(join.sample('maple',join.duration).x,61)
+  const bow=staged(joined,cast,'hold',[move('bow','maple','玩家')])
+  const pose=choreography(joined,bow)!
+  assert(pose.sample('maple',520).pose.body_UD!>0)
+  assert.equal(pose.sample('maple',pose.duration).x,61)
+  assert.deepEqual(pose.sample('maple',pose.duration).pose,{})
+  const lean=staged(bow,cast,'hold',[move('lean_hold','maple','物件')],{leaning:[{id:'maple',dir:-1}]})
+  const up=staged(lean,cast,'hold',[move('straighten','maple')],{leaning:[]})
+  assert(choreography(lean,lean)!.sample('maple',0).pose.body_UD!>0)
+  const rise=choreography(lean,up)!
+  assert.deepEqual(rise.sample('maple',rise.duration).pose,{})
+  assert.deepEqual(plan.sample('maple',500),choreography(group,swapped)!.sample('maple',500))
+})
+
+test('玩家和人物走近的最终目标相同，只有玩家带动旁人及背景，转头时共享水平位移',()=>{
+  const cast={maple:31,cinnamon:69}
+  const pair=staged(undefined,cast,'cut',[])
+  const actorNear=staged(pair,cast,'hold',[move('toward','cinnamon','玩家')],{nearPlayer:['cinnamon']})
+  const playerNear=staged(pair,cast,'hold',[move('toward','玩家','cinnamon')],{playerNear:'cinnamon'})
+  const walk=choreography(pair,actorNear)!,camera=choreography(pair,playerNear)!
+  assert.equal(walk.sample('cinnamon',760).scale,camera.sample('cinnamon',760).scale)
+  assert.equal(walk.sample('maple',760).scale,1)
+  assert(camera.sample('maple',760).scale>1)
+  assert.equal(walk.view(760).zoom,0)
+  assert.equal(camera.view(760).zoom,1)
+  const look=staged(actorNear,cast,'hold',[move('turn','玩家','maple','left')],{facing:'maple',pan:8})
+  const turn=choreography(actorNear,look)!
+  assert.equal(turn.sample('maple',310).pan,turn.view(310).pan)
+  assert(turn.sample('cinnamon',310).layer>turn.sample('maple',310).layer)
+  assert.equal(choreography(look,look)!.sample('maple',0).pan,8)
+  assert.throws(()=>staged(pair,cast,'hold',[move('back','cinnamon','玩家')]))
+  assert.throws(()=>staged(pair,cast,'hold',[],{nearPlayer:['maple']}))
+  assert.throws(()=>staged(pair,cast,'hold',[move('join','maple','maple')]))
+})
+
+test('切组先退后显，未改位置的共同人物不消失，历史首帧直接显示',()=>{
+  const pair=staged(undefined,{maple:31,cinnamon:69},'cut',[])
+  const next=staged(pair,{maple:31,vanilla:69},'cut',[])
+  const cut=choreography(pair,next)!
+  assert.equal(cut.duration,3000)
+  for(let ms=0;ms<=3000;ms+=10){
+    assert.equal(cut.sample('maple',ms).opacity,1)
+    assert.equal(cut.sample('cinnamon',ms).opacity*cut.sample('vanilla',ms).opacity,0)
+  }
+  assert.equal(choreography(next,next)!.duration,0)
+  assert.equal(choreography(next,next)!.sample('vanilla',0).opacity,1)
+})
+
+test('同一演员替换图源按同一时钟交叉淡化，跨组共同人物不重复建立',t=>{
+  const from=staged(undefined,{maple:50},'cut',[])
+  const to=staged(from,{maple:50},'hold',[])
+  to.actors[0].src=base+'assets/new.png'
+  const {element,art,preload}=fakeStage(t)
+  renderStage(element,from,from,preload)(1)
+  const first=art.children.find(a=>a.dataset.actor==='maple')!
+  const paint=renderStage(element,from,to,preload)
+  paint(.5)
+  assert.equal(first.style.opacity,'0.5')
+  assert.equal(art.children.at(-1)?.style.opacity,'0.5')
+  paint(1)
+  assert(!art.children.includes(first))
+  assert.equal(art.children.at(-1)?.style.opacity,'1')
+})
+
+test('enter_toward 连续斜线入镜与三种前移路径区分：已在场原地走近、斜线入镜、无入场先淡入后走近',()=>{
+  const solo=staged(undefined,{maple:50},'cut',[])
+  // Case 2: enter_toward continuous ~1000ms diagonal entry
+  const diagPage=staged(solo,{maple:31,cinnamon:69},'enter',[move('enter_toward','cinnamon','玩家','right')],{nearPlayer:['cinnamon']})
+  const diag=choreography(solo,diagPage)!
+  assert.equal(diag.first,false)
+  assert.equal(diag.duration,1000)
+  for(let ms=0;ms<=1000;ms+=25){
+    assert.equal(diag.sample('cinnamon',ms).opacity,1)
+  }
+  const at0=diag.sample('cinnamon',0)
+  assert.equal(at0.path,1)
+  assert.equal(at0.scale,1)
+  assert.equal(at0.dip,0)
+  assert.equal(at0.layer,-1)
+  const at200=diag.sample('cinnamon',200)
+  assert(at200.path>0&&at200.path<1)
+  assert(at200.layer<0&&at200.layer<diag.sample('maple',200).layer)
+  const at500=diag.sample('cinnamon',500)
+  assert(at500.path>0&&at500.path<1)
+  assert(at500.scale>1&&at500.scale<1.4)
+  assert(at500.layer>0&&at500.layer>diag.sample('maple',500).layer)
+  assert(at500.dip>0)
+  const atEnd=diag.sample('cinnamon',1000)
+  assert.equal(atEnd.path,0)
+  assert.equal(atEnd.scale,1.4)
+  assert.equal(atEnd.dip,0)
+  assert(atEnd.layer>0)
+
+  // Case 1: already in before + toward -> 760ms in-place approach
+  const inPlacePage=staged(solo,{maple:50},'hold',[move('toward','maple','玩家')],{nearPlayer:['maple']})
+  const inPlace=choreography(solo,inPlacePage)!
+  assert.equal(inPlace.duration,760)
+  assert.equal(inPlace.sample('maple',0).path,0)
+  assert.equal(inPlace.sample('maple',380).opacity,1)
+  assert(inPlace.sample('maple',380).scale>1&&inPlace.sample('maple',380).scale<1.4)
+  assert.equal(inPlace.sample('maple',760).scale,1.4)
+
+  // Case 3: not in before + toward without enter/enter_toward -> fade in first then approach
+  const cutApproachPage=staged(solo,{cinnamon:50},'cut',[move('toward','cinnamon','玩家')],{nearPlayer:['cinnamon']})
+  const cutApproach=choreography(solo,cutApproachPage)!
+  assert.equal(cutApproach.duration,3760)
+  assert.equal(cutApproach.sample('cinnamon',1500).opacity,0)
+  assert(cutApproach.sample('cinnamon',2250).opacity>0&&cutApproach.sample('cinnamon',2250).opacity<1)
+  assert.equal(cutApproach.sample('cinnamon',3000).scale,1)
+  assert.equal(cutApproach.sample('cinnamon',3760).scale,1.4)
+
+  // enter + toward for same actor with distinct non-overlapping evidence stays allowed and sequential
+  const seqPage=staged(solo,{maple:31,cinnamon:69},'enter',[
+    move('enter','cinnamon',null,'right','推门进来'),
+    move('toward','cinnamon','玩家','auto','走到桌前')
+  ],{nearPlayer:['cinnamon']})
+  const seq=choreography(solo,seqPage)!
+  assert.equal(seq.duration,1440)
+  assert.equal(seq.sample('cinnamon',680).path,0)
+  assert.equal(seq.sample('cinnamon',680).scale,1)
+  assert.equal(seq.sample('cinnamon',1440).scale,1.4)
+})
+
+test('开场页或无分镜空页后首帧正常播放入场，oldFade 结束前不触发入场碰撞且让位跟随最早入场者',()=>{
+  const opening: Page = {...page('0-0',[]), turn:0, camera:undefined, cue:undefined, action:undefined}
+  const firstEnter=staged(undefined,{vanilla:50},'enter',[move('enter','vanilla',null,'right')])
+  const enterPlan=choreography(opening,firstEnter)!
+  assert.equal(enterPlan.first,false)
+  assert.equal(enterPlan.duration,680)
+  assert.equal(enterPlan.sample('vanilla',0).path,1)
+  assert.equal(enterPlan.sample('vanilla',680).path,0)
+
+  const firstDiag=staged(undefined,{vanilla:50},'enter',[move('enter_toward','vanilla','玩家','right')],{nearPlayer:['vanilla']})
+  const diagPlan=choreography(opening,firstDiag)!
+  assert.equal(diagPlan.first,false)
+  assert.equal(diagPlan.duration,1000)
+  assert.equal(diagPlan.sample('vanilla',0).path,1)
+  assert.equal(diagPlan.sample('vanilla',1000).scale,1.4)
+
+  // oldFade (maple removed without exit) + enter (vanilla): vanilla waits until outEnd (1500ms)
+  const beforeFade=staged(undefined,{maple:50},'cut',[])
+  const fadeAndEnter=staged(beforeFade,{vanilla:69},'enter',[move('enter','vanilla',null,'right')])
+  const fadePlan=choreography(beforeFade,fadeAndEnter)!
+  assert.equal(fadePlan.sample('vanilla',0).path,1)
+  assert.equal(fadePlan.sample('vanilla',1490).path,1)
+  assert(fadePlan.sample('maple',750).opacity>0&&fadePlan.sample('maple',750).opacity<1)
+  assert.equal(fadePlan.sample('maple',1500).opacity,0)
+  assert(fadePlan.sample('vanilla',1700).path<1)
+  assert.equal(fadePlan.sample('vanilla',fadePlan.duration).path,0)
+
+  // Two enters where enters[0] waits for same-side exit (680ms) and enters[1] enters opposite side (230ms):
+  // staying actor (maple) begins moving relative to firstArrive (230ms + 110ms = 340ms), not 680ms.
+  const trio=staged(undefined,{azuki:20,maple:50},'cut',[],{},2)
+  const swapSides=staged(trio,{chocola:20,maple:45,vanilla:80},'exchange',[
+    move('exit','azuki',null,'left','退出'),
+    move('enter','chocola',null,'left','左入'),
+    move('enter','vanilla',null,'right','右入')
+  ],{},2)
+  const sidePlan=choreography(trio,swapSides)!
+  assert.equal(sidePlan.sample('chocola',680).path,1)
+  assert(sidePlan.sample('vanilla',400).path<1)
+  assert(sidePlan.sample('maple',500).x<50)
+})
+
+test('lean_hold 保留朝向不跨中线翻转，起身和带倾身退场沿原朝向回正',()=>{
+  const cast={vanilla:20,maple:31}
+  const base=staged(undefined,cast,'cut',[],{},2)
+  const hold=staged(base,cast,'hold',[move('lean_hold','maple','vanilla')],{leaning:[{id:'maple',dir:-1}]},2)
+  const holdPlan=choreography(base,hold)!
+  assert(holdPlan.sample('maple',holdPlan.duration).pose.body_slant!<0)
+  assert(holdPlan.sample('maple',holdPlan.duration).pose.head_LR!<0)
+  assert(holdPlan.sample('maple',holdPlan.duration).tilt<0)
+
+  // Next page with no gesture: maple is at x=31 (< 50) but must keep dir=-1 without flipping to +1
+  const stay=staged(hold,cast,'hold',[],{},2)
+  const staySample=choreography(hold,stay)!.sample('maple',0)
+  assert(staySample.pose.body_slant!<0)
+  assert(staySample.pose.head_LR!<0)
+  assert(staySample.tilt<0)
+
+  // Straightening must unwind from dir=-1 cleanly
+  const rise=staged(stay,cast,'hold',[move('straighten','maple')],{leaning:[]},2)
+  const risePlan=choreography(stay,rise)!
+  const midRise=risePlan.sample('maple',250)
+  assert(midRise.pose.body_slant!<0)
+  assert(midRise.pose.head_LR!<0)
+  assert.deepEqual(risePlan.sample('maple',risePlan.duration).pose,{})
+
+  // Exiting while leaning smoothly unwinds lean during exit
+  const leaving=staged(stay,{vanilla:20},'exit',[move('exit','maple',null,'right')],{leaning:[]},2)
+  const leavePlan=choreography(stay,leaving)!
+  assert(leavePlan.sample('maple',0).pose.body_UD!>0)
+  assert(leavePlan.sample('maple',80).pose.body_UD!>0&&leavePlan.sample('maple',80).pose.body_UD!<24)
+  assert.deepEqual(leavePlan.sample('maple',200).pose,{})
+})
+
+test('六人合影按 groupLayer 排序且退场不跳高度，背景过渡同步或清理变换，首次绘制先送 pose 再 sync',async t=>{
+  const {art,element,preload}=fakeStage(t)
+  const ids=['chocola','vanilla','azuki','maple','cinnamon','coconut']
+  const six=staged(undefined,Object.fromEntries(ids.map((id,i)=>[id,10+i*16])),'cut',[],{},6)
+  const five=staged(six,Object.fromEntries(ids.slice(1).map((id,i)=>[id,10+(i+1)*16])),'exit',[move('exit','chocola',null,'left')],{},6)
+  renderStage(element,six,six,preload)(1)
+  const actorMap=()=>new Map(art.children.filter(el=>el.dataset.actor).map(el=>[el.dataset.actor,el]))
+  const beforeMap=actorMap()
+  for(const id of ids){
+    const el=beforeMap.get(id)!
+    assert.equal(el.style.translate,'')
+    assert.equal(el.style.zIndex,String(200+layoutFixture.actors.find(a=>a.id===id)!.groupLayer))
+  }
+  const paintExit=renderStage(element,six,five,preload)
+  paintExit(1)
+  const afterMap=actorMap()
+  for(const id of ids.slice(1)){
+    const el=afterMap.get(id)!
+    assert.equal(el.style.translate,'')
+    assert.equal(el.style.zIndex,beforeMap.get(id)!.style.zIndex)
+  }
+
+  // Background transform applies to both bg and from on staged pages, and clears on unstaged pages
+  const bgA: Page = {...staged(undefined,{maple:50},'cut',[]),background:'/a.png'}
+  const bgB: Page = {...staged(bgA,{maple:50},'hold',[move('turn','玩家','maple','left')],{facing:'maple',pan:8}),background:'/b.png',motion:'fade'}
+  renderStage(element,bgA,bgA,preload)(1)
+  const firstBg=art.children.find(el=>el.classList.contains('adv-bg'))!
+  await firstBg.load()
+  const cross=renderStage(element,bgA,bgB,preload)
+  cross(0.5)
+  const outBg=art.children.find(el=>el.classList.contains('adv-out'))!
+  const inBg=art.children.find(el=>el.classList.contains('adv-bg')&&!el.classList.contains('adv-out'))!
+  assert.equal(outBg,firstBg)
+  assert.equal(outBg.style.transformOrigin,'50% 28%')
+  assert.equal(outBg.style.transform,inBg.style.transform)
+  assert.match(outBg.style.transform,/^translateX\([\d.]+cqw\) scale\(1\.17\)$/)
+  await inBg.load()
+  cross(1)
+  const unstaged: Page = {...page('plain',[]),background:'/c.png',motion:'fade',camera:'empty',cue:'cut',action:null}
+  const clear=renderStage(element,bgB,unstaged,preload)
+  clear(0.5)
+  const plainOut=art.children.find(el=>el.classList.contains('adv-out'))!
+  assert.equal(plainOut,inBg)
+  assert.equal(plainOut.style.transform,'')
+  assert.equal(plainOut.style.transformOrigin,'')
+
+  // animation.pose and --body-pitch must be applied BEFORE animation.sync on first paint
+  const events: string[] = []
+  let pitchAtSync = ''
+  const leanStart=staged(undefined,{maple:61},'cut',[])
+  const leanPage=staged(leanStart,{maple:61},'hold',[move('lean_hold','maple','物件')],{leaning:[{id:'maple',dir:-1}]})
+  const mockIdle: IdleStage = {
+    ...noLift,
+    canPresent:()=>true,
+    actor(_id,img){ return img },
+    expression() {}, mouth:()=>false, silence() {}, prepare() {}, prune() {}, wake() {}, destroy() {},
+    pose(id,p){ events.push(`pose:${id}:${p?.body_UD ?? 0}`) },
+    sync(){
+      const node=art.children.find(el=>el.dataset.actor==='maple')!
+      pitchAtSync=String(Reflect.get(node.style,'--body-pitch') ?? '')
+      events.push('sync')
+    }
+  }
+  renderStage(element,leanPage,leanPage,preload,mockIdle)(0)
+  assert.equal(events[0],'pose:maple:24')
+  assert.equal(events[1],'sync')
+  assert.equal(pitchAtSync,'-16deg')
+})
+
+test('staging 校验拒绝同页冲突、重叠 swap、非法 enter_toward、坏 leaning、孤立代理项和非空空镜末态',()=>{
+  const cast={maple:25,cinnamon:50,vanilla:75}
+  const trio=staged(undefined,cast,'cut',[],{},3)
+  const pair=staged(undefined,{maple:30,cinnamon:70},'cut',[],{},2)
+  const leaning=staged(pair,{maple:30,cinnamon:70},'hold',[move('lean_hold','maple','cinnamon')],{leaning:[{id:'maple',dir:1}]},2)
+
+  // Valid empty frame clears non-empty start state
+  const cleared=staged(leaning,{},'cut',[],{playerNear:null,nearPlayer:[],facing:null,pan:0,leaning:[]},0)
+  assert.deepEqual(cleared.staging?.state,basePose())
+  // Empty frame with non-empty end state rejected
+  assert.throws(()=>staged(leaning,{},'cut',[],{leaning:[{id:'maple',dir:1}]},0),TypeError)
+  assert.throws(()=>staged(leaning,{},'cut',[],{nearPlayer:['maple']},0),TypeError)
+
+  // Valid enter_toward with bottom side
+  assert.ok(staged(pair,{maple:25,cinnamon:50,vanilla:75},'enter',[move('enter_toward','vanilla','玩家','bottom')],{nearPlayer:['vanilla']},3))
+
+  // Same-page conflict rejections
+  const invalidCases: (() => unknown)[] = [
+    () => staged(pair,{maple:30,cinnamon:70},'hold',[move('turn','玩家','maple','left','看左'),move('turn_back','玩家','maple','auto','回头')],{}),
+    () => staged(pair,{maple:30,cinnamon:70},'hold',[move('toward','maple','玩家','auto','走近'),move('back','maple','玩家','auto','退回')],{}),
+    () => staged(pair,{maple:25,cinnamon:50,vanilla:75},'enter',[move('enter','vanilla',null,'right','进门'),move('enter_toward','vanilla','玩家','right','走来')],{nearPlayer:['vanilla']}),
+    () => staged(pair,{maple:25,cinnamon:50,vanilla:75},'enter',[move('enter_toward','vanilla','玩家','right','进门'),move('toward','vanilla','玩家','auto','凑近')],{nearPlayer:['vanilla']}),
+    () => staged(pair,{maple:25,cinnamon:50,vanilla:75},'enter',[move('enter_toward','vanilla','玩家','right','进门'),move('back','vanilla','玩家','auto','后退')],{}),
+    () => staged(pair,{maple:30,cinnamon:70},'hold',[move('lean','maple','玩家','auto','探身'),move('bow','maple','玩家','auto','鞠躬')],{}),
+    () => staged(leaning,{maple:30,cinnamon:70},'hold',[move('straighten','maple',null,'auto','起身'),move('lean','maple','玩家','auto','再探')],{leaning:[]}),
+    () => staged(trio,{cinnamon:25,vanilla:50,maple:75},'hold',[move('swap','maple','cinnamon','auto','换位一'),move('swap','cinnamon','vanilla','auto','换位二')],{},3),
+    () => staged(trio,{cinnamon:25,vanilla:50,maple:75},'hold',[move('swap','maple','cinnamon','auto','换位一'),move('swap','vanilla','cinnamon','auto','换位二')],{},3),
+    () => staged(trio,{cinnamon:25,vanilla:50,maple:75},'hold',[move('swap','maple','cinnamon','auto','换位一'),move('swap','vanilla','maple','auto','换位二')],{},3),
+    () => staged(pair,{maple:25,cinnamon:50,vanilla:75},'enter',[move('enter','vanilla',null,'right','推门进来'),move('toward','vanilla','玩家','auto','推门')],{nearPlayer:['vanilla']}),
+    () => staged(pair,{maple:30,cinnamon:70},'enter',[move('enter_toward','maple','玩家','right')],{nearPlayer:['maple']}),
+    () => staged(pair,{maple:25,cinnamon:50,vanilla:75},'enter',[move('enter_toward','玩家','玩家','right')],{}),
+    () => staged(pair,{maple:25,cinnamon:50,vanilla:75},'enter',[move('enter_toward','vanilla','maple','right')],{nearPlayer:['vanilla']}),
+    () => staged(pair,{maple:30,cinnamon:70},'hold',[move('turn','玩家','maple','top')],{facing:'maple',pan:8}),
+    () => staged(pair,{maple:30,cinnamon:70},'hold',[move('toward','maple','玩家','auto','坏\ud800词')],{nearPlayer:['maple']}),
+    () => staged(pair,{maple:30,cinnamon:70},'hold',[move('lean_hold','maple','cinnamon')],{leaning:[{id:'maple',dir:-1}]})
+  ]
+  for(const fn of invalidCases) assert.throws(fn,TypeError)
+
+  // Invalid leaning entry shapes
+  for(const badLeaning of [
+    ['maple'],
+    [{id:'maple',dir:0}],
+    [{id:'maple',dir:2}],
+    [{id:'maple',dir:1,extra:true}],
+    [{id:'maple',dir:1},{id:'maple',dir:-1}]
+  ]){
+    const raw={...page('bad',[actor('maple',30)]),camera:'normal',cue:'hold',action:null,
+      staging:{before:['maple'],start:{...basePose(),leaning:badLeaning},state:{...basePose(),leaning:badLeaning},lens:1,moves:[]}}
+    assert.throws(()=>readStory({title:'坏倾身',pages:[raw]},base),TypeError)
+  }
 })

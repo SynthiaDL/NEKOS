@@ -285,7 +285,7 @@ async fn old_turns_remain_neutral_but_failed_selection_repairs_never_advance_the
             "fix background",
         );
         assert!(detail["error"].as_str().unwrap().contains("换景页码"));
-        assert!(detail.get("locked_edits").is_none());
+        assert!(detail.get("locked_shots").is_none());
     }
     assert_eq!(
         stages

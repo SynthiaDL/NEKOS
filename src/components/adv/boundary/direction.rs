@@ -1,5 +1,6 @@
 //! Sparse director decisions are applied once. History stores complete frames, never file paths.
 mod expression;
+mod motion;
 use super::{Catalog, CheckedTrack, Director, Error, Timeline, cast::Cast};
 use crate::components::adv::turn_pages;
 use crate::components::{
@@ -7,22 +8,14 @@ use crate::components::{
     writing::CheckedTurnDraft,
 };
 pub use expression::{DirectionExpression, dialogue as line_dialogue};
+use motion::{Movement, Staging};
 use nekos_inference::types::{CallInput, CallOptions, SchemaValue, StructuredRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(super) const KIND: &str = "nekos.adv.direction";
-pub(super) const VERSION: u32 = 5;
+pub(super) const VERSION: u32 = 6;
 pub(crate) const STAGE: &str = "adv_direction";
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, strum::VariantArray, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-enum Op {
-    Cut,
-    Near,
-    In,
-    Out,
-}
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, strum::VariantArray, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -42,10 +35,9 @@ enum RecordedAction {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Edit {
+struct Shot {
     p: usize,
-    op: Op,
-    who: Vec<String>,
+    cast: Vec<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,21 +51,21 @@ struct ActionDecision {
 #[serde(deny_unknown_fields)]
 struct Answer {
     actions: Vec<ActionDecision>,
-    edits: Vec<Edit>,
+    shots: Vec<Shot>,
+    moves: Vec<Movement>,
     expressions: Vec<expression::Decision>,
 }
 
 fn schema(cast: &Cast) -> Value {
     use strum::VariantArray;
     let labels = cast.actors.iter().map(|a| &a.name).collect::<Vec<_>>();
-    let edit = json!({
+    let shot = json!({
         "type": "object",
         "properties": {
             "p": {"type":"integer"},
-            "op": {"type":"string","enum":Op::VARIANTS},
-            "who": {"type":"array","items":{"type":"string","enum":labels}}
+            "cast": {"type":"array","items":{"type":"string","enum":labels}}
         },
-        "required": ["p","op","who"],
+        "required": ["p","cast"],
         "additionalProperties": false
     });
     // Keep cast membership and target identity semantic for expressions. A
@@ -93,7 +85,8 @@ fn schema(cast: &Cast) -> Value {
     json!({
         "type": "object",
         "properties": {
-            "edits":{"type":"array","items":edit},
+            "shots":{"type":"array","items":shot},
+            "moves":motion::schema(&labels),
             "actions":{"type":"array","items":{
                 "type":"object",
                 "properties":{
@@ -106,7 +99,7 @@ fn schema(cast: &Cast) -> Value {
             }},
             "expressions":{"type":"array","items":expression}
         },
-        "required": ["edits","actions","expressions"],
+        "required": ["shots","moves","actions","expressions"],
         "additionalProperties": false
     })
 }
@@ -120,16 +113,6 @@ pub enum Camera {
     Near,
 }
 
-fn resize_cue(cast: &Cast, before: usize, after: usize) -> Cue {
-    match (before, after) {
-        (0, _) => Cue::Enter,
-        (_, 0) => Cue::Exit,
-        (a, b) if cast.layouts[a - 1].lens != cast.layouts[b - 1].lens => Cue::Cut,
-        (a, b) if a < b => Cue::Enter,
-        _ => Cue::Exit,
-    }
-}
-
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Cue {
@@ -137,6 +120,7 @@ pub enum Cue {
     Hold,
     Enter,
     Exit,
+    Exchange,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,8 +160,15 @@ impl<'a> DirectionFrame<'a> {
         self.0.active_action()
     }
 
+    pub fn staging(&self) -> Option<impl Serialize + '_> {
+        self.0.staging.as_ref()
+    }
+
     pub fn story_motion(&self) -> &'static str {
-        if self.action().is_some() || matches!(self.cue(), Cue::Enter | Cue::Exit) {
+        if self.action().is_some()
+            || self.0.staging.as_ref().is_some_and(|p| !p.moves.is_empty())
+            || matches!(self.cue(), Cue::Enter | Cue::Exit)
+        {
             "step"
         } else {
             "cut"
@@ -208,6 +199,8 @@ pub(super) struct Frame {
     cue: Cue,
     #[serde(deserialize_with = "Option::deserialize")]
     action: Option<RecordedAction>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    staging: Option<Box<Staging>>,
 }
 
 impl Frame {
@@ -224,6 +217,7 @@ impl Frame {
             camera: Camera::Empty,
             cue: Cue::Cut,
             action: None,
+            staging: None,
         }
     }
     fn contains(&self, id: &str) -> bool {
@@ -256,10 +250,9 @@ impl Frame {
         }
         Ok(())
     }
-    fn set_cast(&mut self, cast: &Cast, ids: &[&str], near: bool) {
+    fn set_cast(&mut self, cast: &Cast, ids: &[&str]) {
         self.camera = match ids.len() {
             0 => Camera::Empty,
-            1 if near => Camera::Near,
             1 | 2 => Camera::Normal,
             _ => Camera::Group,
         };
@@ -274,9 +267,9 @@ impl Frame {
             })
             .collect();
     }
-    fn apply(&mut self, cast: &Cast, edit: &Edit) -> Result<(), &'static str> {
-        let ids = edit
-            .who
+    fn compose(&mut self, cast: &Cast, shot: &Shot) -> Result<(), &'static str> {
+        let ids = shot
+            .cast
             .iter()
             .map(|name| {
                 cast.actor(name)
@@ -289,41 +282,8 @@ impl Frame {
         {
             return Err("同镜演员重复或超额");
         }
-        match edit.op {
-            Op::Cut | Op::Near => {
-                if edit.op == Op::Near && ids.len() != 1 {
-                    return Err("近景必须有且仅有一人");
-                }
-                self.set_cast(cast, &ids, edit.op == Op::Near);
-                self.cue = Cue::Cut;
-            }
-            Op::In => {
-                if ids.is_empty()
-                    || self.actors.len() + ids.len() > cast.layouts.len()
-                    || ids.iter().any(|id| self.contains(id))
-                {
-                    return Err("进场人物为空、超额或已经入镜");
-                }
-                let old = std::mem::take(&mut self.actors);
-                let mut group = old.iter().map(|a| a.id.as_str()).collect::<Vec<_>>();
-                group.extend_from_slice(&ids);
-                self.set_cast(cast, &group, false);
-                self.cue = resize_cue(cast, old.len(), group.len());
-            }
-            Op::Out => {
-                if ids.is_empty() || ids.iter().any(|id| !self.contains(id)) {
-                    return Err("离场人物不在镜内");
-                }
-                let old = std::mem::take(&mut self.actors);
-                let remaining: Vec<_> = old
-                    .iter()
-                    .filter(|a| !ids.contains(&a.id.as_str()))
-                    .map(|s| s.id.as_str())
-                    .collect();
-                self.set_cast(cast, &remaining, false);
-                self.cue = resize_cue(cast, old.len(), remaining.len());
-            }
-        }
+        self.set_cast(cast, &ids);
+        self.cue = Cue::Cut;
         Ok(())
     }
 }
@@ -361,6 +321,21 @@ impl Record {
             let mut with_expressions = None;
             for (i, f) in frames.iter().enumerate() {
                 f.check(cast, viewpoint)?;
+                if (f.staging.is_none() && f.cue == Cue::Exchange)
+                    || f.staging.is_some() != frames[0].staging.is_some()
+                {
+                    return Err("分镜走位记录不完整");
+                }
+                if let Some(plan) = &f.staging {
+                    plan.check(
+                        cast,
+                        viewpoint,
+                        f,
+                        i.checked_sub(1).map(|j| &frames[j]),
+                        &pages[i],
+                        i + 1,
+                    )?;
+                }
                 for slot in &f.actors {
                     let present = slot.expression.is_some();
                     if *with_expressions.get_or_insert(present) != present {
@@ -380,6 +355,11 @@ impl Record {
             Self::Directed { frames, .. } => {
                 let visible = frames.iter().filter(|f| !f.actors.is_empty()).count();
                 let close = frames.iter().filter(|f| f.camera == Camera::Near).count();
+                let movements = frames
+                    .iter()
+                    .filter_map(|f| f.staging.as_ref())
+                    .map(|s| s.moves.len())
+                    .sum::<usize>();
                 let actions = frames.iter().filter_map(Frame::active_action).count();
                 let reactions = frames
                     .iter()
@@ -402,7 +382,7 @@ impl Record {
                     prev_eyes = next_eyes;
                 }
                 let mut text = format!(
-                    "立绘入镜 {visible}/{} 页，近景 {close} 页，微动作 {actions} 次，短语触发表情 {reactions} 次",
+                    "立绘入镜 {visible}/{} 页，近景 {close} 页，走位与身体动作 {movements} 次，微动作 {actions} 次，短语触发表情 {reactions} 次",
                     frames.len()
                 );
                 if eyes > 0 {
@@ -461,17 +441,34 @@ impl DirectionError {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Blocking {
     order: Vec<String>,
+    positions: Vec<u8>,
+    inserts: Vec<(Vec<String>, Vec<u8>)>,
     viewpoint: Option<String>,
 }
 
 impl Blocking {
     pub(super) fn clear(&mut self) {
         self.order.clear();
+        self.positions.clear();
+        self.inserts.clear();
     }
 
     fn remember(&mut self, frame: &Frame) {
-        if frame.camera != Camera::Near && matches!(frame.cue, Cue::Cut | Cue::Enter | Cue::Exit) {
+        if frame.actors.is_empty() {
+            self.clear();
+        } else if frame.camera != Camera::Near && (frame.actors.len() > 1 || self.order.is_empty())
+        {
+            // Keep disjoint groups through an insert, at most one mark per actor.
+            self.inserts
+                .retain(|(ids, _)| !ids.iter().any(|id| frame.contains(id)));
+            if self.order.len() > 1 && self.order.iter().all(|id| !frame.contains(id)) {
+                self.inserts.push((
+                    std::mem::take(&mut self.order),
+                    std::mem::take(&mut self.positions),
+                ));
+            }
             self.order = frame.actors.iter().map(|a| a.id.clone()).collect();
+            self.positions = frame.actors.iter().map(|a| a.x).collect();
         }
     }
 
@@ -479,28 +476,34 @@ impl Blocking {
         if self.order.len() < 2 || frame.actors.len() < 2 {
             return;
         }
-        let mut previous = self.order.iter().filter(|id| frame.contains(id));
+        let (order, positions) = self
+            .inserts
+            .iter()
+            .find(|(ids, _)| {
+                ids.len() == frame.actors.len() && ids.iter().all(|id| frame.contains(id))
+            })
+            .map_or((&self.order, &self.positions), |(ids, x)| (ids, x));
+        let mut previous = order.iter().filter(|id| frame.contains(id));
         let ids: Vec<_> = frame
             .actors
             .iter()
             .map(|a| {
-                if self.order.contains(&a.id) {
+                if order.contains(&a.id) {
                     previous.next().expect("same intersection").as_str()
                 } else {
                     a.id.as_str()
                 }
             })
             .collect();
-        if !ids
-            .iter()
-            .copied()
-            .eq(frame.actors.iter().map(|a| a.id.as_str()))
-        {
-            let mut reordered = Frame::empty();
-            reordered.set_cast(cast, &ids, false);
-            frame.actors = reordered.actors;
-            frame.cue = Cue::Cut;
+        let restore = ids.iter().copied().eq(order.iter().map(String::as_str));
+        let mut reordered = Frame::empty();
+        reordered.set_cast(cast, &ids);
+        if restore {
+            for (slot, x) in reordered.actors.iter_mut().zip(positions) {
+                slot.x = *x;
+            }
         }
+        frame.actors = reordered.actors;
     }
 }
 
@@ -654,6 +657,7 @@ impl Direction {
             "viewpoint": self.viewpoint,
             "actors": roster,
             "previous": previous,
+            "state":motion::projection(&self.previous,cast),
             "previous_expressions": previous_expressions,
             "expressions": {
                 "neutral": cast.expressions.neutral,
@@ -689,7 +693,7 @@ impl Direction {
                 if let Some(object) = value.as_object_mut() {
                     let expressions = object.insert("expressions".into(), json!([]));
                     if let Ok(probe) = decode(value) {
-                        self.compile_shots(&probe.edits, &probe.actions)?;
+                        self.compile_shots(&probe.shots, &probe.moves, &probe.actions)?;
                         return Err(DirectionError::Expression(expression::format_error(
                             expressions.as_ref(),
                             error,
@@ -699,7 +703,7 @@ impl Direction {
                 return Err(DirectionError::Shot(error.into()));
             }
         };
-        let mut frames = self.compile_shots(&answer.edits, &answer.actions)?;
+        let mut frames = self.compile_shots(&answer.shots, &answer.moves, &answer.actions)?;
         self.apply_expressions(&answer.expressions, &mut frames)
             .map_err(DirectionError::Expression)?;
         let record = Record::Directed {
@@ -714,12 +718,13 @@ impl Direction {
     }
     fn compile_shots(
         &self,
-        edits: &[Edit],
+        shots: &[Shot],
+        moves: &[Movement],
         actions: &[ActionDecision],
     ) -> Result<Vec<Frame>, DirectionError> {
         let total = self.pages.len();
         let mut last = 0;
-        for edit in edits {
+        for edit in shots {
             if edit.p <= last || edit.p > total {
                 return Err(DirectionError::shot(format!(
                     "分镜页码 {} 越界、重复或乱序",
@@ -728,7 +733,13 @@ impl Direction {
             }
             last = edit.p;
         }
-        let mut edits = edits.iter().peekable();
+        let mut shots = shots.iter().peekable();
+        if moves.iter().any(|m| m.p == 0 || m.p > total)
+            || moves.windows(2).any(|pair| pair[0].p > pair[1].p)
+        {
+            return Err(DirectionError::shot("走位页码越界或乱序"));
+        }
+        let mut moves = moves.iter().peekable();
         let mut frame = self.previous.clone();
         // Only the second pass may inherit an expression. Never copy a
         // phrase from the previous turn into every provisional frame.
@@ -750,24 +761,39 @@ impl Direction {
         let mut actions = actions.iter().peekable();
         let mut frames = Vec::with_capacity(total);
         for p in 1..=total {
+            let previous = frame.clone();
             frame.action = None;
             frame.cue = Cue::Hold;
             for slot in &mut frame.actors {
                 slot.focus = true;
             }
-            if let Some(edit) = edits.next_if(|e| e.p == p) {
+            if let Some(edit) = shots.next_if(|e| e.p == p) {
                 frame
-                    .apply(cast, edit)
+                    .compose(cast, edit)
                     .and_then(|()| frame.check(cast, &self.viewpoint))
                     .map_err(|reason| {
                         DirectionError::shot(format!(
                             "第 {p} 页分镜{reason}（{}）",
-                            edit.who.join("、")
+                            edit.cast.join("、")
                         ))
                     })?;
                 blocking.arrange(cast, &mut frame);
-                blocking.remember(&frame);
             }
+            let mut page_moves = Vec::new();
+            while let Some(m) = moves.next_if(|m| m.p == p) {
+                page_moves.push(m.clone());
+            }
+            motion::plan(
+                &previous,
+                &mut frame,
+                cast,
+                &self.viewpoint,
+                page_moves,
+                &self.pages[p - 1],
+                p,
+            )
+            .map_err(|reason| DirectionError::shot(format!("第 {p} 页走位无效：{reason}")))?;
+            blocking.remember(&frame);
             // Resolve the action against the final cast, after any cut or reblocking.
             if let Some(action) = actions.next_if(|a| a.p == p) {
                 let actor = cast
@@ -786,6 +812,7 @@ impl Direction {
             }
             frames.push(frame.clone());
         }
+        motion::lock_lens(&mut frames, &self.previous);
         Ok(frames)
     }
 }

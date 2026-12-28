@@ -37,14 +37,14 @@ impl StructuredClient for Gated {
                 return Ok(output(if background {
                     json!({"changes":[{"page":77,"background":"shop-day"}]})
                 } else {
-                    json!({"actions":[], "edits":[{"p":1,"op":"cut","who":["巧克力"]}],
+                    json!({"actions":[], "moves":[], "shots":[{"p":1,"cast":["巧克力"]}],
                            "expressions":[{"p":1,"who":"香草","target":"sad","eye":null,"phrase":null}]})
                 }));
             }
             Ok(output(if background {
                 json!({"changes":[]})
             } else {
-                json!({"actions":[], "edits":[],"expressions":[]})
+                json!({"actions":[], "moves":[], "shots":[],"expressions":[]})
             }))
         })
     }
@@ -179,7 +179,7 @@ impl StructuredClient for CandidateCamera {
             }
             let actor = if first { "香草" } else { "巧克力" };
             Ok(output(
-                json!({"actions":[], "edits":[{"p":1,"op":"cut","who":[actor]}],"expressions":[]}),
+                json!({"actions":[], "moves":[], "shots":[{"p":1,"cast":[actor]}],"expressions":[]}),
             ))
         })
     }
@@ -410,7 +410,7 @@ async fn rejected_revision_never_launches_new_adv_repair_after_checks_complete()
                     return std::future::pending().await;
                 }
                 Ok(output(
-                    json!({"actions":[], "edits":[{"p":1,"op":"cut","who":["巧克力"]}],"expressions":[]}),
+                    json!({"actions":[], "moves":[], "shots":[{"p":1,"cast":["巧克力"]}],"expressions":[]}),
                 ))
             })
         }
@@ -697,7 +697,7 @@ async fn sibling_async_failure_suppresses_later_adv_repair() {
                 started.notify_one();
                 selection_failed.notified().await;
                 Ok(output(
-                    json!({"actions":[], "edits":[{"p":33,"op":"cut","who":["巧克力"]}],"expressions":[]}),
+                    json!({"actions":[], "moves":[], "shots":[{"p":33,"cast":["巧克力"]}],"expressions":[]}),
                 ))
             })
         }
@@ -802,7 +802,7 @@ async fn progress_restores_revision_when_adv_finishes_before_checks() {
                 Ok(output(if request.name == "adv_selection" {
                     json!({"changes":[]})
                 } else {
-                    json!({"actions":[], "edits":[{"p":1,"op":"cut","who":["巧克力"]}],"expressions":[]})
+                    json!({"actions":[], "moves":[], "shots":[{"p":1,"cast":["巧克力"]}],"expressions":[]})
                 }))
             })
         }

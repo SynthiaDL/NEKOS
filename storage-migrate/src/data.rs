@@ -134,7 +134,7 @@ fn document_payload<'a>(
         }
         "nekos.adv.direction" => {
             ensure!(
-                turn.is_some() && matches!(version, 1..=5),
+                turn.is_some() && matches!(version, 1..=6),
                 "unsupported ADV direction location/version"
             );
             if version == 1 {
@@ -149,12 +149,15 @@ fn document_payload<'a>(
             if version <= 4 {
                 migrate_direction_v4_to_v5(&mut value)?;
             }
+            if version <= 5 {
+                migrate_direction_v5_to_v6(&mut value)?;
+            }
             inspect_direction(&value)?;
             if !renames.is_empty() {
                 rename_direction_expressions(&mut value, renames)?;
                 inspect_direction(&value)?;
             }
-            5
+            6
         }
         "nekos.adv.scenery" => {
             ensure!(
@@ -302,6 +305,25 @@ fn migrate_direction_v4_to_v5(value: &mut Value) -> Result<()> {
     })
 }
 
+fn migrate_direction_v5_to_v6(value: &mut Value) -> Result<()> {
+    if value["status"] == "unavailable" {
+        return Ok(());
+    }
+    for frame in value
+        .get_mut("frames")
+        .and_then(Value::as_array_mut)
+        .context("invalid direction frames")?
+    {
+        let obj = frame.as_object_mut().context("invalid direction frame")?;
+        ensure!(
+            !obj.contains_key("staging"),
+            "unexpected staging in legacy frame"
+        );
+        obj.insert("staging".into(), Value::Null);
+    }
+    Ok(())
+}
+
 fn rename_direction_expressions(
     value: &mut Value,
     renames: &crate::ExpressionRenames,
@@ -328,6 +350,18 @@ fn rename_direction_expressions(
         }
         Ok(())
     })
+}
+
+const DIRECTION_PLAYER: &str = "玩家";
+const DIRECTION_OBJECT: &str = "物件";
+
+fn is_actor_id(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase())
+}
+
+// Match the Web reader's trim semantics, including BOM.
+fn is_js_space(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
 }
 
 pub(crate) fn is_expression_id(s: &str) -> bool {
@@ -364,10 +398,9 @@ fn inspect_expression(value: &Value) -> Result<()> {
                     && o.get("target").is_some_and(id)
                     && o.get("eye").is_some_and(eye)
                     && o.get("phrase").and_then(Value::as_str).is_some_and(|s| {
-                        // Match the Web reader's trim semantics, including BOM.
-                        let space =
-                            |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
-                        !s.is_empty() && s.trim_matches(space) == s && previous_phrase != Some(s)
+                        !s.is_empty()
+                            && s.trim_matches(is_js_space) == s
+                            && previous_phrase != Some(s)
                     })
             }) && (&reaction["target"], &reaction["eye"]) != previous,
             "invalid triggered expression at item {}",
@@ -377,6 +410,485 @@ fn inspect_expression(value: &Value) -> Result<()> {
         previous_phrase = reaction["phrase"].as_str();
     }
     Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DirectionOp {
+    Enter,
+    EnterToward,
+    Exit,
+    Turn,
+    TurnBack,
+    Toward,
+    Back,
+    Swap,
+    Join,
+    JoinBefore,
+    Lean,
+    LeanHold,
+    Straighten,
+    Bow,
+}
+
+impl DirectionOp {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "enter" => Self::Enter,
+            "enter_toward" => Self::EnterToward,
+            "exit" => Self::Exit,
+            "turn" => Self::Turn,
+            "turn_back" => Self::TurnBack,
+            "toward" => Self::Toward,
+            "back" => Self::Back,
+            "swap" => Self::Swap,
+            "join" => Self::Join,
+            "join_before" => Self::JoinBefore,
+            "lean" => Self::Lean,
+            "lean_hold" => Self::LeanHold,
+            "straighten" => Self::Straighten,
+            "bow" => Self::Bow,
+            _ => return None,
+        })
+    }
+
+    fn is_travel(self) -> bool {
+        matches!(
+            self,
+            Self::Enter
+                | Self::EnterToward
+                | Self::Exit
+                | Self::Toward
+                | Self::Back
+                | Self::Join
+                | Self::JoinBefore
+                | Self::Swap
+        )
+    }
+
+    fn is_gesture(self) -> bool {
+        matches!(
+            self,
+            Self::Lean | Self::LeanHold | Self::Bow | Self::Straighten
+        )
+    }
+
+    fn conflicts_same_actor(self, other: Self) -> bool {
+        self == other
+            || (self.is_gesture() && other.is_gesture())
+            || matches!(
+                (self, other),
+                (Self::Toward | Self::EnterToward, Self::Back)
+                    | (Self::Back | Self::EnterToward, Self::Toward)
+                    | (Self::Enter | Self::Toward | Self::Back, Self::EnterToward)
+                    | (Self::EnterToward, Self::Enter)
+            )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DirectionSide {
+    Auto,
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl DirectionSide {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "auto" => Self::Auto,
+            "left" => Self::Left,
+            "right" => Self::Right,
+            "top" => Self::Top,
+            "bottom" => Self::Bottom,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DirectionLeaning {
+    id: String,
+    dir: i8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DirectionState {
+    player_near: Option<String>,
+    near_player: Vec<String>,
+    facing: Option<String>,
+    pan: i8,
+    leaning: Vec<DirectionLeaning>,
+}
+
+impl DirectionState {
+    fn empty() -> Self {
+        Self {
+            player_near: None,
+            near_player: Vec::new(),
+            facing: None,
+            pan: 0,
+            leaning: Vec::new(),
+        }
+    }
+
+    fn clear_actor(&mut self, id: &str) {
+        self.near_player.retain(|a| a != id);
+        self.leaning.retain(|a| a.id != id);
+        if self.player_near.as_deref() == Some(id) {
+            self.player_near = None;
+        }
+        if self.facing.as_deref() == Some(id) {
+            self.facing = None;
+            self.pan = 0;
+        }
+    }
+
+    fn is_leaning(&self, id: &str) -> bool {
+        self.leaning.iter().any(|l| l.id == id)
+    }
+}
+
+struct DirectionMove {
+    op: DirectionOp,
+    who: String,
+    to: Option<String>,
+    side: DirectionSide,
+    evidence: String,
+}
+
+fn parse_actor_list(value: &Value, label: &str) -> Result<Vec<String>> {
+    let items = value
+        .as_array()
+        .with_context(|| format!("invalid direction {label}"))?;
+    ensure!(items.len() <= 101, "invalid direction {label}");
+    let mut seen = BTreeSet::new();
+    let mut list = Vec::with_capacity(items.len());
+    for item in items {
+        let id = item
+            .as_str()
+            .filter(|s| is_actor_id(s))
+            .with_context(|| format!("invalid direction {label}"))?;
+        ensure!(seen.insert(id), "invalid direction {label}");
+        list.push(id.to_owned());
+    }
+    Ok(list)
+}
+
+fn parse_optional_actor(value: &Value, label: &str) -> Result<Option<String>> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let id = value
+        .as_str()
+        .filter(|s| is_actor_id(s))
+        .with_context(|| format!("invalid direction {label}"))?;
+    Ok(Some(id.to_owned()))
+}
+
+fn parse_direction_leaning(value: &Value) -> Result<Vec<DirectionLeaning>> {
+    let items = value.as_array().context("invalid direction leaning")?;
+    ensure!(items.len() <= 101, "invalid direction leaning");
+    let mut seen = BTreeSet::new();
+    let mut list = Vec::with_capacity(items.len());
+    for item in items {
+        let obj = item.as_object().context("invalid direction leaning")?;
+        ensure!(obj.len() == 2, "invalid direction leaning");
+        let id = obj
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| is_actor_id(s))
+            .context("invalid direction leaning")?;
+        ensure!(seen.insert(id), "invalid direction leaning");
+        let dir = match obj.get("dir").and_then(Value::as_i64) {
+            Some(-1) => -1i8,
+            Some(1) => 1i8,
+            _ => bail!("invalid direction leaning"),
+        };
+        list.push(DirectionLeaning {
+            id: id.to_owned(),
+            dir,
+        });
+    }
+    Ok(list)
+}
+
+fn parse_direction_state(value: &Value) -> Result<DirectionState> {
+    let obj = value
+        .as_object()
+        .context("invalid direction staging state")?;
+    ensure!(obj.len() == 5, "invalid direction staging state");
+    let player_near = parse_optional_actor(
+        obj.get("playerNear")
+            .context("invalid direction staging state")?,
+        "playerNear",
+    )?;
+    let near_player = parse_actor_list(
+        obj.get("nearPlayer")
+            .context("invalid direction staging state")?,
+        "nearPlayer",
+    )?;
+    let facing = parse_optional_actor(
+        obj.get("facing")
+            .context("invalid direction staging state")?,
+        "facing",
+    )?;
+    let pan = match obj.get("pan").and_then(Value::as_i64) {
+        Some(-8) => -8i8,
+        Some(0) => 0i8,
+        Some(8) => 8i8,
+        _ => bail!("invalid direction pan"),
+    };
+    ensure!(
+        (pan == 0) == facing.is_none(),
+        "invalid direction pan/facing"
+    );
+    let leaning =
+        parse_direction_leaning(obj.get("leaning").context("invalid direction leaning")?)?;
+    Ok(DirectionState {
+        player_near,
+        near_player,
+        facing,
+        pan,
+        leaning,
+    })
+}
+
+fn parse_direction_move(value: &Value, expected_page: usize) -> Result<DirectionMove> {
+    let obj = value.as_object().context("invalid direction move")?;
+    ensure!(obj.len() == 6, "invalid direction move");
+    let p = obj
+        .get("p")
+        .and_then(Value::as_u64)
+        .context("invalid direction move page")?;
+    ensure!(
+        u64::try_from(expected_page).ok() == Some(p),
+        "invalid direction move page"
+    );
+    let op = obj
+        .get("op")
+        .and_then(Value::as_str)
+        .and_then(DirectionOp::parse)
+        .context("invalid direction move op")?;
+    let who = obj
+        .get("who")
+        .and_then(Value::as_str)
+        .filter(|s| *s == DIRECTION_PLAYER || is_actor_id(s))
+        .context("invalid direction move who")?;
+    let to = match obj.get("to").context("invalid direction move to")? {
+        Value::Null => None,
+        Value::String(s) if s == DIRECTION_PLAYER || s == DIRECTION_OBJECT || is_actor_id(s) => {
+            Some(s.clone())
+        }
+        _ => bail!("invalid direction move to"),
+    };
+    let side = obj
+        .get("side")
+        .and_then(Value::as_str)
+        .and_then(DirectionSide::parse)
+        .context("invalid direction move side")?;
+    let side_allowed = match op {
+        DirectionOp::Enter | DirectionOp::EnterToward | DirectionOp::Exit => true,
+        DirectionOp::Turn | DirectionOp::TurnBack => {
+            matches!(
+                side,
+                DirectionSide::Auto | DirectionSide::Left | DirectionSide::Right
+            )
+        }
+        _ => side == DirectionSide::Auto,
+    };
+    ensure!(side_allowed, "invalid direction move side");
+    let evidence = obj
+        .get("evidence")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.trim_matches(is_js_space) == *s)
+        .context("invalid direction move evidence")?;
+    Ok(DirectionMove {
+        op,
+        who: who.to_owned(),
+        to,
+        side,
+        evidence: evidence.to_owned(),
+    })
+}
+
+fn advance_direction_staging(
+    before: &[String],
+    cast: &[(&str, u8)],
+    moves: &[DirectionMove],
+    start: &DirectionState,
+) -> Result<DirectionState> {
+    let mut s = start.clone();
+    let actor_x = |id: &str| cast.iter().find(|(a, _)| *a == id).map(|(_, x)| *x);
+    for (i, m) in moves.iter().enumerate() {
+        let w = m.who.as_str();
+        let t = m.to.as_deref();
+        let evidence = m.evidence.as_str();
+        let player = w == DIRECTION_PLAYER;
+        let seen = before.iter().any(|id| id == w);
+        let visible = actor_x(w).is_some();
+        let other = t.is_some_and(|a| a != w && actor_x(a).is_some());
+        let prior = seen && t.is_some_and(|a| a != w && before.iter().any(|b| a == b));
+
+        for earlier in &moves[..i] {
+            let conflict = matches!(
+                (earlier.op, m.op),
+                (DirectionOp::Turn, DirectionOp::TurnBack)
+                    | (DirectionOp::TurnBack, DirectionOp::Turn)
+            ) || (earlier.who == m.who
+                && (earlier.op.conflicts_same_actor(m.op)
+                    || (earlier.op.is_travel()
+                        && m.op.is_travel()
+                        && (earlier.evidence.contains(evidence)
+                            || evidence.contains(earlier.evidence.as_str())))))
+                || (m.op == DirectionOp::Swap
+                    && earlier.op == DirectionOp::Swap
+                    && (earlier.to.as_deref() == Some(w)
+                        || earlier.to == m.to
+                        || Some(earlier.who.as_str()) == t));
+            ensure!(!conflict, "conflicting direction moves");
+        }
+
+        match m.op {
+            DirectionOp::Enter if !seen && visible && t.is_none() => {}
+            DirectionOp::EnterToward
+                if !seen
+                    && visible
+                    && t == Some(DIRECTION_PLAYER)
+                    && !s.near_player.iter().any(|a| a == w) =>
+            {
+                s.near_player.push(w.to_owned());
+            }
+            DirectionOp::Exit if seen && !visible && t.is_none() => s.clear_actor(w),
+            DirectionOp::Turn if player && other && s.facing != m.to => {
+                s.pan = match m.side {
+                    DirectionSide::Left => 8,
+                    DirectionSide::Right => -8,
+                    _ if t.and_then(actor_x).is_some_and(|x| x < 50) => 8,
+                    _ => -8,
+                };
+                s.facing.clone_from(&m.to);
+            }
+            DirectionOp::TurnBack if player && t.is_some() && s.facing == m.to => {
+                s.facing = None;
+                s.pan = 0;
+            }
+            DirectionOp::Toward if player && other && s.player_near.is_none() => {
+                s.player_near.clone_from(&m.to);
+            }
+            DirectionOp::Toward
+                if visible
+                    && t == Some(DIRECTION_PLAYER)
+                    && !s.near_player.iter().any(|a| a == w) =>
+            {
+                s.near_player.push(w.to_owned());
+            }
+            DirectionOp::Back if player && t.is_some() && s.player_near == m.to => {
+                s.player_near = None;
+            }
+            DirectionOp::Back
+                if visible
+                    && t == Some(DIRECTION_PLAYER)
+                    && s.near_player.iter().any(|a| a == w) =>
+            {
+                s.near_player.retain(|a| a != w);
+            }
+            DirectionOp::Swap if prior && visible && other => {}
+            DirectionOp::Join if visible && other => {}
+            DirectionOp::JoinBefore if prior && !(visible && other) => {}
+            DirectionOp::Lean | DirectionOp::Bow | DirectionOp::LeanHold
+                if visible
+                    && !s.is_leaning(w)
+                    && (other || matches!(t, None | Some(DIRECTION_PLAYER | DIRECTION_OBJECT))) =>
+            {
+                if m.op == DirectionOp::LeanHold {
+                    let x = actor_x(w).expect("visible actor");
+                    let aim = t.and_then(actor_x).unwrap_or(50);
+                    let dir = if x > aim { -1 } else { 1 };
+                    s.leaning.push(DirectionLeaning {
+                        id: w.to_owned(),
+                        dir,
+                    });
+                }
+            }
+            DirectionOp::Straighten if visible && t.is_none() && s.is_leaning(w) => {
+                s.leaning.retain(|a| a.id != w);
+            }
+            _ => bail!("invalid direction move transition"),
+        }
+    }
+    if cast.is_empty() {
+        s = DirectionState::empty();
+    }
+    Ok(s)
+}
+
+fn inspect_direction_staging(
+    staging: &Value,
+    cue: Option<&str>,
+    cast: &[(&str, u8)],
+    frame_index: usize,
+    prev_cast: Option<&[String]>,
+    prev_state: Option<&DirectionState>,
+) -> Result<DirectionState> {
+    let obj = staging.as_object().context("invalid direction staging")?;
+    ensure!(obj.len() == 5, "invalid direction staging");
+    let before = parse_actor_list(
+        obj.get("before").context("invalid direction staging")?,
+        "before",
+    )?;
+    let start = parse_direction_state(obj.get("start").context("invalid direction staging")?)?;
+    let state = parse_direction_state(obj.get("state").context("invalid direction staging")?)?;
+    let lens = obj
+        .get("lens")
+        .and_then(Value::as_u64)
+        .context("invalid direction staging lens")?;
+    ensure!(
+        lens <= 101 && (lens == 0) == cast.is_empty(),
+        "invalid direction staging lens"
+    );
+    let raw_moves = obj
+        .get("moves")
+        .and_then(Value::as_array)
+        .context("invalid direction moves")?;
+    let mut moves = Vec::with_capacity(raw_moves.len());
+    for raw_move in raw_moves {
+        moves.push(parse_direction_move(raw_move, frame_index + 1)?);
+    }
+    if frame_index > 0 {
+        ensure!(
+            prev_cast == Some(before.as_slice()),
+            "broken direction staging before continuity"
+        );
+        ensure!(
+            prev_state == Some(&start),
+            "broken direction staging start continuity"
+        );
+    }
+    let has_enter = moves
+        .iter()
+        .any(|m| matches!(m.op, DirectionOp::Enter | DirectionOp::EnterToward));
+    let has_exit = moves.iter().any(|m| m.op == DirectionOp::Exit);
+    let expected_cue = match (has_enter, has_exit) {
+        (true, false) => "enter",
+        (false, true) => "exit",
+        (true, true) => "exchange",
+        (false, false)
+            if before.len() == cast.len()
+                && before.iter().all(|id| cast.iter().any(|(a, _)| a == id)) =>
+        {
+            "hold"
+        }
+        (false, false) => "cut",
+    };
+    ensure!(cue == Some(expected_cue), "invalid direction cue");
+    let expected_state = advance_direction_staging(&before, cast, &moves, &start)?;
+    ensure!(
+        expected_state == state,
+        "invalid direction staging state transition"
+    );
+    Ok(state)
 }
 
 fn inspect_direction(value: &Value) -> Result<()> {
@@ -403,10 +915,19 @@ fn inspect_direction(value: &Value) -> Result<()> {
         "invalid direction page count"
     );
     let mut legacy_idle = None;
-    for f in frames {
+    let mut has_staging = None;
+    let mut prev_cast: Option<Vec<String>> = None;
+    let mut prev_state: Option<DirectionState> = None;
+    for (frame_index, f) in frames.iter().enumerate() {
         let cast = f["actors"].as_array().context("invalid direction cast")?;
+        let staging = f.get("staging").context("missing direction staging")?;
+        let staged = !staging.is_null();
         ensure!(
-            f.as_object().is_some_and(|o| o.len() == 4)
+            *has_staging.get_or_insert(staged) == staged,
+            "mixed null and non-null direction staging"
+        );
+        ensure!(
+            f.as_object().is_some_and(|o| o.len() == 5)
                 && matches!(
                     (f["camera"].as_str(), cast.len()),
                     (Some("empty"), 0)
@@ -416,10 +937,6 @@ fn inspect_direction(value: &Value) -> Result<()> {
                 ),
             "invalid direction camera"
         );
-        ensure!(
-            matches!(f["cue"].as_str(), Some("cut" | "hold" | "enter" | "exit")),
-            "invalid direction cue"
-        );
         let action = f.get("action").context("missing direction action")?;
         ensure!(
             action.is_null() || matches!(action.as_str(), Some("look" | "lift")),
@@ -427,14 +944,14 @@ fn inspect_direction(value: &Value) -> Result<()> {
         );
         let mut lit = 0;
         let mut last = None;
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut cast_slots = Vec::with_capacity(cast.len());
         for a in cast {
             let x = a["x"].as_u64().context("invalid direction position")?;
             let id = a["id"].as_str().context("invalid direction actor")?;
             ensure!(
                 a.as_object().is_some_and(|o| o.len() == 4)
-                    && !id.is_empty()
-                    && id.bytes().all(|b| b.is_ascii_lowercase())
+                    && is_actor_id(id)
                     && seen.insert(id)
                     && x <= 100
                     && last.is_none_or(|p| p < x),
@@ -451,12 +968,30 @@ fn inspect_direction(value: &Value) -> Result<()> {
             if !expression.is_null() {
                 inspect_expression(expression)?;
             }
+            cast_slots.push((id, u8::try_from(x).expect("bounded position")));
             last = Some(x);
         }
         ensure!(
             lit == 1 || lit == cast.len() && action.is_null(),
             "invalid direction focus count"
         );
+        if staging.is_null() {
+            ensure!(
+                matches!(f["cue"].as_str(), Some("cut" | "hold" | "enter" | "exit")),
+                "invalid direction cue"
+            );
+        } else {
+            let state = inspect_direction_staging(
+                staging,
+                f["cue"].as_str(),
+                &cast_slots,
+                frame_index,
+                prev_cast.as_deref(),
+                prev_state.as_ref(),
+            )?;
+            prev_cast = Some(cast_slots.iter().map(|(id, _)| (*id).to_owned()).collect());
+            prev_state = Some(state);
+        }
     }
     Ok(())
 }
@@ -795,8 +1330,8 @@ fn plan(db: &Connection, invalidate: bool, renames: &crate::ExpressionRenames) -
     );
     let mut turns_map = BTreeMap::new();
     {
-        let mut q =
-            db.prepare("SELECT id, session_id, parent_turn_id, turn_sequence, end_time FROM turns")?;
+        let mut q = db
+            .prepare("SELECT id, session_id, parent_turn_id, turn_sequence, end_time FROM turns")?;
         for row in q.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -983,7 +1518,7 @@ fn plan(db: &Connection, invalidate: bool, renames: &crate::ExpressionRenames) -
             let Some(payload) = payload else {
                 let current = match kind.as_str() {
                     "nekos.narrative" if (1..=2).contains(&version) => 2,
-                    "nekos.adv.direction" if matches!(version, 1..=5) => 5,
+                    "nekos.adv.direction" if matches!(version, 1..=6) => 6,
                     "nekos.adv.scenery" if matches!(version, 1 | 2) => 2,
                     "nekos.response.writer"
                     | "nekos.options"
@@ -1078,7 +1613,10 @@ fn plan(db: &Connection, invalidate: bool, renames: &crate::ExpressionRenames) -
         let mut roots: Vec<&str> = Vec::new();
         for (id, turn) in &turns_map {
             if let Some(parent) = &turn.parent {
-                children.entry(parent.as_str()).or_default().push(id.as_str());
+                children
+                    .entry(parent.as_str())
+                    .or_default()
+                    .push(id.as_str());
             } else {
                 roots.push(id.as_str());
             }
@@ -1239,7 +1777,10 @@ fn plan(db: &Connection, invalidate: bool, renames: &crate::ExpressionRenames) -
             let location = format!("generation_stages/{attempt_id}/{stage_index}/cache_strategy");
             match strategy {
                 rusqlite::types::Value::Text(ref raw)
-                    if matches!(raw.as_str(), "explicit_cross_session" | "single_session_only") => {}
+                    if matches!(
+                        raw.as_str(),
+                        "explicit_cross_session" | "single_session_only"
+                    ) => {}
                 rusqlite::types::Value::Text(ref raw)
                     if raw == "implicit_cross_session" && version < 15 =>
                 {
@@ -1247,9 +1788,9 @@ fn plan(db: &Connection, invalidate: bool, renames: &crate::ExpressionRenames) -
                     plan.inspection.legacy_locations.push(location);
                 }
                 other => {
-                    plan.inspection.issues.push(format!(
-                        "{location}: unsupported cache_strategy {other:?}"
-                    ));
+                    plan.inspection
+                        .issues
+                        .push(format!("{location}: unsupported cache_strategy {other:?}"));
                 }
             }
         }

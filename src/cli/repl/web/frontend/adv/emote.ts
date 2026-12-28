@@ -151,6 +151,17 @@ export type IdleFrame = {
   eyes: Record<string, number>
 }
 export type Device = Awaited<ReturnType<typeof createDevice>>
+export const bodyPoseAxes = [
+  'body_LR',
+  'body_UD',
+  'body_slant',
+  'head_LR',
+  'head_UD',
+  'head_slant',
+  'face_eye_LR',
+  'face_eye_UD'
+] as const
+export type BodyPose = Partial<Record<(typeof bodyPoseAxes)[number], number>>
 export type Player = ReturnType<Device['open']>
 
 function driverFrame() {
@@ -318,8 +329,18 @@ export async function createDevice(url: string, source: {width: number, height: 
           resetLift()
           render(0, lastAperture ?? 0)
         }
-        function draw(ms: number, expression: string | null, specialEye: string | null, restore: boolean, aperture: number) {
+        const lastPose:BodyPose = {}
+        function draw(ms: number, expression: string | null, specialEye: string | null, restore: boolean, aperture: number, pose?:BodyPose) {
           if (lost || gl.isContextLost()) throw Error('待机绘制失败')
+          // One independent diff layer. Clear only channels this layer previously drove.
+          if (driver.EmotePlayer_SetVariableDiff) {
+            for (const axis of bodyPoseAxes) {
+              const value = pose?.[axis] ?? 0
+              if ((lastPose[axis] ?? 0) === value || !variables.has(axis)) continue
+              driver.EmotePlayer_SetVariableDiff(id, 'staging', axis, value, 0, 0)
+              lastPose[axis] = value
+            }
+          }
           const next = expression === null
             ? frame.timelines.main
             : Object.hasOwn(frame.expressions, expression) ? frame.expressions[expression] : undefined

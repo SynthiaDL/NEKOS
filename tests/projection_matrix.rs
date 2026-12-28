@@ -2278,6 +2278,14 @@ fn adv_projects_only_current_pages_viewpoint_start_and_space_catalog() {
     );
     assert_eq!(payload["previous"], serde_json::json!([]));
     assert_eq!(
+        payload["state"],
+        serde_json::json!({"playerNear":null,"nearPlayer":[],"facing":null,"leaning":[]})
+    );
+    assert!(dir.schema["properties"]["moves"].is_object());
+    assert!(dir.schema["properties"]["shots"].is_object());
+    assert!(req.schema["properties"].get("moves").is_none());
+    assert!(!req.input.text().contains("playerNear"));
+    assert_eq!(
         payload["expressions"]["eyes"],
         serde_json::json!({
             "labels": {"circle_eyes": "空心圆眼", "star_eyes": "星眼"},

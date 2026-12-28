@@ -1,3 +1,4 @@
+import {readStaging} from './staging.ts'
 import { portraits } from './portraits.ts'
 import { reactionText, type Line } from './line.ts'
 
@@ -49,11 +50,11 @@ export function readExpression(value: unknown, line: Line, actorId: string) {
   return { initial, initial_eye, after }
 }
 
-export function framing(camera: unknown, cue: unknown, action: unknown, cast: Cast) {
+export function framing(camera: unknown, cue: unknown, action: unknown, cast: Cast, plan?: unknown, page?:number) {
   const n = cast.length
   requireFrame((camera === 'empty' && !n) || (camera === 'near' && n === 1) ||
     (camera === 'normal' && (n === 1 || n === 2)) || (camera === 'group' && n >= 3 && n <= portraits.capacity))
-  requireFrame(cue === 'hold' || cue === 'cut' || cue === 'enter' || cue === 'exit')
+  requireFrame(cue === 'hold' || cue === 'cut' || cue === 'enter' || cue === 'exit' || cue === 'exchange')
   requireFrame(action === null || action === 'look' || action === 'lift')
   let targets = 0
   const seen = new Set<string>()
@@ -65,7 +66,8 @@ export function framing(camera: unknown, cue: unknown, action: unknown, cast: Ca
   requireFrame(targets === 1 || (targets === n && action === null))
   // Existing saves retain the original action for inspection. A retired
   // reaction contributes neither movement nor a delay to the page.
-  return {camera, cue, action: action === 'look' ? null : action} as const
+  const staging=readStaging(plan,cast,cue,page)
+  return {camera, cue, ...(staging ? {staging}:{}), action: action === 'look' ? null : action} as const
 }
 
 export type Framing = ReturnType<typeof framing>
@@ -77,6 +79,6 @@ export function stageFor(frame: Direction | undefined) {
   if (!frame) return { actors: [], motion: 'cut' as const }
   const {camera, cue, action} = frame
   const actors = frame.actors.map(a => ({...a, src: portraitUrl(a.id)}))
-  const motion = action === null && (cue === 'hold' || cue === 'cut') ? 'cut' : 'step'
-  return {actors, motion, camera, cue, action} as const
+  const motion = !frame.staging?.moves.length && action === null && (cue === 'hold' || cue === 'cut') ? 'cut' : 'step'
+  return {actors, motion, camera, cue, action,...(frame.staging?{staging:frame.staging}:{})} as const
 }

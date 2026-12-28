@@ -126,8 +126,13 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
     current["frames"][0]["actors"][0]["expression"]["initial_eye"] = Value::Null;
     current["frames"][0]["actors"][1]["expression"]["initial_eye"] = Value::Null;
     current["frames"][0]["actors"][1]["expression"]["after"][0]["eye"] = Value::Null;
-    assert_eq!(inspect(3, &old).unwrap(), (5, current.to_string(), false));
-    assert_eq!(inspect(4, &v4).unwrap(), (5, current.to_string(), false));
+    let v5 = current.clone();
+    current["frames"][0]["staging"] = Value::Null;
+    assert_eq!(inspect(5, &v5).unwrap(), (6, current.to_string(), false));
+    assert!(inspect(6, &v5).is_err());
+    assert!(inspect(5, &current).is_err());
+    assert_eq!(inspect(3, &old).unwrap(), (6, current.to_string(), false));
+    assert_eq!(inspect(4, &v4).unwrap(), (6, current.to_string(), false));
     for op in ["look", "lift"] {
         let mut previous = old.clone();
         previous["frames"][0]["cue"] = json!(op);
@@ -140,6 +145,7 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
         previous["frames"][0]["actors"][0]["expression"]["initial_eye"] = Value::Null;
         previous["frames"][0]["actors"][1]["expression"]["initial_eye"] = Value::Null;
         previous["frames"][0]["actors"][1]["expression"]["after"][0]["eye"] = Value::Null;
+        previous["frames"][0]["staging"] = Value::Null;
         assert_eq!(migrated, previous);
     }
     assert!(inspect(4, &old).is_err());
@@ -148,11 +154,11 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
     assert!(inspect(5, &v4).is_err());
     assert_eq!(
         inspect(2, &legacy).unwrap(),
-        (5, current.to_string(), false)
+        (6, current.to_string(), false)
     );
     assert_eq!(
-        inspect(5, &current).unwrap(),
-        (5, current.to_string(), false)
+        inspect(6, &current).unwrap(),
+        (6, current.to_string(), false)
     );
     assert!(
         inspect(1, &legacy)
@@ -173,7 +179,7 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
             .contains("triggered expression list")
     );
     assert!(
-        inspect(6, &current)
+        inspect(7, &current)
             .unwrap_err()
             .to_string()
             .contains("version")
@@ -184,8 +190,8 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
         .unwrap()
         .push(json!({"phrase":"收好","target":"surprise_2","eye":"star_eyes"}));
     assert_eq!(
-        inspect(5, &current).unwrap(),
-        (5, current.to_string(), false)
+        inspect(6, &current).unwrap(),
+        (6, current.to_string(), false)
     );
     for (expression, cause) in [
         (Value::Null, "mixed idle"),
@@ -272,13 +278,13 @@ fn direction_inspection_requires_explicit_consistent_expression_states() {
         ),
     ] {
         current["frames"][0]["actors"][1]["expression"] = expression;
-        let err = inspect(5, &current).unwrap_err();
+        let err = inspect(6, &current).unwrap_err();
         assert!(err.to_string().contains(cause), "{err}");
     }
     let slot = current["frames"][0]["actors"][1].as_object_mut().unwrap();
     assert!(slot.remove("expression").is_some());
     assert!(
-        inspect(5, &current)
+        inspect(6, &current)
             .unwrap_err()
             .to_string()
             .contains("slot")
@@ -325,7 +331,7 @@ fn expression_renames_validate_bijectivity_and_rewrite_initial_and_triggered_tar
         &renames,
     )
     .unwrap();
-    assert_eq!(ver, 5);
+    assert_eq!(ver, 6);
     assert!(!reset);
     let parsed: Value = serde_json::from_str(&converted).unwrap();
     assert_eq!(
@@ -488,5 +494,742 @@ fn scenery_references_require_an_explicit_mode_and_an_earlier_base() {
         visual.insert("unexpected".into(), original);
         let err = inspect(2, &invalid).unwrap_err();
         assert!(err.to_string().contains(&format!("missing ADV {key}")));
+    }
+}
+
+fn empty_direction_state() -> Value {
+    json!({
+        "playerNear": null,
+        "nearPlayer": [],
+        "facing": null,
+        "pan": 0,
+        "leaning": []
+    })
+}
+
+fn direction_actor(id: &str, x: u8) -> Value {
+    json!({
+        "id": id,
+        "x": x,
+        "focus": true,
+        "expression": {
+            "initial": "neutral",
+            "initial_eye": null,
+            "after": []
+        }
+    })
+}
+
+fn inspect_direction_v6(value: &Value) -> Result<(u32, String, bool)> {
+    document_payload(
+        "nekos.adv.direction",
+        6,
+        &value.to_string(),
+        Some(1),
+        &|_| None,
+        None,
+        &crate::ExpressionRenames::none(),
+    )
+}
+
+#[test]
+fn direction_v6_staging_accepts_valid_transitions_chaining_and_empty_reset() {
+    let s0 = empty_direction_state();
+    let s1 = json!({
+        "playerNear": null,
+        "nearPlayer": ["a"],
+        "facing": null,
+        "pan": 0,
+        "leaning": []
+    });
+    let s2 = json!({
+        "playerNear": null,
+        "nearPlayer": ["a"],
+        "facing": "b",
+        "pan": -8,
+        "leaning": [{"id": "b", "dir": -1}, {"id": "a", "dir": 1}]
+    });
+    let s3 = json!({
+        "playerNear": null,
+        "nearPlayer": ["c"],
+        "facing": null,
+        "pan": 0,
+        "leaning": []
+    });
+    let s4 = json!({
+        "playerNear": "b",
+        "nearPlayer": ["c"],
+        "facing": null,
+        "pan": 0,
+        "leaning": []
+    });
+    let s5 = empty_direction_state();
+    let s6 = json!({
+        "playerNear": null,
+        "nearPlayer": [],
+        "facing": "a",
+        "pan": 8,
+        "leaning": [{"id": "a", "dir": 1}]
+    });
+    let s7 = json!({
+        "playerNear": null,
+        "nearPlayer": [],
+        "facing": "a",
+        "pan": 8,
+        "leaning": [{"id": "a", "dir": 1}]
+    });
+    let s8 = empty_direction_state();
+
+    let doc = json!({
+        "status": "directed",
+        "viewpoint": "player",
+        "input_pages": 0,
+        "frames": [
+            {
+                "camera": "normal",
+                "cue": "enter",
+                "action": null,
+                "actors": [direction_actor("a", 50)],
+                "staging": {
+                    "before": [],
+                    "start": s0,
+                    "state": s1,
+                    "lens": 2,
+                    "moves": [{
+                        "p": 1,
+                        "op": "enter_toward",
+                        "who": "a",
+                        "to": "玩家",
+                        "side": "left",
+                        "evidence": "从门口径直走到跟前"
+                    }]
+                }
+            },
+            {
+                "camera": "normal",
+                "cue": "enter",
+                "action": null,
+                "actors": [direction_actor("a", 30), direction_actor("b", 70)],
+                "staging": {
+                    "before": ["a"],
+                    "start": s1,
+                    "state": s2,
+                    "lens": 2,
+                    "moves": [
+                        {
+                            "p": 2,
+                            "op": "enter",
+                            "who": "b",
+                            "to": null,
+                            "side": "right",
+                            "evidence": "推门进来"
+                        },
+                        {
+                            "p": 2,
+                            "op": "turn",
+                            "who": "玩家",
+                            "to": "b",
+                            "side": "auto",
+                            "evidence": "转头看过去"
+                        },
+                        {
+                            "p": 2,
+                            "op": "lean_hold",
+                            "who": "b",
+                            "to": "a",
+                            "side": "auto",
+                            "evidence": "俯身凑近她"
+                        },
+                        {
+                            "p": 2,
+                            "op": "lean_hold",
+                            "who": "a",
+                            "to": "物件",
+                            "side": "auto",
+                            "evidence": "探身看桌"
+                        }
+                    ]
+                }
+            },
+            {
+                "camera": "normal",
+                "cue": "exchange",
+                "action": null,
+                "actors": [direction_actor("c", 30), direction_actor("b", 70)],
+                "staging": {
+                    "before": ["a", "b"],
+                    "start": s2,
+                    "state": s3,
+                    "lens": 2,
+                    "moves": [
+                        {
+                            "p": 3,
+                            "op": "exit",
+                            "who": "a",
+                            "to": null,
+                            "side": "bottom",
+                            "evidence": "转身离开"
+                        },
+                        {
+                            "p": 3,
+                            "op": "enter",
+                            "who": "c",
+                            "to": null,
+                            "side": "top",
+                            "evidence": "从走廊走进来"
+                        },
+                        {
+                            "p": 3,
+                            "op": "toward",
+                            "who": "c",
+                            "to": "玩家",
+                            "side": "auto",
+                            "evidence": "快步凑到身前"
+                        },
+                        {
+                            "p": 3,
+                            "op": "straighten",
+                            "who": "b",
+                            "to": null,
+                            "side": "auto",
+                            "evidence": "直起身子"
+                        },
+                        {
+                            "p": 3,
+                            "op": "turn_back",
+                            "who": "玩家",
+                            "to": "b",
+                            "side": "left",
+                            "evidence": "转回正面"
+                        }
+                    ]
+                }
+            },
+            {
+                "camera": "normal",
+                "cue": "hold",
+                "action": null,
+                "actors": [direction_actor("b", 30), direction_actor("c", 70)],
+                "staging": {
+                    "before": ["c", "b"],
+                    "start": s3,
+                    "state": s4,
+                    "lens": 2,
+                    "moves": [
+                        {
+                            "p": 4,
+                            "op": "swap",
+                            "who": "c",
+                            "to": "b",
+                            "side": "auto",
+                            "evidence": "两人互换位置"
+                        },
+                        {
+                            "p": 4,
+                            "op": "toward",
+                            "who": "玩家",
+                            "to": "b",
+                            "side": "auto",
+                            "evidence": "我迈近一步"
+                        }
+                    ]
+                }
+            },
+            {
+                "camera": "empty",
+                "cue": "exit",
+                "action": null,
+                "actors": [],
+                "staging": {
+                    "before": ["b", "c"],
+                    "start": s4,
+                    "state": s5,
+                    "lens": 0,
+                    "moves": [{
+                        "p": 5,
+                        "op": "exit",
+                        "who": "b",
+                        "to": null,
+                        "side": "left",
+                        "evidence": "走出门外"
+                    }]
+                }
+            },
+            {
+                "camera": "normal",
+                "cue": "cut",
+                "action": null,
+                "actors": [direction_actor("a", 50)],
+                "staging": {
+                    "before": [],
+                    "start": s5,
+                    "state": s6,
+                    "lens": 1,
+                    "moves": [
+                        {
+                            "p": 6,
+                            "op": "turn",
+                            "who": "玩家",
+                            "to": "a",
+                            "side": "left",
+                            "evidence": "往左转头"
+                        },
+                        {
+                            "p": 6,
+                            "op": "lean_hold",
+                            "who": "a",
+                            "to": null,
+                            "side": "auto",
+                            "evidence": "原地前倾"
+                        }
+                    ]
+                }
+            },
+            {
+                "camera": "normal",
+                "cue": "cut",
+                "action": null,
+                "actors": [direction_actor("a", 30), direction_actor("b", 70)],
+                "staging": {
+                    "before": ["a"],
+                    "start": s6,
+                    "state": s7,
+                    "lens": 2,
+                    "moves": [
+                        {
+                            "p": 7,
+                            "op": "join",
+                            "who": "b",
+                            "to": "a",
+                            "side": "auto",
+                            "evidence": "靠到她身旁"
+                        },
+                        {
+                            "p": 7,
+                            "op": "bow",
+                            "who": "b",
+                            "to": "玩家",
+                            "side": "auto",
+                            "evidence": "欠身致意"
+                        }
+                    ]
+                }
+            },
+            {
+                "camera": "empty",
+                "cue": "cut",
+                "action": null,
+                "actors": [],
+                "staging": {
+                    "before": ["a", "b"],
+                    "start": s7,
+                    "state": s8,
+                    "lens": 0,
+                    "moves": [{
+                        "p": 8,
+                        "op": "join_before",
+                        "who": "b",
+                        "to": "a",
+                        "side": "auto",
+                        "evidence": "先凑过去再移开视线"
+                    }]
+                }
+            }
+        ]
+    });
+
+    assert_eq!(
+        inspect_direction_v6(&doc).unwrap(),
+        (6, doc.to_string(), false)
+    );
+}
+
+#[test]
+fn direction_v6_staging_rejects_corrupt_frames_chaining_and_moves() {
+    let base_frame = |cue: &str, actors: Value, staging: Value| {
+        let camera = match actors.as_array().unwrap().len() {
+            0 => "empty",
+            1 | 2 => "normal",
+            _ => "group",
+        };
+        json!({
+            "camera": camera,
+            "cue": cue,
+            "action": null,
+            "actors": actors,
+            "staging": staging
+        })
+    };
+    let wrap = |frames: Value| {
+        json!({
+            "status": "directed",
+            "viewpoint": "player",
+            "input_pages": 0,
+            "frames": frames
+        })
+    };
+    let valid_staging = |before: Value, start: Value, state: Value, lens: u64, moves: Value| {
+        json!({
+            "before": before,
+            "start": start,
+            "state": state,
+            "lens": lens,
+            "moves": moves
+        })
+    };
+
+    // Mixed null and non-null staging across frames (both orders).
+    let f_null = base_frame("cut", json!([direction_actor("a", 50)]), Value::Null);
+    let f_staged = base_frame(
+        "hold",
+        json!([direction_actor("a", 50)]),
+        valid_staging(
+            json!(["a"]),
+            empty_direction_state(),
+            empty_direction_state(),
+            1,
+            json!([]),
+        ),
+    );
+    assert!(
+        inspect_direction_v6(&wrap(json!([f_null.clone(), f_staged.clone()])))
+            .unwrap_err()
+            .to_string()
+            .contains("mixed")
+    );
+    assert!(
+        inspect_direction_v6(&wrap(json!([f_staged.clone(), f_null])))
+            .unwrap_err()
+            .to_string()
+            .contains("mixed")
+    );
+
+    // Missing or extra key in staging.
+    for key in ["before", "start", "state", "moves", "lens"] {
+        let mut bad = f_staged.clone();
+        bad["staging"].as_object_mut().unwrap().remove(key);
+        assert!(
+            inspect_direction_v6(&wrap(json!([bad]))).is_err(),
+            "missing staging key {key}"
+        );
+    }
+    {
+        let mut bad = f_staged.clone();
+        bad["staging"]["extra"] = json!(1);
+        assert!(inspect_direction_v6(&wrap(json!([bad]))).is_err());
+    }
+
+    // Broken frame-to-frame `before` and `start` chaining.
+    let f1 = base_frame(
+        "enter",
+        json!([direction_actor("a", 50)]),
+        valid_staging(
+            json!([]),
+            empty_direction_state(),
+            json!({"playerNear": null, "nearPlayer": ["a"], "facing": null, "pan": 0, "leaning": []}),
+            1,
+            json!([{"p": 1, "op": "enter_toward", "who": "a", "to": "玩家", "side": "auto", "evidence": "走进来"}]),
+        ),
+    );
+    let mut bad_before = base_frame(
+        "cut",
+        json!([direction_actor("a", 50)]),
+        valid_staging(
+            json!([]),
+            f1["staging"]["state"].clone(),
+            f1["staging"]["state"].clone(),
+            1,
+            json!([]),
+        ),
+    );
+    assert!(
+        inspect_direction_v6(&wrap(json!([f1.clone(), bad_before.clone()])))
+            .unwrap_err()
+            .to_string()
+            .contains("before continuity")
+    );
+    bad_before["staging"]["before"] = json!(["a"]);
+    bad_before["cue"] = json!("hold");
+    bad_before["staging"]["start"] = empty_direction_state();
+    bad_before["staging"]["state"] = empty_direction_state();
+    assert!(
+        inspect_direction_v6(&wrap(json!([f1, bad_before])))
+            .unwrap_err()
+            .to_string()
+            .contains("start continuity")
+    );
+
+    // Invalid leaning entries, pan/facing, lens, and empty-cast non-empty state.
+    for bad_state in [
+        json!({"playerNear": null, "nearPlayer": [], "facing": null, "pan": 0, "leaning": ["a"]}),
+        json!({"playerNear": null, "nearPlayer": [], "facing": null, "pan": 0, "leaning": [{"id": "a", "dir": 0}]}),
+        json!({"playerNear": null, "nearPlayer": [], "facing": null, "pan": 0, "leaning": [{"id": "a", "dir": 2}]}),
+        json!({"playerNear": null, "nearPlayer": [], "facing": null, "pan": 0, "leaning": [{"id": "a"}]}),
+        json!({"playerNear": null, "nearPlayer": [], "facing": null, "pan": 0, "leaning": [{"id": "a", "dir": 1, "extra": 1}]}),
+        json!({"playerNear": null, "nearPlayer": [], "facing": null, "pan": 0, "leaning": [{"id": "a", "dir": 1}, {"id": "a", "dir": -1}]}),
+        json!({"playerNear": null, "nearPlayer": [], "facing": null, "pan": 8, "leaning": []}),
+        json!({"playerNear": null, "nearPlayer": [], "facing": "a", "pan": 0, "leaning": []}),
+        json!({"playerNear": null, "nearPlayer": [], "facing": "a", "pan": 4, "leaning": []}),
+        json!({"playerNear": null, "nearPlayer": [], "facing": "a", "pan": 8.0, "leaning": []}),
+    ] {
+        let f = base_frame(
+            "hold",
+            json!([direction_actor("a", 50)]),
+            valid_staging(json!(["a"]), bad_state.clone(), bad_state, 1, json!([])),
+        );
+        assert!(inspect_direction_v6(&wrap(json!([f]))).is_err());
+    }
+
+    // Empty cast with non-empty state or non-zero lens.
+    let non_empty_state =
+        json!({"playerNear": null, "nearPlayer": ["a"], "facing": null, "pan": 0, "leaning": []});
+    assert!(
+        inspect_direction_v6(&wrap(json!([base_frame(
+            "cut",
+            json!([]),
+            valid_staging(
+                json!(["a"]),
+                non_empty_state.clone(),
+                non_empty_state.clone(),
+                0,
+                json!([])
+            )
+        )])))
+        .is_err()
+    );
+    assert!(
+        inspect_direction_v6(&wrap(json!([base_frame(
+            "cut",
+            json!([]),
+            valid_staging(
+                json!(["a"]),
+                non_empty_state,
+                empty_direction_state(),
+                1,
+                json!([])
+            )
+        )])))
+        .is_err()
+    );
+
+    // Invalid cue with null and non-null staging.
+    assert!(
+        inspect_direction_v6(&wrap(json!([base_frame(
+            "exchange",
+            json!([direction_actor("a", 50)]),
+            Value::Null
+        )])))
+        .is_err()
+    );
+    assert!(
+        inspect_direction_v6(&wrap(json!([base_frame(
+            "cut",
+            json!([direction_actor("a", 50)]),
+            valid_staging(
+                json!(["a"]),
+                empty_direction_state(),
+                empty_direction_state(),
+                1,
+                json!([])
+            )
+        )])))
+        .is_err()
+    );
+    assert!(
+        inspect_direction_v6(&wrap(json!([base_frame(
+            "hold",
+            json!([direction_actor("a", 50)]),
+            valid_staging(
+                json!([]),
+                empty_direction_state(),
+                json!({"playerNear": null, "nearPlayer": ["a"], "facing": null, "pan": 0, "leaning": []}),
+                1,
+                json!([{"p": 1, "op": "enter_toward", "who": "a", "to": "玩家", "side": "auto", "evidence": "走进"}])
+            )
+        )])))
+        .is_err()
+    );
+
+    // Invalid move fields, wrong lean_hold dir, and forbidden side/to combinations.
+    for (label, cue, before, actors, start, state, moves) in [
+        (
+            "enter_toward with null to",
+            "enter",
+            json!([]),
+            json!([direction_actor("a", 50)]),
+            empty_direction_state(),
+            json!({"playerNear": null, "nearPlayer": ["a"], "facing": null, "pan": 0, "leaning": []}),
+            json!([{"p": 1, "op": "enter_toward", "who": "a", "to": null, "side": "auto", "evidence": "走进"}]),
+        ),
+        (
+            "wrong lean_hold dir for x > aim",
+            "hold",
+            json!(["a", "b"]),
+            json!([direction_actor("a", 30), direction_actor("b", 70)]),
+            empty_direction_state(),
+            json!({"playerNear": null, "nearPlayer": [], "facing": null, "pan": 0, "leaning": [{"id": "b", "dir": 1}]}),
+            json!([{"p": 1, "op": "lean_hold", "who": "b", "to": "a", "side": "auto", "evidence": "俯身"}]),
+        ),
+        (
+            "wrong lean_hold dir for x == 50 aim == 50",
+            "hold",
+            json!(["a"]),
+            json!([direction_actor("a", 50)]),
+            empty_direction_state(),
+            json!({"playerNear": null, "nearPlayer": [], "facing": null, "pan": 0, "leaning": [{"id": "a", "dir": -1}]}),
+            json!([{"p": 1, "op": "lean_hold", "who": "a", "to": "玩家", "side": "auto", "evidence": "俯身"}]),
+        ),
+        (
+            "toward with non-auto side",
+            "hold",
+            json!(["a"]),
+            json!([direction_actor("a", 50)]),
+            empty_direction_state(),
+            json!({"playerNear": null, "nearPlayer": ["a"], "facing": null, "pan": 0, "leaning": []}),
+            json!([{"p": 1, "op": "toward", "who": "a", "to": "玩家", "side": "left", "evidence": "走近"}]),
+        ),
+        (
+            "turn with top side",
+            "hold",
+            json!(["a"]),
+            json!([direction_actor("a", 30)]),
+            empty_direction_state(),
+            json!({"playerNear": null, "nearPlayer": [], "facing": "a", "pan": 8, "leaning": []}),
+            json!([{"p": 1, "op": "turn", "who": "玩家", "to": "a", "side": "top", "evidence": "转头"}]),
+        ),
+        (
+            "evidence with BOM whitespace",
+            "enter",
+            json!([]),
+            json!([direction_actor("a", 50)]),
+            empty_direction_state(),
+            empty_direction_state(),
+            json!([{"p": 1, "op": "enter", "who": "a", "to": null, "side": "auto", "evidence": "\u{feff}走进"}]),
+        ),
+        (
+            "wrong move page index",
+            "enter",
+            json!([]),
+            json!([direction_actor("a", 50)]),
+            empty_direction_state(),
+            empty_direction_state(),
+            json!([{"p": 2, "op": "enter", "who": "a", "to": null, "side": "auto", "evidence": "走进"}]),
+        ),
+        (
+            "conflicting turn and turn_back",
+            "hold",
+            json!(["a"]),
+            json!([direction_actor("a", 30)]),
+            empty_direction_state(),
+            empty_direction_state(),
+            json!([
+                {"p": 1, "op": "turn", "who": "玩家", "to": "a", "side": "left", "evidence": "转头"},
+                {"p": 1, "op": "turn_back", "who": "玩家", "to": "a", "side": "auto", "evidence": "转回"}
+            ]),
+        ),
+        (
+            "conflicting toward and back",
+            "hold",
+            json!(["a"]),
+            json!([direction_actor("a", 50)]),
+            empty_direction_state(),
+            empty_direction_state(),
+            json!([
+                {"p": 1, "op": "toward", "who": "a", "to": "玩家", "side": "auto", "evidence": "走近"},
+                {"p": 1, "op": "back", "who": "a", "to": "玩家", "side": "auto", "evidence": "退回"}
+            ]),
+        ),
+        (
+            "conflicting enter and enter_toward",
+            "enter",
+            json!([]),
+            json!([direction_actor("a", 50)]),
+            empty_direction_state(),
+            json!({"playerNear": null, "nearPlayer": ["a"], "facing": null, "pan": 0, "leaning": []}),
+            json!([
+                {"p": 1, "op": "enter", "who": "a", "to": null, "side": "auto", "evidence": "进门"},
+                {"p": 1, "op": "enter_toward", "who": "a", "to": "玩家", "side": "auto", "evidence": "走近"}
+            ]),
+        ),
+        (
+            "conflicting enter_toward and toward",
+            "enter",
+            json!([]),
+            json!([direction_actor("a", 50)]),
+            empty_direction_state(),
+            json!({"playerNear": null, "nearPlayer": ["a"], "facing": null, "pan": 0, "leaning": []}),
+            json!([
+                {"p": 1, "op": "enter_toward", "who": "a", "to": "玩家", "side": "auto", "evidence": "进门"},
+                {"p": 1, "op": "toward", "who": "a", "to": "玩家", "side": "auto", "evidence": "再靠近"}
+            ]),
+        ),
+        (
+            "conflicting enter_toward and back",
+            "enter",
+            json!([]),
+            json!([direction_actor("a", 50)]),
+            empty_direction_state(),
+            empty_direction_state(),
+            json!([
+                {"p": 1, "op": "enter_toward", "who": "a", "to": "玩家", "side": "auto", "evidence": "进门"},
+                {"p": 1, "op": "back", "who": "a", "to": "玩家", "side": "auto", "evidence": "后退"}
+            ]),
+        ),
+        (
+            "conflicting multi-gesture same who",
+            "hold",
+            json!(["a"]),
+            json!([direction_actor("a", 50)]),
+            empty_direction_state(),
+            empty_direction_state(),
+            json!([
+                {"p": 1, "op": "lean", "who": "a", "to": "物件", "side": "auto", "evidence": "探身"},
+                {"p": 1, "op": "bow", "who": "a", "to": "玩家", "side": "auto", "evidence": "鞠躬"}
+            ]),
+        ),
+        (
+            "overlapping swap",
+            "hold",
+            json!(["a", "b", "c"]),
+            json!([
+                direction_actor("c", 25),
+                direction_actor("a", 50),
+                direction_actor("b", 75)
+            ]),
+            empty_direction_state(),
+            empty_direction_state(),
+            json!([
+                {"p": 1, "op": "swap", "who": "a", "to": "b", "side": "auto", "evidence": "甲乙换位"},
+                {"p": 1, "op": "swap", "who": "b", "to": "c", "side": "auto", "evidence": "乙丙换位"}
+            ]),
+        ),
+        (
+            "overlapping travel evidence same who",
+            "enter",
+            json!([]),
+            json!([direction_actor("a", 50)]),
+            empty_direction_state(),
+            json!({"playerNear": null, "nearPlayer": ["a"], "facing": null, "pan": 0, "leaning": []}),
+            json!([
+                {"p": 1, "op": "enter", "who": "a", "to": null, "side": "auto", "evidence": "走近"},
+                {"p": 1, "op": "toward", "who": "a", "to": "玩家", "side": "auto", "evidence": "走近我"}
+            ]),
+        ),
+    ] {
+        let f = base_frame(
+            cue,
+            actors.clone(),
+            valid_staging(
+                before,
+                start,
+                state,
+                actors.as_array().unwrap().len() as u64,
+                moves,
+            ),
+        );
+        assert!(
+            inspect_direction_v6(&wrap(json!([f]))).is_err(),
+            "expected failure for case: {label}"
+        );
     }
 }

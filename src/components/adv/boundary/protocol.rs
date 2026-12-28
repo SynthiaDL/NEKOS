@@ -17,14 +17,16 @@ pub enum Scope {
 }
 
 struct LockedShots {
-    edits: Value,
+    shots: Value,
+    moves: Value,
     actions: Value,
 }
 
 impl LockedShots {
     fn restore(&self, output: &mut Value) {
         if let Some(object) = output.as_object_mut() {
-            object.insert("edits".into(), self.edits.clone());
+            object.insert("shots".into(), self.shots.clone());
+            object.insert("moves".into(), self.moves.clone());
             object.insert("actions".into(), self.actions.clone());
         }
     }
@@ -33,7 +35,7 @@ impl LockedShots {
 enum Task<'a> {
     Selection(Selection<'a>),
     Direction {
-        director: Direction,
+        director: Box<Direction>,
         locked: Option<LockedShots>,
     },
 }
@@ -79,7 +81,7 @@ impl<'a> Protocol<'a> {
     ) -> Self {
         Self {
             task: Task::Direction {
-                director,
+                director: Box::new(director),
                 locked: None,
             },
             request,
@@ -137,7 +139,7 @@ impl<'a> Protocol<'a> {
             Task::Direction { director, locked } => {
                 let mut candidate = raw.clone();
                 if let Some(shots) = locked.as_ref() {
-                    if !["edits", "actions"].iter().all(|key| {
+                    if !["shots", "moves", "actions"].iter().all(|key| {
                         candidate
                             .get(*key)
                             .and_then(Value::as_array)
@@ -146,7 +148,7 @@ impl<'a> Protocol<'a> {
                         return Err(Rejection {
                             scope: Scope::Expressions,
                             error: Error::InvalidModelOutput(
-                                "表情纠错必须保留已验收的镜头和动作，edits 与 actions 应为空数组"
+                                "表情纠错必须保留已验收的镜头和动作，shots、moves 与 actions 应为空数组"
                                     .into(),
                             )
                             .into(),
@@ -165,10 +167,11 @@ impl<'a> Protocol<'a> {
                         error,
                     }),
                     Err(DirectionError::Expression(reason)) => {
-                        // Only the director can establish that these edits compile.
+                        // Only the director can establish that these shots compile.
                         // A second failed repair cannot replace them with its empty list.
                         locked.get_or_insert_with(|| LockedShots {
-                            edits: raw["edits"].clone(),
+                            moves: raw["moves"].clone(),
+                            shots: raw["shots"].clone(),
                             actions: raw["actions"].clone(),
                         });
                         Err(Rejection {
@@ -211,7 +214,8 @@ impl<'a> Protocol<'a> {
             ..
         } = &self.task
         {
-            correction["locked_edits"] = shots.edits.clone();
+            correction["locked_shots"] = shots.shots.clone();
+            correction["locked_moves"] = shots.moves.clone();
             correction["locked_actions"] = shots.actions.clone();
         }
         // Replace, never recursively append, the preceding feedback.

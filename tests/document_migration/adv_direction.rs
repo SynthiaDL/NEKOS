@@ -91,7 +91,7 @@ fn offline_runtime(storage: Storage) -> Orchestrator<OfflineClient, OfflineClien
 }
 
 #[tokio::test]
-async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit_apply_upgrades_to_v5()
+async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit_apply_upgrades_to_v6()
  {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("adv-direction-v2.sqlite3");
@@ -222,7 +222,7 @@ async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit
     assert!(
         error
             .to_string()
-            .contains("nekos.adv.direction: unsupported version 2 (expected 5)"),
+            .contains("nekos.adv.direction: unsupported version 2 (expected 6)"),
         "{error}"
     );
 
@@ -251,25 +251,27 @@ async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit
     let runtime = offline_runtime(storage.clone());
     let snapshot = runtime.session_snapshot(&session.id).await.unwrap();
 
-    let mut expected_v5_t1 = legacy_reaction_payload.clone();
-    expected_v5_t1["frames"][0]["action"] = serde_json::Value::Null;
-    expected_v5_t1["frames"][0]["actors"][0]["expression"]["initial_eye"] = serde_json::Value::Null;
-    expected_v5_t1["frames"][0]["actors"][0]["expression"]["after"] =
+    let mut expected_v6_t1 = legacy_reaction_payload.clone();
+    expected_v6_t1["frames"][0]["staging"] = serde_json::Value::Null;
+    expected_v6_t1["frames"][0]["action"] = serde_json::Value::Null;
+    expected_v6_t1["frames"][0]["actors"][0]["expression"]["initial_eye"] = serde_json::Value::Null;
+    expected_v6_t1["frames"][0]["actors"][0]["expression"]["after"] =
         json!([{"phrase": "早安", "target": "smile", "eye": null}]);
-    let mut expected_v5_t2 = legacy_null_after_payload.clone();
-    expected_v5_t2["frames"][0]["action"] = serde_json::Value::Null;
-    expected_v5_t2["frames"][0]["actors"][0]["expression"]["initial_eye"] = serde_json::Value::Null;
-    expected_v5_t2["frames"][0]["actors"][0]["expression"]["after"] = json!([]);
-    expected_v5_t2["frames"][0]["actors"][1]["expression"]["initial_eye"] = serde_json::Value::Null;
-    expected_v5_t2["frames"][0]["actors"][1]["expression"]["after"] = json!([]);
+    let mut expected_v6_t2 = legacy_null_after_payload.clone();
+    expected_v6_t2["frames"][0]["staging"] = serde_json::Value::Null;
+    expected_v6_t2["frames"][0]["action"] = serde_json::Value::Null;
+    expected_v6_t2["frames"][0]["actors"][0]["expression"]["initial_eye"] = serde_json::Value::Null;
+    expected_v6_t2["frames"][0]["actors"][0]["expression"]["after"] = json!([]);
+    expected_v6_t2["frames"][0]["actors"][1]["expression"]["initial_eye"] = serde_json::Value::Null;
+    expected_v6_t2["frames"][0]["actors"][1]["expression"]["after"] = json!([]);
 
     assert_eq!(
         json!(snapshot.adv.get("t-1").unwrap().frames()),
-        expected_v5_t1["frames"]
+        expected_v6_t1["frames"]
     );
     assert_eq!(
         json!(snapshot.adv.get("t-2").unwrap().frames()),
-        expected_v5_t2["frames"]
+        expected_v6_t2["frames"]
     );
 
     let stored_after = storage
@@ -278,18 +280,18 @@ async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit
         .unwrap();
     assert_eq!(
         stored_after["t-1"],
-        Document::encode("nekos.adv.direction", 5, &expected_v5_t1).unwrap()
+        Document::encode("nekos.adv.direction", 6, &expected_v6_t1).unwrap()
     );
     assert_eq!(
         stored_after["t-2"],
-        Document::encode("nekos.adv.direction", 5, &expected_v5_t2).unwrap()
+        Document::encode("nekos.adv.direction", 6, &expected_v6_t2).unwrap()
     );
 
     let mut legacy_reaction_payload = legacy_reaction_payload;
     let mut legacy_null_after_payload = legacy_null_after_payload;
     legacy_reaction_payload["frames"][0]["action"] = serde_json::Value::Null;
     legacy_null_after_payload["frames"][0]["action"] = serde_json::Value::Null;
-    // Even when labeled version 5, legacy v2 `after` object/null shapes must be rejected.
+    // Even when labeled version 6, legacy v2 `after` object/null shapes must be rejected.
     let db = Connection::open(&path).unwrap();
     db.execute(
         "UPDATE commit_documents SET payload_json = ?1 WHERE turn_id = 't-1' AND kind = 'nekos.adv.direction'",
@@ -300,7 +302,7 @@ async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit
 
     db.execute(
         "UPDATE commit_documents SET payload_json = ?1 WHERE turn_id = 't-1' AND kind = 'nekos.adv.direction'",
-        params![expected_v5_t1.to_string()],
+        params![expected_v6_t1.to_string()],
     )
     .unwrap();
     db.execute(
@@ -312,7 +314,7 @@ async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit
 }
 
 #[tokio::test]
-async fn runtime_rejects_legacy_v3_adv_direction_and_upgrades_actions_to_v5() {
+async fn runtime_rejects_legacy_v3_adv_direction_and_upgrades_actions_to_v6() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("adv-direction-v3.sqlite3");
     let storage = Storage::open(&path).await.unwrap();
@@ -444,7 +446,7 @@ async fn runtime_rejects_legacy_v3_adv_direction_and_upgrades_actions_to_v5() {
     assert!(
         error
             .to_string()
-            .contains("nekos.adv.direction: unsupported version 3 (expected 5)"),
+            .contains("nekos.adv.direction: unsupported version 3 (expected 6)"),
         "{error}"
     );
     drop(runtime);
@@ -465,16 +467,19 @@ async fn runtime_rejects_legacy_v3_adv_direction_and_upgrades_actions_to_v5() {
     let snapshot = runtime.session_snapshot(&session.id).await.unwrap();
 
     let mut expected_cut = v3_cut.clone();
+    expected_cut["frames"][0]["staging"] = serde_json::Value::Null;
     expected_cut["frames"][0]["action"] = Value::Null;
     expected_cut["frames"][0]["actors"][0]["expression"]["initial_eye"] = Value::Null;
     let mut expected_lift = v3_lift.clone();
     expected_lift["frames"][0]["cue"] = json!("hold");
+    expected_lift["frames"][0]["staging"] = serde_json::Value::Null;
     expected_lift["frames"][0]["action"] = json!("lift");
     expected_lift["frames"][0]["actors"][0]["expression"]["initial_eye"] = Value::Null;
     expected_lift["frames"][0]["actors"][0]["expression"]["after"][0]["eye"] = Value::Null;
     expected_lift["frames"][0]["actors"][1]["expression"]["initial_eye"] = Value::Null;
     let mut expected_look = v3_look.clone();
     expected_look["frames"][0]["cue"] = json!("hold");
+    expected_look["frames"][0]["staging"] = serde_json::Value::Null;
     expected_look["frames"][0]["action"] = json!("look");
     expected_look["frames"][0]["actors"][0]["expression"]["initial_eye"] = Value::Null;
     expected_look["frames"][0]["actors"][1]["expression"]["initial_eye"] = Value::Null;
@@ -492,7 +497,7 @@ async fn runtime_rejects_legacy_v3_adv_direction_and_upgrades_actions_to_v5() {
         expected_look["frames"]
     );
 
-    // Even when labeled version 5, missing `action`, missing `initial_eye` or legacy `cue: "lift"` must be rejected.
+    // Even when labeled version 6, missing `action`, missing `initial_eye` or legacy `cue: "lift"` must be rejected.
     let db = Connection::open(&path).unwrap();
     db.execute(
         "UPDATE commit_documents SET payload_json = ?1 WHERE turn_id = 't-1' AND kind = 'nekos.adv.direction'",
@@ -527,7 +532,7 @@ async fn runtime_rejects_legacy_v3_adv_direction_and_upgrades_actions_to_v5() {
 }
 
 #[tokio::test]
-async fn runtime_rejects_legacy_v4_adv_direction_and_upgrades_eyes_to_v5() {
+async fn runtime_rejects_legacy_v4_adv_direction_and_upgrades_eyes_to_v6() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("adv-direction-v4.sqlite3");
     let storage = Storage::open(&path).await.unwrap();
@@ -607,7 +612,7 @@ async fn runtime_rejects_legacy_v4_adv_direction_and_upgrades_eyes_to_v5() {
     assert!(
         error
             .to_string()
-            .contains("nekos.adv.direction: unsupported version 4 (expected 5)"),
+            .contains("nekos.adv.direction: unsupported version 4 (expected 6)"),
         "{error}"
     );
     drop(runtime);
@@ -629,6 +634,7 @@ async fn runtime_rejects_legacy_v4_adv_direction_and_upgrades_eyes_to_v5() {
     assert_eq!(
         json!(snapshot.adv.get("t-1").unwrap().frames()),
         json!([{
+            "staging":null,
             "camera": "normal",
             "cue": "cut",
             "action": null,
@@ -644,4 +650,437 @@ async fn runtime_rejects_legacy_v4_adv_direction_and_upgrades_eyes_to_v5() {
             }]
         }])
     );
+}
+
+#[tokio::test]
+async fn runtime_rejects_legacy_v5_adv_direction_and_upgrades_staging_to_v6() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("adv-direction-v5.sqlite3");
+    let storage = Storage::open(&path).await.unwrap();
+    let scene = SceneFile::new(
+        2,
+        "la-soleil-friday".into(),
+        "测试场景".into(),
+        "2026-10-01T08:00:00Z".into(),
+        "开场前情".into(),
+    )
+    .check()
+    .unwrap();
+    let session = create_session_from_scene(&storage, &scene, "嘉祥")
+        .await
+        .unwrap();
+
+    let bg_two_pages = Document::encode(
+        "nekos.adv.backgrounds",
+        1,
+        &json!({
+            "status": "selected",
+            "start": "living-morning",
+            "input_pages": 0,
+            "pages": 2,
+            "changes": []
+        }),
+    )
+    .unwrap();
+    let bg_one_page = Document::encode(
+        "nekos.adv.backgrounds",
+        1,
+        &json!({
+            "status": "selected",
+            "start": "living-morning",
+            "input_pages": 0,
+            "pages": 1,
+            "changes": []
+        }),
+    )
+    .unwrap();
+
+    let v5_root_payload = json!({
+        "status": "directed",
+        "viewpoint": "嘉祥",
+        "input_pages": 0,
+        "frames": [
+            {
+                "camera": "near",
+                "cue": "cut",
+                "action": "lift",
+                "actors": [{
+                    "id": "chocola",
+                    "x": 50,
+                    "focus": true,
+                    "expression": {
+                        "initial": "neutral",
+                        "initial_eye": "circle_eyes",
+                        "after": [{"phrase": "早安", "target": "smile", "eye": "star_eyes"}]
+                    }
+                }]
+            },
+            {
+                "camera": "normal",
+                "cue": "enter",
+                "action": "look",
+                "actors": [
+                    {
+                        "id": "chocola",
+                        "x": 31,
+                        "focus": true,
+                        "expression": {
+                            "initial": "smile",
+                            "initial_eye": null,
+                            "after": []
+                        }
+                    },
+                    {
+                        "id": "vanilla",
+                        "x": 69,
+                        "focus": false,
+                        "expression": {
+                            "initial": "neutral",
+                            "initial_eye": "circle_eyes",
+                            "after": []
+                        }
+                    }
+                ]
+            }
+        ]
+    });
+    let v5_root_doc = Document::encode("nekos.adv.direction", 5, &v5_root_payload).unwrap();
+    storage
+        .commit_batch(CommitBatch {
+            expected: storage.boundary(&session.id).await.unwrap(),
+            turn_id: "t-1".into(),
+            request_id: "req-1".into(),
+            attempt_id: "att-1".into(),
+            turn_sequence: 1,
+            user_input: String::new(),
+            end_time: "2026-10-01T08:01:00Z".into(),
+            usage: vec![],
+            documents: vec![
+                Document::encode(
+                    "nekos.narrative",
+                    2,
+                    &json!({"elapsed_minutes": 1, "narrative": "巧克力：*笑*早安，嘉祥！\n香草：*点头*今天天气真好。"}),
+                )
+                .unwrap(),
+                bg_two_pages,
+                v5_root_doc.clone(),
+            ],
+        })
+        .await
+        .unwrap();
+
+    // Main branch continues with an unavailable v5 direction record.
+    let v5_unavailable_doc =
+        Document::encode("nekos.adv.direction", 5, &json!({"status": "unavailable"})).unwrap();
+    storage
+        .commit_batch(CommitBatch {
+            expected: storage.boundary(&session.id).await.unwrap(),
+            turn_id: "t-2".into(),
+            request_id: "req-2".into(),
+            attempt_id: "att-2".into(),
+            turn_sequence: 2,
+            user_input: String::new(),
+            end_time: "2026-10-01T08:02:00Z".into(),
+            usage: vec![],
+            documents: vec![
+                Document::encode(
+                    "nekos.narrative",
+                    2,
+                    &json!({"elapsed_minutes": 1, "narrative": "[厨房里飘来阵阵香气。]"}),
+                )
+                .unwrap(),
+                bg_one_page.clone(),
+                v5_unavailable_doc.clone(),
+            ],
+        })
+        .await
+        .unwrap();
+
+    // Forked branch at t-1 carries a v5 tombstone turn followed by a directed v5 turn.
+    let fork = storage.fork_at(&session.id, Some("t-1")).await.unwrap();
+    let v5_tombstone_doc = Document::new("nekos.adv.direction".into(), 5, None)
+        .check()
+        .unwrap();
+    storage
+        .commit_batch(CommitBatch {
+            expected: storage.boundary(&fork.id).await.unwrap(),
+            turn_id: "t-2-fork".into(),
+            request_id: "req-2-fork".into(),
+            attempt_id: "att-2-fork".into(),
+            turn_sequence: 2,
+            user_input: String::new(),
+            end_time: "2026-10-01T08:02:00Z".into(),
+            usage: vec![],
+            documents: vec![
+                Document::encode(
+                    "nekos.narrative",
+                    2,
+                    &json!({"elapsed_minutes": 1, "narrative": "[门外传来轻快的脚步声。]"}),
+                )
+                .unwrap(),
+                bg_one_page.clone(),
+                v5_tombstone_doc,
+            ],
+        })
+        .await
+        .unwrap();
+
+    let v5_fork_payload = json!({
+        "status": "directed",
+        "viewpoint": "嘉祥",
+        "input_pages": 0,
+        "frames": [{
+            "camera": "normal",
+            "cue": "hold",
+            "action": null,
+            "actors": [{
+                "id": "vanilla",
+                "x": 50,
+                "focus": true,
+                "expression": {
+                    "initial": "neutral",
+                    "initial_eye": "circle_eyes",
+                    "after": []
+                }
+            }]
+        }]
+    });
+    let v5_fork_doc = Document::encode("nekos.adv.direction", 5, &v5_fork_payload).unwrap();
+    storage
+        .commit_batch(CommitBatch {
+            expected: storage.boundary(&fork.id).await.unwrap(),
+            turn_id: "t-3-fork".into(),
+            request_id: "req-3-fork".into(),
+            attempt_id: "att-3-fork".into(),
+            turn_sequence: 3,
+            user_input: String::new(),
+            end_time: "2026-10-01T08:03:00Z".into(),
+            usage: vec![],
+            documents: vec![
+                Document::encode(
+                    "nekos.narrative",
+                    2,
+                    &json!({"elapsed_minutes": 1, "narrative": "香草：咖啡已经泡好了。"}),
+                )
+                .unwrap(),
+                bg_one_page,
+                v5_fork_doc.clone(),
+            ],
+        })
+        .await
+        .unwrap();
+
+    // Runtime rejects v5 records on both branches without rewriting the DB.
+    let runtime = offline_runtime(storage.clone());
+    for target in [&session.id, &fork.id] {
+        let Err(error) = runtime.session_snapshot(target).await else {
+            panic!("runtime accepted legacy v5 nekos.adv.direction without explicit migration");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("nekos.adv.direction: unsupported version 5 (expected 6)"),
+            "{error}"
+        );
+    }
+
+    let all_turns = vec![
+        "t-1".to_owned(),
+        "t-2".to_owned(),
+        "t-2-fork".to_owned(),
+        "t-3-fork".to_owned(),
+    ];
+    let stored_before = storage
+        .documents_at_turns(&all_turns, "nekos.adv.direction")
+        .await
+        .unwrap();
+    assert_eq!(stored_before["t-1"], v5_root_doc);
+    assert_eq!(stored_before["t-2"], v5_unavailable_doc);
+    assert!(!stored_before.contains_key("t-2-fork"));
+    assert_eq!(stored_before["t-3-fork"], v5_fork_doc);
+
+    drop(runtime);
+    drop(storage);
+
+    let tombstone_before: (u32, Option<String>) = Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT version, payload_json FROM commit_documents WHERE turn_id = 't-2-fork' AND kind = 'nekos.adv.direction'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(tombstone_before, (5, None));
+
+    let before_audit = nekos_storage_migrate::audit(&path).unwrap();
+    assert!(before_audit.issues.is_empty(), "{before_audit:?}");
+    assert_eq!(before_audit.legacy_records, 4);
+
+    nekos_storage_migrate::apply(&path).unwrap();
+
+    let after_audit = nekos_storage_migrate::audit(&path).unwrap();
+    assert!(after_audit.issues.is_empty(), "{after_audit:?}");
+    assert_eq!(after_audit.legacy_records, 0);
+
+    let storage = Storage::open(&path).await.unwrap();
+    let runtime = offline_runtime(storage.clone());
+
+    let mut expected_v6_root = v5_root_payload.clone();
+    expected_v6_root["frames"][0]["staging"] = Value::Null;
+    expected_v6_root["frames"][1]["staging"] = Value::Null;
+    let mut expected_v6_fork = v5_fork_payload.clone();
+    expected_v6_fork["frames"][0]["staging"] = Value::Null;
+
+    // Main branch loads cleanly with preserved camera ("near"), cue, action, and eyes.
+    let main_snapshot = runtime.session_snapshot(&session.id).await.unwrap();
+    assert_eq!(
+        json!(main_snapshot.adv.get("t-1").unwrap().frames()),
+        expected_v6_root["frames"]
+    );
+    assert!(main_snapshot.adv.get("t-2").unwrap().frames().is_none());
+    assert!(main_snapshot.adv.get("t-2-fork").is_none());
+    assert!(main_snapshot.adv.get("t-3-fork").is_none());
+
+    // Forked branch loads cleanly with isolated tombstone and upgraded v6 child turn.
+    let fork_snapshot = runtime.session_snapshot(&fork.id).await.unwrap();
+    assert_eq!(
+        json!(fork_snapshot.adv.get("t-1").unwrap().frames()),
+        expected_v6_root["frames"]
+    );
+    assert!(
+        fork_snapshot
+            .adv
+            .get("t-2-fork")
+            .unwrap()
+            .frames()
+            .is_none()
+    );
+    assert_eq!(
+        json!(fork_snapshot.adv.get("t-3-fork").unwrap().frames()),
+        expected_v6_fork["frames"]
+    );
+    assert!(fork_snapshot.adv.get("t-2").is_none());
+
+    // Persisted documents reflect v6 upgrades and preserve tombstones as NULL payload.
+    let stored_after = storage
+        .documents_at_turns(&all_turns, "nekos.adv.direction")
+        .await
+        .unwrap();
+    assert_eq!(
+        stored_after["t-1"],
+        Document::encode("nekos.adv.direction", 6, &expected_v6_root).unwrap()
+    );
+    assert_eq!(
+        stored_after["t-2"],
+        Document::encode("nekos.adv.direction", 6, &json!({"status": "unavailable"})).unwrap()
+    );
+    assert!(!stored_after.contains_key("t-2-fork"));
+    assert_eq!(
+        stored_after["t-3-fork"],
+        Document::encode("nekos.adv.direction", 6, &expected_v6_fork).unwrap()
+    );
+
+    // Corrupt v6 payloads (missing staging, mixed null/non-null staging, malformed staging) are rejected.
+    let db = Connection::open(&path).unwrap();
+    let tombstone_after: (u32, Option<String>) = db
+        .query_row(
+            "SELECT version, payload_json FROM commit_documents WHERE turn_id = 't-2-fork' AND kind = 'nekos.adv.direction'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(tombstone_after, (6, None));
+    let empty_state = json!({
+        "playerNear": null,
+        "nearPlayer": [],
+        "facing": null,
+        "pan": 0,
+        "leaning": []
+    });
+    let mut mixed_staging = expected_v6_root.clone();
+    mixed_staging["frames"][0]["staging"] = json!({
+        "before": [],
+        "start": empty_state,
+        "state": empty_state,
+        "moves": [],
+        "lens": 1
+    });
+    let mut malformed_pan = expected_v6_root.clone();
+    let bad_state = json!({
+        "playerNear": null,
+        "nearPlayer": [],
+        "facing": null,
+        "pan": 8,
+        "leaning": []
+    });
+    malformed_pan["frames"][0]["staging"] = json!({
+        "before": [],
+        "start": bad_state,
+        "state": bad_state,
+        "moves": [],
+        "lens": 1
+    });
+    malformed_pan["frames"][1]["staging"] = json!({
+        "before": ["chocola"],
+        "start": bad_state,
+        "state": bad_state,
+        "moves": [],
+        "lens": 2
+    });
+    let mut malformed_lens = expected_v6_root.clone();
+    malformed_lens["frames"][0]["staging"] = json!({
+        "before": [],
+        "start": empty_state,
+        "state": empty_state,
+        "moves": [],
+        "lens": 0
+    });
+    malformed_lens["frames"][1]["staging"] = json!({
+        "before": ["chocola"],
+        "start": empty_state,
+        "state": empty_state,
+        "moves": [],
+        "lens": 2
+    });
+
+    let mut malformed_leaning = expected_v6_root.clone();
+    let legacy_lean_state = json!({
+        "playerNear": null,
+        "nearPlayer": [],
+        "facing": null,
+        "pan": 0,
+        "leaning": ["chocola"]
+    });
+    malformed_leaning["frames"][0]["staging"] = json!({
+        "before": [],
+        "start": legacy_lean_state,
+        "state": legacy_lean_state,
+        "moves": [],
+        "lens": 1
+    });
+    malformed_leaning["frames"][1]["staging"] = json!({
+        "before": ["chocola"],
+        "start": legacy_lean_state,
+        "state": legacy_lean_state,
+        "moves": [],
+        "lens": 2
+    });
+
+    for (label, corrupt) in [
+        ("missing staging", &v5_root_payload),
+        ("mixed null/non-null staging", &mixed_staging),
+        ("malformed staging pan/facing", &malformed_pan),
+        ("malformed staging lens", &malformed_lens),
+        ("malformed staging leaning", &malformed_leaning),
+    ] {
+        db.execute(
+            "UPDATE commit_documents SET payload_json = ?1 WHERE turn_id = 't-1' AND kind = 'nekos.adv.direction'",
+            params![corrupt.to_string()],
+        )
+        .unwrap();
+        assert!(
+            runtime.session_snapshot(&session.id).await.is_err(),
+            "runtime accepted corrupt v6 payload: {label}"
+        );
+    }
 }

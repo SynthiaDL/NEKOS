@@ -51,7 +51,7 @@ export function readStory(input: unknown, base: string) {
     const background = p.background === null ? null : imageUrl(p.background, base)
     requireField(Array.isArray(p.actors), 'actors')
     const ids = new Set<string>()
-    const directed = 'camera' in p || 'cue' in p || 'action' in p
+    const directed = 'camera' in p || 'cue' in p || 'action' in p || 'staging' in p
     const actors = p.actors.map((value: unknown) => {
       const actor = record(value)
       const id = uniqueId(actor?.id, ids, 'actor.id')
@@ -63,7 +63,7 @@ export function readStory(input: unknown, base: string) {
         readExpression(actor.expression, {origin, speaker, silent, text}, id)
       return { id, src: imageUrl(actor.src, base), x, focus, expression }
     })
-    const shot = directed ? framing(p.camera, p.cue, p.action, actors) : undefined
+    const shot = directed ? framing(p.camera, p.cue, p.action, actors, p.staging) : undefined
     if (shot?.action) requireField(motion !== 'cut', 'motion')
     return { id, turn, player, speaker, text, silent, motion, background, actors, origin, ...shot } as const
   })

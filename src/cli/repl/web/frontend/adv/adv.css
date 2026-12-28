@@ -57,6 +57,12 @@ body.adv-host {
   transform:translateX(-50%)
 }
 .adv-actor > :is(img,canvas) { position:absolute; inset:0; width:100%; height:100% }
+/* The live model supplies head and shoulder articulation. Project its
+   tilt about the waist without deforming the static fallback. */
+.adv-actor > canvas {
+  transform-origin:50% 52%;
+  transform:perspective(420cqh) rotateX(var(--body-pitch,0deg))
+}
 /* Each directed shot shares a crop in the source canvas coordinate system. */
 .adv-actor:is([data-camera=normal],[data-camera=group],[data-camera=near]) {
   --limit:var(--max-height);

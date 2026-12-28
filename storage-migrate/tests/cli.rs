@@ -781,7 +781,7 @@ fn direction_upgrade_retains_idle_and_preserves_unavailable_and_tombstone_branch
     let read = |turn: &str| {
         db.query_row(
             "SELECT payload_json FROM commit_documents
-             WHERE turn_id=?1 AND kind='nekos.adv.direction' AND version=5",
+             WHERE turn_id=?1 AND kind='nekos.adv.direction' AND version=6",
             [turn],
             |row| row.get::<_, Option<String>>(0),
         )
@@ -789,6 +789,7 @@ fn direction_upgrade_retains_idle_and_preserves_unavailable_and_tombstone_branch
         .map(|raw| serde_json::from_str::<Value>(&raw).unwrap())
     };
     for frame in record["frames"].as_array_mut().unwrap() {
+        frame["staging"] = Value::Null;
         frame["action"] = Value::Null;
         for actor in frame["actors"].as_array_mut().unwrap() {
             actor["expression"] = Value::Null;
@@ -797,6 +798,7 @@ fn direction_upgrade_retains_idle_and_preserves_unavailable_and_tombstone_branch
     assert_eq!(read("root"), Some(record));
     assert_eq!(read("left"), Some(json!({"status":"unavailable"})));
     assert_eq!(read("right"), None);
+    reacting["frames"][0]["staging"] = Value::Null;
     reacting["frames"][0]["action"] = Value::Null;
     reacting["frames"][0]["actors"][0]["expression"]["initial_eye"] = Value::Null;
     reacting["frames"][0]["actors"][0]["expression"]["after"] = json!([]);
@@ -3782,8 +3784,8 @@ fn cli_rename_expression_rewrites_all_targets_preserves_caches_and_is_idempotent
                    ('t2','s','r2',2,'input2','time2','[]');
            UPDATE session_last_turns SET last_turn_id='t2' WHERE session_id='s';
            INSERT INTO commit_documents(turn_id,kind,version,payload_json) VALUES
-             ('t1','nekos.adv.direction',5,'{"status":"directed","viewpoint":"player","input_pages":0,"frames":[{"camera":"normal","action":null,"cue":"cut","actors":[{"id":"a","x":50,"focus":true,"expression":{"initial":"old_one","initial_eye":"star_eyes","after":[{"phrase":"你好","target":"old_two","eye":null},{"phrase":"再见","target":"old_one","eye":null}]}}]}]}'),
-             ('t2','nekos.adv.direction',5,'{"status":"directed","viewpoint":"player","input_pages":0,"frames":[{"camera":"normal","action":null,"cue":"hold","actors":[{"id":"a","x":50,"focus":true,"expression":null}]}]}');
+             ('t1','nekos.adv.direction',6,'{"status":"directed","viewpoint":"player","input_pages":0,"frames":[{"staging":null,"camera":"normal","action":null,"cue":"cut","actors":[{"id":"a","x":50,"focus":true,"expression":{"initial":"old_one","initial_eye":"star_eyes","after":[{"phrase":"你好","target":"old_two","eye":null},{"phrase":"再见","target":"old_one","eye":null}]}}]}]}'),
+             ('t2','nekos.adv.direction',6,'{"status":"directed","viewpoint":"player","input_pages":0,"frames":[{"staging":null,"camera":"normal","action":null,"cue":"hold","actors":[{"id":"a","x":50,"focus":true,"expression":null}]}]}');
            INSERT INTO backend_prefix_caches VALUES('keep-cache','{"kind":"implicit_anchor","anchor_entry_id":"e1","active_turns":1,"compaction_generation":0,"last_input_tokens":100,"last_used_at":1764640000}');"#,
     )
     .unwrap();

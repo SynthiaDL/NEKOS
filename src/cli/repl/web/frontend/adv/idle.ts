@@ -1,4 +1,4 @@
-import { createDevice, prepareDriver, type Device, type IdleFrame, type IdleTimelines, type Player } from './emote.ts'
+import { bodyPoseAxes, createDevice, prepareDriver, type Device, type IdleFrame, type IdleTimelines, type Player, type BodyPose } from './emote.ts'
 import { isLift, isSpecialEyeSlot, isTimelineName, MAX_FRAME_HEADER_BYTES } from './idle-format.ts'
 import { portraits } from './portraits.ts'
 import { portraitUrl } from './direction.ts'
@@ -19,9 +19,15 @@ type Appearance = {
   image: HTMLImageElement
   model: Model
   exiting: boolean
+  pose?: BodyPose
+  poseDirty?: boolean
   target: string | null
   eye: string | null
   restore: boolean
+}
+
+function sameBodyPose(a: BodyPose | undefined, b: BodyPose | undefined) {
+  return bodyPoseAxes.every(axis => (a?.[axis] ?? 0) === (b?.[axis] ?? 0))
 }
 
 function plainObject(value: unknown): Record<string, unknown> {
@@ -360,21 +366,26 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
         last = undefined
         return
       }
-      // An exit moves the last rendered canvas. A late model must neither
-      // advance that pose nor replace the PNG halfway through the exit.
-      const active = [...visible.values()].filter(({model, exiting}) => model.player && !exiting)
+      // An exit moves the last rendered canvas, updating only when its pose
+      // changes. A late model must never replace the PNG halfway through exit.
+      const active = [...visible.values()].filter(({model, exiting, poseDirty}) =>
+        model.player && (!exiting || (!model.canvas.hidden && poseDirty)))
       if (!active.length) {
         last = undefined
         return
       }
-      wake()
-      // Keep the 60 Hz schedule across uneven rAF intervals (e.g. 144 Hz).
-      // Drop missed frames after a stall, but advance the model by real time.
-      if (last === undefined || now >= nextDraw + drawIntervalMs) nextDraw = now
-      if (now < nextDraw - 1) return
-      nextDraw += drawIntervalMs
-      const elapsed = last === undefined ? 0 : Math.min(now - last, 100)
-      last = now
+      const live = active.some(({exiting}) => !exiting)
+      if (live) {
+        wake()
+        // Keep the 60 Hz schedule across uneven rAF intervals (e.g. 144 Hz).
+        // Drop missed frames after a stall, but advance the model by real time.
+        if (last === undefined || now >= nextDraw + drawIntervalMs) nextDraw = now
+        if (now < nextDraw - 1) return
+        nextDraw += drawIntervalMs
+      }
+      const elapsed = !live || last === undefined ? 0 : Math.min(now - last, 100)
+      if (live) last = now
+      else last = undefined
       const width = Math.max(...active.map(s => s.layer.offsetWidth))
       const pixels = Math.ceil(width * (globalThis.devicePixelRatio || 1) / 64) * 64
       try {
@@ -384,11 +395,19 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
         return
       }
       for (const actor of active) {
-        const {model, image} = actor
+        const {model, image, exiting} = actor
         try {
-          model.player!.draw(elapsed, actor.target, actor.eye, actor.restore, actor === speaker ? aperture : 0)
-          actor.restore = false
-          if (model.canvas.hidden) {
+          model.player!.draw(
+            exiting ? 0 : elapsed,
+            actor.target,
+            actor.eye,
+            exiting ? false : actor.restore,
+            !exiting && actor === speaker ? aperture : 0,
+            actor.pose
+          )
+          if (!exiting) actor.restore = false
+          actor.poseDirty = false
+          if (!exiting && model.canvas.hidden) {
             model.canvas.hidden = false
             image.style.visibility = 'hidden'
           }
@@ -447,7 +466,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       if (!old || reduced()) model.canvas.hidden = true
       image.style.visibility = model.canvas.hidden ? '' : 'hidden'
       layer.append(image, model.canvas)
-      visible.set(id, {layer, image, model, exiting, target: old?.target ?? null,
+      visible.set(id, {layer, image, model, exiting, pose: old?.pose, target: old?.target ?? null,
         eye: old?.eye ?? null, restore: !old || old.restore || old.exiting})
       return layer
     }
@@ -484,9 +503,9 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       if (stage !== mounted) return
       prune()
       // Preserve the idle clock across ordinary pages. Draw synchronously
-      // only to reveal a ready actor or to restore a reading position.
-      const needsFirstFrame = [...visible.values()].some(({model, exiting, restore}) =>
-        !exiting && model.player && (model.canvas.hidden || restore))
+      // only to reveal a ready actor, apply a pose change, or restore a reading position.
+      const needsFirstFrame = [...visible.values()].some(({model, exiting, restore, poseDirty}) =>
+        model.player && (exiting ? !model.canvas.hidden && poseDirty : model.canvas.hidden || restore || poseDirty))
       if (!needsFirstFrame) {
         wake()
         return
@@ -497,7 +516,15 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       draw(performance.now())
     }
 
-    const mounted = {actor, expression, canPresent, mouth, silence, startLift, stopLift, lifting,
+    function pose(id: string, next: BodyPose | undefined) {
+      const a = visible.get(id)
+      if (!a || sameBodyPose(a.pose, next)) return
+      a.pose = next ? { ...next } : undefined
+      a.poseDirty = true
+      if (a.exiting && !a.model.canvas.hidden) wake()
+    }
+
+    const mounted = {pose,actor, expression, canPresent, mouth, silence, startLift, stopLift, lifting,
       prepare, sync, prune, wake, destroy: detach}
     stage = mounted
     return mounted

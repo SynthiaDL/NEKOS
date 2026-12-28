@@ -1,3 +1,4 @@
+import { choreography } from './motion.ts'
 import { graphemeEnds, pageText } from './line.ts'
 import { portraits } from './portraits.ts'
 import { mouthAt, pageSpeech, phraseTime } from './speech.ts'
@@ -340,15 +341,16 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     ui.onPage(position())
     ui.onOverflow(false)
     glyphs = prepareLine(page, pages[index - 1], animation, mode)
-    duration = ui.reduced() || (!index && !page.action) ? 0 : durations[page.motion]
-    cursor = mark?.cursor ?? (page.silent || ui.speed() === 'instant' ? glyphs.length : 0)
+    duration = ui.reduced() || (!index && !page.action) ? 0 :
+      choreography(pages[index-1]??page,page)?.duration ?? durations[page.motion]
+    cursor = mark?.cursor ?? (mode === 'reply' || page.silent || ui.speed() === 'instant' ? glyphs.length : 0)
     elapsed = mark?.elapsed ?? 0
     idle = 0
     paint = prepareStage(art, pages, index, preload, animation)
     visibleCount = -1
     complete = undefined
     restoreScroll = mark?.scroll ?? 0
-    if (mode === 'settle' || mode === 'reply' || mark?.complete) finish()
+    if (mode === 'settle' || (mode === 'reply' && !page.staging?.moves.length) || mark?.complete) finish()
     else draw(0, mode === 'restore')
     last = performance.now()
     wasPaused = ui.paused()

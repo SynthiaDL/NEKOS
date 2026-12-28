@@ -1045,7 +1045,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
     checkIdlePaused=paused;
     return {actor(_id:string,img:HTMLImageElement){return img},expression(){},mouth(){return false},silence(){},
      startLift(){return false},stopLift(){},lifting(){return false},
-     canPresent(){return false},prepare(){},sync(){},prune(){},wake(){wakes++},destroy(){}};
+     pose(){},canPresent(){return false},prepare(){},sync(){},prune(){},wake(){wakes++},destroy(){}};
    }
   };
   const mounted=reader.mountReplay(root,{before:0,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[
@@ -1097,6 +1097,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  for(let i=1;i<suspensionStates.states.length;i++){
   assert(suspensionStates.states[i][2]>suspensionStates.states[i-1][2],suspensionStates.states[i][0]);
  }
+ await checkStagedChoreography(page,until,desktop,touchViewport,errors,screenshot);
  await touchViewport(844,390);
  const arrivals:string[]=[];
  const trackArrival=(r:import('playwright-core').Request)=>{
@@ -1499,4 +1500,171 @@ async function checkReadingTargets(page: Page,web:Web,until: WaitForState) {
  await button('#composer [data-page=ideas]').click();
  await button('#options button:first-child').first().click();
  await until(c=>!c.panel.open&&!!document.getElementById('turn-5')&&!c.draft.disabled);
+}
+
+async function checkStagedChoreography(
+ page: Page,
+ until: WaitForState,
+ desktop: BrowserSession['setViewport'],
+ touchViewport: (width:number,height:number)=>Promise<void>,
+ errors: BrowserSession['errors'],
+ screenshot: (name:string)=>Promise<void>
+) {
+ const beforePageErrors=errors.pageErrors.length;
+ const beforeConsoleErrors=errors.consoleErrors.length;
+ const emptyPose={playerNear:null,nearPlayer:[],facing:null,pan:0,leaning:[]};
+ const diagPose={playerNear:null,nearPlayer:['chocola'],facing:null,pan:0,leaning:[]};
+ const turnNearPose={playerNear:null,nearPlayer:['chocola','vanilla'],facing:'vanilla',pan:8,leaning:[]};
+ const leanPose={...turnNearPose,leaning:[{id:'chocola',dir:-1 as const}]};
+ const solo=[{id:'vanilla',x:50,focus:true,expression:null}];
+ const pair=[
+  {id:'vanilla',x:31,focus:false,expression:null},
+  {id:'chocola',x:69,focus:true,expression:null}
+ ];
+ const stagedHistory: HistoryPage = {
+  before:0,opening:null,openingTime:null,openingBackground:null,
+  assets:{backgrounds:[],portraits:true},
+  turns:[{
+   turn:1,time:'2026-09-04T08:05:00+09:00',input:'',
+   body:[
+    '香草：*整理盘子*早上好。',
+    '巧克力：*小跑进来*店长早安！',
+    '香草：*挪近半步*我转向香草看去。',
+    '巧克力：*凑向香草*蛋糕烤好了吗？',
+    '巧克力：*直起身*那我来端吧。'
+   ].join('\n'),
+   backgrounds:['/adv/shop-day.png','/adv/shop-day.png','/adv/shop-day.png','/adv/shop-day.png','/adv/shop-day.png'],
+   direction:[
+    {
+     camera:'normal',cue:'cut',action:null,actors:solo,
+     staging:{before:[],start:emptyPose,state:emptyPose,lens:2,moves:[]}
+    },
+    {
+     camera:'normal',cue:'enter',action:null,actors:pair,
+     staging:{
+      before:['vanilla'],start:emptyPose,state:diagPose,lens:2,
+      moves:[{p:2,op:'enter_toward',who:'chocola',to:'玩家',side:'right',evidence:'小跑进来'}]
+     }
+    },
+    {
+     camera:'normal',cue:'hold',action:null,actors:pair,
+     staging:{
+      before:['vanilla','chocola'],start:diagPose,state:turnNearPose,lens:2,
+      moves:[
+       {p:3,op:'turn',who:'玩家',to:'vanilla',side:'left',evidence:'转向香草'},
+       {p:3,op:'toward',who:'vanilla',to:'玩家',side:'auto',evidence:'挪近半步'}
+      ]
+     }
+    },
+    {
+     camera:'normal',cue:'hold',action:null,actors:pair,
+     staging:{
+      before:['vanilla','chocola'],start:turnNearPose,state:leanPose,lens:2,
+      moves:[{p:4,op:'lean_hold',who:'chocola',to:'vanilla',side:'auto',evidence:'凑向香草'}]
+     }
+    },
+    {
+     camera:'normal',cue:'hold',action:null,actors:pair,
+     staging:{
+      before:['vanilla','chocola'],start:leanPose,state:turnNearPose,lens:2,
+      moves:[{p:5,op:'straighten',who:'chocola',to:null,side:'auto',evidence:'直起身'}]
+     }
+    }
+   ]
+  }]
+ };
+ for(const [label,resize,width,height] of [
+  ['desktop',desktop,1440,900],
+  ['mobile',touchViewport,844,390]
+ ] as const){
+  await resize(width,height);
+  const mounted=await page.evaluateHandle(async history=>{
+   const modulePath='/adv/replay.js';
+   const reader:Replay=await import(modulePath);
+   const root=document.createElement('div');
+   root.id='staging-check';
+   Object.assign(root.style,{position:'fixed',inset:'0',zIndex:'100'});
+   document.body.append(root);
+   const instance=reader.mountReplay(root,history,'走位验收',{turn:1,previous:false},{speed:'fast'});
+   if(!instance)throw Error('Missing staging-check reader');
+   return instance;
+  },stagedHistory);
+  try{
+   await until(c=>c.element('staging-check').dataset.page==='1-0'&&c.element('staging-check').dataset.complete==='true');
+   // Advance to enter_toward page and verify smooth settled state (opacity=1, scale=1.4, foreground zIndex, no overflow)
+   await mounted.evaluate(r=>r.advance());
+   await until(c=>c.element('staging-check').dataset.page==='1-1'&&c.element('staging-check').dataset.complete==='true');
+   const diagState=await page.evaluate(()=>{
+    const root=document.getElementById('staging-check')!;
+    const v=root.querySelector<HTMLElement>('[data-actor=vanilla]')!;
+    const ch=root.querySelector<HTMLElement>('[data-actor=chocola]')!;
+    const vBox=v.getBoundingClientRect(), chBox=ch.getBoundingClientRect();
+    return {
+     overflow:document.body.scrollWidth>innerWidth,
+     chOpacity:ch.style.opacity,
+     chTransform:ch.style.transform,
+     chZ:Number(ch.style.zIndex),
+     vZ:Number(v.style.zIndex),
+     vCenter:vBox.left+vBox.width/2,
+     chCenter:chBox.left+chBox.width/2,
+     mid:innerWidth/2
+    };
+   });
+   assert.equal(diagState.overflow,false,label+' enter_toward overflow');
+   assert.equal(diagState.chOpacity,'1');
+   assert.match(diagState.chTransform,/scale\(1\.4\)/);
+   assert(diagState.chZ>diagState.vZ,JSON.stringify(diagState));
+   assert(diagState.vCenter<diagState.mid&&diagState.vCenter<diagState.chCenter,JSON.stringify(diagState));
+
+   // Advance to turn + toward page
+   await mounted.evaluate(r=>r.advance());
+   await until(c=>c.element('staging-check').dataset.page==='1-2'&&c.element('staging-check').dataset.complete==='true');
+   const turnState=await page.evaluate(()=>{
+    const root=document.getElementById('staging-check')!;
+    const bg=root.querySelector<HTMLElement>('.adv-bg:not(.adv-out)')!;
+    const v=root.querySelector<HTMLElement>('[data-actor=vanilla]')!;
+    return {
+     overflow:document.body.scrollWidth>innerWidth,
+     bgTransform:bg.style.transform,
+     vTransform:v.style.transform,
+     vTranslate:v.style.translate
+    };
+   });
+   assert.equal(turnState.overflow,false,label+' turn overflow');
+   assert.match(turnState.bgTransform,/translateX\(8cqw\) scale\(1\.17\)/);
+   assert.match(turnState.vTransform,/scale\(1\.4\)/);
+   assert(turnState.vTranslate.includes('8cqw'),turnState.vTranslate);
+
+   // Advance to lean_hold page and confirm preserved dir=-1 tilt
+   await mounted.evaluate(r=>r.advance());
+   await until(c=>c.element('staging-check').dataset.page==='1-3'&&c.element('staging-check').dataset.complete==='true');
+   const leanState=await page.evaluate(()=>{
+    const root=document.getElementById('staging-check')!;
+    const ch=root.querySelector<HTMLElement>('[data-actor=chocola]')!;
+    return {overflow:document.body.scrollWidth>innerWidth,transform:ch.style.transform};
+   });
+   assert.equal(leanState.overflow,false,label+' lean_hold overflow');
+   assert.match(leanState.transform,/rotate\(-3deg\)/);
+   await screenshot('staging-'+label);
+
+   // Advance to straighten page and confirm upright resting state
+   await mounted.evaluate(r=>r.advance());
+   await until(c=>c.element('staging-check').dataset.page==='1-4'&&c.element('staging-check').dataset.complete==='true');
+   const upState=await page.evaluate(()=>{
+    const root=document.getElementById('staging-check')!;
+    const ch=root.querySelector<HTMLElement>('[data-actor=chocola]')!;
+    return {overflow:document.body.scrollWidth>innerWidth,transform:ch.style.transform};
+   });
+   assert.equal(upState.overflow,false,label+' straighten overflow');
+   assert.match(upState.transform,/rotate\(0deg\)/);
+  }finally{
+   await mounted.evaluate(r=>{
+    r.destroy();
+    document.getElementById('staging-check')?.remove();
+   });
+   await mounted.dispose();
+  }
+ }
+ assert.deepEqual(errors.pageErrors.slice(beforePageErrors),[]);
+ assert.deepEqual(errors.consoleErrors.slice(beforeConsoleErrors),[]);
 }

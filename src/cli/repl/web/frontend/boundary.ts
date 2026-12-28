@@ -1,3 +1,4 @@
+import {samePose,type Staging} from './adv/staging.ts'
 import { paragraphs } from './adv/paragraphs.ts'
 import { catalogId } from './adv/background.ts'
 import { framing, readExpression } from './adv/direction.ts'
@@ -108,8 +109,10 @@ function direction(input: unknown, player: string[], body: string[]) {
   if (input === null) return null
   if (!Array.isArray(input) || input.length !== player.length + body.length) invalid()
   let legacy: boolean | undefined
+  let previous: {staging?: Staging, actors: {id:string}[]} | undefined
   return input.map((value: unknown, index) => {
     const f = record(value)
+    if (!Object.hasOwn(f, 'staging') || f.staging === undefined) invalid()
     const line = index < player.length ? inputLine(player[index]) : bodyLine(body[index - player.length])
     const actors = list(f.actors, a => {
       const id = text(a.id)
@@ -119,7 +122,18 @@ function direction(input: unknown, player: string[], body: string[]) {
       legacy ??= actor.expression === null
       if (legacy !== (actor.expression === null)) invalid()
     }
-    return { actors, ...framing(f.camera, f.cue, f.action, actors) }
+    const result = { actors, ...framing(f.camera, f.cue, f.action, actors, f.staging, index+1) }
+    const plan = result.staging
+    if (previous && !!previous.staging !== !!plan) invalid()
+    if (plan) {
+      const raw = index < player.length ? player[index] : body[index-player.length]
+      if (plan.moves.some(({evidence}) => !raw.includes(evidence) || raw.indexOf(evidence) !== raw.lastIndexOf(evidence))) invalid()
+      if (previous && (!samePose(previous.staging!.state, plan.start) ||
+          previous.actors.length !== plan.before.length ||
+          previous.actors.some((actor,i) => actor.id !== plan.before[i]))) invalid()
+    }
+    previous=result
+    return result
   })
 }
 

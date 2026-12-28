@@ -1023,11 +1023,11 @@ fn adv_probe_results_offline_multiturn_replay_jobs_story_and_drift_rejection() {
             "predictions": []
         }),
         Some(json!({
-            "actions":[], "edits": [{"p": 2, "op": "in", "who": ["巧克力"]}],
+            "actions":[], "moves":[{"p":2,"op":"enter","who":"巧克力","side":"auto","to":null,"evidence":"巧克力"}],"shots":[{"p":2,"cast":["巧克力"]}],
             "expressions": [{"p": 3, "who": "巧克力", "target": "smile", "eye": null, "phrase": "主人"}]
         })),
         Some(json!({
-            "edits": [],"actions":[{"p": 3, "op": "lift", "who": "巧克力"}],
+            "moves":[], "shots": [],"actions":[{"p": 3, "op": "lift", "who": "巧克力"}],
             "expressions": [{"p": 3, "who": "巧克力", "target": "surprise", "eye": "circle_eyes", "phrase": "加油"}]
         })),
     );
@@ -1167,7 +1167,7 @@ fn adv_probe_results_offline_multiturn_replay_jobs_story_and_drift_rejection() {
         bad_expr_dir.join("1.direction.output.json"),
         serde_json::to_vec(&json!({
             "value": {
-                "actions":[], "edits": [{"p": 2, "op": "in", "who": ["巧克力"]}],
+                "actions":[], "moves":[{"p":2,"op":"enter","who":"巧克力","side":"auto","to":null,"evidence":"巧克力"}],"shots":[{"p":2,"cast":["巧克力"]}],
                 "expressions": [{"p": 3, "who": "巧克力", "target": "not_an_expression", "eye": null, "phrase": null}]
             }
         }))

@@ -51,6 +51,8 @@ pub struct StoryPage {
     pub text: String,
     pub silent: bool,
     pub motion: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub staging: Option<Value>,
     pub background: Option<String>,
     pub actors: Vec<StoryActor>,
     #[serde(flatten)]
@@ -340,7 +342,7 @@ pub fn build_story(
                 }
                 None => None,
             };
-            let (motion, actors, direction) = if let Some(frames) = &mut frames {
+            let (motion, actors, direction, staging) = if let Some(frames) = &mut frames {
                 let frame = frames.next().ok_or_else(|| {
                     ComponentError::InvalidModelOutput(format!(
                         "turn {} missing direction frame at page {}",
@@ -383,9 +385,10 @@ pub fn build_story(
                         cue: frame.cue(),
                         action: frame.action(),
                     }),
+                    frame.staging().map(serde_json::to_value).transpose()?,
                 )
             } else {
-                ("cut", Vec::new(), None)
+                ("cut", Vec::new(), None, None)
             };
             pages.push(StoryPage {
                 id,
@@ -399,6 +402,7 @@ pub fn build_story(
                 background,
                 actors,
                 direction,
+                staging,
             });
         }
     }

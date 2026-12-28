@@ -22,7 +22,7 @@ test('全量预载只接受内置背景清单，拒绝重复和私图地址', ()
 
 test('立绘按实际分页落位，保留画外署名，禁止越界、错位和无效焦点', () => {
   const both = [{id:'chocola',x:30,focus:false,expression:null},{id:'vanilla',x:70,focus:true,expression:null}]
-  const cut = {camera:'normal',cue:'cut', action:null,actors:both}
+  const cut = {camera:'normal',cue:'cut', action:null,staging:null,actors:both}
   const history = (direction: unknown) => historyPage({before:5,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[
     {turn:6,time:'10:10',input:'早',body:'[厨房里\n有声音。]\n红豆：*隔门*好啦！',backgrounds:null,direction}
   ]},6)
@@ -35,7 +35,9 @@ test('立绘按实际分页落位，保留画外署名，禁止越界、错位�
   assert.equal(pages[2].speaker,'红豆')
   assert.equal(pages[2].motion,'step')
   assert.equal(pages[2].actors[1].src,'https://localhost/api/adv/actors/v1/vanilla.png')
-  for(const invalid of [frames.slice(0,2),{},[cut,cut,null],
+  const {staging: _, ...missingStaging} = cut
+  void _
+  for(const invalid of [frames.slice(0,2),{},[cut,cut,null],[cut,cut,missingStaging],[cut,cut,{...cut,staging:undefined}],
      ...[{camera:'near'},{cue:'guess'},{cue:'lift'},{action:'guess'},{action:undefined},
       {action:'lift',actors:both.map(a=>({...a,focus:true}))},{actors:both.slice().reverse()},{actors:[both[0]]},
       {actors:[{...both[1],id:'../secret'}]},{actors:[{...both[1],id:'absent'}]},
@@ -47,8 +49,8 @@ test('立绘按实际分页落位，保留画外署名，禁止越界、错位�
 test('多人合影经过历史及预览边界，保留八人顺序，切回双人仍能读旧站位', () => {
   const cast = ['shigure','azuki','maple','chocola','vanilla','coconut','cinnamon','fraise']
     .map((id, i) => ({ id, x: 8 + 12*i, focus: true, expression: null }))
-  const group = (n: number) => ({camera:'group',cue:'cut', action:null,actors:cast.slice(0,n)})
-  const oldPair = {camera:'normal',cue:'cut', action:null,actors:[{...cast[3],x:30},{...cast[4],x:70}]}
+  const group = (n: number) => ({camera:'group',cue:'cut', action:null,staging:null,actors:cast.slice(0,n)})
+  const oldPair = {camera:'normal',cue:'cut', action:null,staging:null,actors:[{...cast[3],x:30},{...cast[4],x:70}]}
   const shots = [group(5),group(6),group(7),group(8),oldPair]
   const history = (direction: unknown) => historyPage({before:0,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[
     {turn:1,time:'10:00',input:'',body:'[集合。]\n[又来了一人。]\n[站好。]\n[合影。]\n[两人看照片。]',backgrounds:null,direction}
@@ -65,7 +67,7 @@ test('多人合影经过历史及预览边界，保留八人顺序，切回双�
 
 test('窗口首轮自带表情，短语只匹配本页实际文字，拒绝署名、动作、歧义和陌生目标', () => {
   const frame = (expression: unknown) => ({
-    camera:'normal', cue:'hold', action:null, actors:[{id:'chocola',x:50,focus:true,expression}]
+    camera:'normal', cue:'hold', action:null, staging:null, actors:[{id:'chocola',x:50,focus:true,expression}]
   })
   const cue = (phrase:string, target = 'surprise', eye: string | null = null) =>
     ({initial:'neutral', initial_eye:null, after:[{phrase,target,eye}]})
@@ -96,7 +98,7 @@ test('窗口首轮自带表情，短语只匹配本页实际文字，拒绝署�
   // and rejected for an actor that does not own it.
   assert(history(frames.with(5, frame(cue('再会', 'neutral', 'circle_eyes')))).turns.length === 1)
   assert.throws(() => history(frames.with(5, {
-    camera:'normal', cue:'hold', action:null,
+    camera:'normal', cue:'hold', action:null, staging:null,
     actors:[{id:'vanilla',x:50,focus:true,expression:cue('再会','neutral','star_eyes')}]
   })), TypeError)
 })
@@ -107,7 +109,7 @@ test('历史窗口与故事页逐人复核两段表情，允许共用短语和�
   const history = (after:unknown) => historyPage({
     before:12, opening:null, openingTime:null, openingBackground:null, assets:{backgrounds:[],portraits:true},
     turns:[{turn:13,time:'10:00',input:'',body:'巧克力：*说早安*早安呀！',backgrounds:null,direction:[
-      {camera:'normal',cue:'hold', action:null,actors:[
+      {camera:'normal',cue:'hold', action:null,staging:null,actors:[
         {id:'chocola',x:30,focus:true,expression:{initial:'neutral',initial_eye:null,after}},
         {id:'vanilla',x:70,focus:true,expression:{initial:'smile',initial_eye:null,after:[first]}}
       ]}
@@ -256,7 +258,7 @@ test('立绘表情与 Web 读者对署名和短语锚点使用同一跨语言边
     assert.equal(reactionText(parsed), sample.anchor, sample.line)
     const cue = (phrase: string) => ({initial: 'neutral', initial_eye: null, after: [{phrase, target: 'smile', eye: null}]})
     const shot = (phrase: string) => ({
-      camera: 'normal', cue:'hold', action:null, actors: [{id: 'vanilla', x: 50, focus: true, expression: cue(phrase)}]
+      camera: 'normal', cue:'hold', action:null, staging:null, actors: [{id: 'vanilla', x: 50, focus: true, expression: cue(phrase)}]
     })
     const runHistory = (phrase: string) => historyPage({
       before: 0, opening: null, openingTime: null, openingBackground: null,
@@ -267,7 +269,7 @@ test('立绘表情与 Web 读者对署名和短语锚点使用同一跨语言边
         body: sample.origin === 'body' ? sample.line : '续。',
         backgrounds: null,
         direction: sample.origin === 'input'
-          ? [shot(phrase), {camera: 'empty', cue:'cut', action:null, actors: []}]
+          ? [shot(phrase), {camera: 'empty', cue:'cut', action:null, staging:null, actors: []}]
           : [shot(phrase)]
       }]
     }, 1)
@@ -311,4 +313,63 @@ test('仅允许按服务器分配的图片身份读取私图，不接受目录�
   for(const invalid of [url+'?x=1',url+'/../../state',url.toUpperCase(),'/api/adv/local-place','/api/adv/']) {
     assert.throws(()=>historyPage({...page,turns:[{...page.turns[0],backgrounds:[invalid]}]},1),TypeError)
   }
+})
+
+test('走位证据可以引用开头星号动作，首次载入只恢复已有距离，拒绝断开的相邻镜头', () => {
+  const start={playerNear:null,nearPlayer:[],facing:null,pan:0,leaning:[]}
+  const state={...start,nearPlayer:['vanilla']}
+  const actor={id:'vanilla',x:50,focus:true,expression:null}
+  const move={p:1,op:'toward',who:'vanilla',to:'玩家',side:'auto',evidence:'挪近半步'}
+  const frame={actors:[actor],cue:'hold',camera:'normal',action:null}
+  const first={...frame,staging:{start,state,lens:1,before:['vanilla'],moves:[move]}}
+  const last={...frame,staging:{start:state,state,lens:1,before:['vanilla'],moves:[]}}
+  const read=(direction:unknown)=>historyPage({before:5,opening:null,openingTime:null,openingBackground:null,
+    assets:{backgrounds:[],portraits:true},turns:[{turn:6,time:'10:10',input:'',
+      body:'香草：*挪近半步*一起看吧。\n[两人望向窗外。]',backgrounds:null,direction}]},6)
+  const pages=replayPages(read([first,last]))
+  assert.deepEqual(pages[1].staging?.state,state)
+  assert.equal(pages[0].motion,'step')
+  for(const bad of [{...move,p:2},{...move,evidence:'窗外'},{...move,who:'玩家'},
+    {...move,op:'back'},{...move,side:'right'}]){
+    assert.throws(()=>read([{...first,staging:{...first.staging,moves:[bad]}},last]))
+  }
+  assert.throws(()=>read([first,{...last,staging:{...last.staging,start,state:start}}]))
+  assert.throws(()=>read([first,{...last,staging:{...last.staging,before:['maple']}}]))
+})
+
+test('历史边界校验 enter_toward、带朝向的 leaning 以及空镜清空走位末态', () => {
+  const emptyPose={playerNear:null,nearPlayer:[],facing:null,pan:0,leaning:[]}
+  const nearPose={...emptyPose,nearPlayer:['vanilla']}
+  const leanPose={...nearPose,leaning:[{id:'vanilla',dir:-1 as const}]}
+  const actor={id:'vanilla',x:69,focus:true,expression:null}
+  const f1={
+    actors:[actor],cue:'enter',camera:'normal',action:null,
+    staging:{
+      before:[],start:emptyPose,state:nearPose,lens:1,
+      moves:[{p:1,op:'enter_toward',who:'vanilla',to:'玩家',side:'right',evidence:'小跑进来'}]
+    }
+  }
+  const f2={
+    actors:[actor],cue:'hold',camera:'normal',action:null,
+    staging:{
+      before:['vanilla'],start:nearPose,state:leanPose,lens:1,
+      moves:[{p:2,op:'lean_hold',who:'vanilla',to:'玩家',side:'auto',evidence:'凑近细看'}]
+    }
+  }
+  const f3={
+    actors:[],cue:'cut',camera:'empty',action:null,
+    staging:{before:['vanilla'],start:leanPose,state:emptyPose,lens:0,moves:[]}
+  }
+  const read=(direction:unknown)=>historyPage({before:0,opening:null,openingTime:null,openingBackground:null,
+    assets:{backgrounds:[],portraits:true},turns:[{turn:1,time:'10:10',input:'',
+      body:'香草：*小跑进来*早安。\n香草：*凑近细看*嗯？\n[转到窗外空镜。]',backgrounds:null,direction}]},1)
+  const pages=replayPages(read([f1,f2,f3]))
+  assert.deepEqual(pages[0].staging?.state,nearPose)
+  assert.deepEqual(pages[1].staging?.state,leanPose)
+  assert.deepEqual(pages[2].staging?.state,emptyPose)
+  // Reject wrong lean dir, string leaning, missing staging key, and non-empty state on empty frame
+  assert.throws(()=>read([f1,{...f2,staging:{...f2.staging,state:{...nearPose,leaning:[{id:'vanilla',dir:1}]}}},f3]),TypeError)
+  assert.throws(()=>read([f1,{...f2,staging:{...f2.staging,state:{...nearPose,leaning:['vanilla']}}},f3]),TypeError)
+  assert.throws(()=>read([f1,f2,{...f3,staging:{...f3.staging,state:leanPose}}]),TypeError)
+  assert.throws(()=>read([{actors:[actor],cue:'enter',camera:'normal',action:null},f2,f3]),TypeError)
 })

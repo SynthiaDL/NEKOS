@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
+import manifestFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with { type: 'json' }
+import { readPortraitManifest } from './adv-portraits.ts'
+import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
 import { formatTime, dialogue, formatLine, playerAction } from '../src/cli/repl/web/frontend/format.ts'
 import { pageId } from '../src/cli/repl/web/frontend/adv/paragraphs.ts'
 import { replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
+import { createPlayback } from '../src/cli/repl/web/frontend/adv/playback.ts'
+import { readStory, type Page } from '../src/cli/repl/web/frontend/adv/story.ts'
+import type { Move, PoseState } from '../src/cli/repl/web/frontend/adv/staging.ts'
 import { positionText, textPosition } from '../src/cli/repl/web/frontend/reading-position.ts'
+
+installPortraits(readPortraitManifest(manifestFixture).portraits)
 
 test('保留剧情时区，无法识别的日期与正文按原文展示', () => {
   const local = '2026-02-16T01:02:03.456+09:00'
@@ -64,4 +72,111 @@ test('长段落按阅读比例恢复，加载旧页后保持同段位置，最�
   assert.equal(story.scrollTop, 88)
   positionText(story, {turn:0})
   assert.equal(story.scrollTop, 0)
+})
+
+function setupReplyPlayback(t: TestContext) {
+  const base = 'http://localhost:3000/'
+  class FakeImage {
+    src = ''
+    className = ''
+    hidden = false
+    dataset: Record<string, string> = {}
+    style = { left: '', zIndex: '', translate: '', transform: '', transformOrigin: '', opacity: '', setProperty(name: string, value: string) { Reflect.set(this, name, value) } }
+    classList = { contains: (key: string) => this.className.split(' ').includes(key) }
+    get parentElement(): unknown { return art.children.includes(this) ? art : null }
+    decode() { return Promise.resolve() }
+    removeAttribute() { this.src = '' }
+    remove() { art.children = art.children.filter(el => el !== this) }
+  }
+  const art = {
+    children: [] as FakeImage[],
+    offsetWidth: 1280,
+    replaceChildren(fragment: { nodes: FakeImage[] }) { this.children = fragment.nodes }
+  }
+  let frame: FrameRequestCallback | undefined
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  const globals = {
+    Image: FakeImage,
+    document: {
+      baseURI: base,
+      hidden: false,
+      createDocumentFragment: () => ({ nodes: [] as FakeImage[], append(el: FakeImage) { this.nodes.push(el) } }),
+      createTextNode: () => ({ text: '', appendData(s: string) { this.text += s } })
+    },
+    requestAnimationFrame: (cb: FrameRequestCallback) => { frame = cb; return 1 },
+    cancelAnimationFrame: () => { frame = undefined }
+  }
+  for (const [name, value] of Object.entries(globals)) {
+    const prior = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+    t.after(() => {
+      if (prior) Object.defineProperty(globalThis, name, prior)
+      else Reflect.deleteProperty(globalThis, name)
+    })
+  }
+  const words = {
+    clientHeight: 80, scrollHeight: 80, scrollTop: 0, firstChild: { text: '' },
+    replaceChildren(child: { text: string }) { this.firstChild = child }
+  }
+  const step = (ms: number) => {
+    const cb = frame
+    frame = undefined
+    now += ms
+    cb?.(now)
+  }
+  return { base, art, element: art as unknown as HTMLElement, words, step }
+}
+
+test('回复模式带走位动作时播放完整走位时长且先显正文，无走位动作时立即落位', t => {
+  const { base, element, words, step } = setupReplyPlayback(t)
+  const emptyPose: PoseState = { playerNear: null, nearPlayer: [], facing: null, pan: 0, leaning: [] }
+  const nearPose: PoseState = { ...emptyPose, nearPlayer: ['vanilla'] }
+  const vanilla = { id: 'vanilla', src: base + 'api/adv/actors/v1/vanilla.png', x: 50, focus: true, expression: null }
+  const move: Move = { p: 1, op: 'enter_toward', who: 'vanilla', to: '玩家', side: 'right', evidence: '迎上来' }
+
+  const initial: Page = readStory({
+    title: '回复走位',
+    pages: [{
+      id: '1-0', turn: 1, origin: 'body', player: '', speaker: null, silent: false,
+      text: '[门开了。]', motion: 'cut', background: null,
+      camera: 'empty', cue: 'hold', action: null, actors: [],
+      staging: { before: [], start: emptyPose, state: emptyPose, lens: 0, moves: [] }
+    }]
+  }, base).pages[0]
+
+  const reader = createPlayback('回复走位', [initial], {
+    words: words as unknown as HTMLElement, art: element,
+    speed: () => 'slow', reduced: () => false, paused: () => false, visible: () => true,
+    showText() {}, onPage() {}, onAuto() {}, onComplete() {}, onOverflow() {}
+  })
+  reader.start(0, undefined, true)
+  assert.equal(reader.bookmark().complete, true)
+
+  // Reply page WITH staging.moves.length > 0 shows full text immediately, but plays choreography (~1000ms) instead of finishing immediately.
+  reader.append([{
+    id: '2-input-0', turn: 2, origin: 'input', player: '', speaker: '嘉祥', silent: false,
+    text: '早安，香草迎上来了。', motion: 'step', background: null,
+    camera: 'normal', cue: 'enter', action: null, actors: [vanilla],
+    staging: { before: [], start: emptyPose, state: nearPose, lens: 1, moves: [move] }
+  }], 'reply')
+  assert.equal(reader.current(), '2-input-0')
+  assert.equal(words.firstChild.text, '早安，香草迎上来了。')
+  assert.equal(reader.bookmark().complete, false)
+  step(500)
+  assert.equal(reader.bookmark().complete, false)
+  step(500)
+  assert.equal(reader.bookmark().complete, true)
+
+  // Reply page WITHOUT staging moves (moves: []) still settles immediately.
+  reader.append([{
+    id: '3-input-0', turn: 3, origin: 'input', player: '', speaker: '嘉祥', silent: false,
+    text: '谢谢。', motion: 'cut', background: null,
+    camera: 'normal', cue: 'hold', action: null, actors: [vanilla],
+    staging: { before: ['vanilla'], start: nearPose, state: nearPose, lens: 1, moves: [] }
+  }], 'reply')
+  assert.equal(reader.current(), '3-input-0')
+  assert.equal(words.firstChild.text, '谢谢。')
+  assert.equal(reader.bookmark().complete, true)
+  reader.destroy()
 })

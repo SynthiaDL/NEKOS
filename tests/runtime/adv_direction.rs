@@ -430,7 +430,11 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
         vec![json!({"changes":[]}); 3],
         vec![
             json!({
-                "edits":[{"p":2,"op":"cut","who":["巧克力","香草"]}],"actions":[{"p":3,"op":"lift","who":"香草"}],
+                "moves":[
+                    {"p":4,"op":"toward","who":"巧克力","to":"玩家","side":"auto","evidence":"这盒饼干🍪"},
+                    {"p":4,"op":"lean_hold","who":"香草","to":"物件","side":"auto","evidence":"给香草的"}
+                ],
+                "shots":[{"p":2,"cast":["巧克力","香草"]}],"actions":[{"p":3,"op":"lift","who":"香草"}],
                 "expressions":[
                     {"p":4,"who":"巧克力","target":"smile","eye":null,"phrase":null},
                     {"p":4,"who":"香草","target":"sad","eye":null,"phrase":"饼干🍪"},
@@ -439,10 +443,12 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
                 ]
             }),
             json!({
-                "actions":[], "edits":[{"p":1,"op":"out","who":["巧克力"]}],
+                "actions":[],
+                "moves":[{"p":1,"op":"exit","who":"巧克力","to":null,"side":"auto","evidence":"走了"}],
+                "shots":[{"p":1,"cast":["香草"]}],
                 "expressions":[{"p":1,"who":"香草","target":"sad","eye":null,"phrase":null}]
             }),
-            json!({"actions":[], "edits":[{"p":1,"op":"near","who":["香草"]}],"expressions":[]}),
+            json!({"actions":[], "moves":[], "shots":[{"p":1,"cast":["香草"]}],"expressions":[]}),
         ],
         None,
     );
@@ -514,7 +520,11 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
             }
         })
     );
-    assert_eq!(input.as_object().unwrap().len(), 10);
+    assert_eq!(input.as_object().unwrap().len(), 11);
+    assert_eq!(
+        input["state"],
+        json!({"playerNear":null,"nearPlayer":[],"facing":null,"leaning":[]})
+    );
     assert_eq!(input["history"], json!([]));
     assert_eq!(
         (
@@ -535,7 +545,12 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     let other = runtime.run_turn(&id, "", "two").await.unwrap();
     let root = runtime.session_snapshot(&id).await.unwrap();
     let changed = json!(root.adv.get(&other.turn_id).unwrap().frames());
+    assert_eq!(changed[0]["cue"], "exit");
     assert_eq!(changed[0]["actors"][0]["expression"]["initial"], "sad");
+    assert_eq!(
+        changed[0]["staging"]["state"],
+        json!({"playerNear":null,"nearPlayer":[],"facing":null,"pan":0,"leaning":[{"id":"vanilla","dir":-1}]})
+    );
     let fork = sessions::fork_at_validating_planning(&db, &id, Some(&first.turn_id))
         .await
         .unwrap();
@@ -543,11 +558,16 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     let branch = runtime.session_snapshot(&fork.id).await.unwrap();
     assert!(branch.adv.get(&other.turn_id).is_none());
     let frames = json!(branch.adv.get(&new.turn_id).unwrap().frames());
-    assert_eq!(frames[0]["camera"], "near");
+    assert_eq!(frames[0]["camera"], "normal");
     assert_eq!(
         frames[0]["actors"][0]["expression"],
         json!({"initial":"surprise","initial_eye":null,"after":[]})
     );
+    assert_eq!(
+        frames[0]["staging"]["start"],
+        json!({"playerNear":null,"nearPlayer":["chocola"],"facing":null,"pan":0,"leaning":[{"id":"vanilla","dir":-1}]})
+    );
+    assert_eq!(frames[0]["staging"]["state"], frames[0]["staging"]["start"]);
     let stages = db
         .stages(&db.attempts(&fork.id).await.unwrap()[0].id)
         .await
@@ -555,6 +575,10 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
     let req = stages.iter().find(|s| s.stage == "adv_direction").unwrap();
     let data: Value = serde_json::from_str(req.input.as_ref().unwrap()).unwrap();
     assert_eq!(data["previous"], json!(["巧克力", "香草"]));
+    assert_eq!(
+        data["state"],
+        json!({"playerNear":null,"nearPlayer":["巧克力"],"facing":null,"leaning":["香草"]})
+    );
     assert_eq!(
         data["previous_expressions"],
         json!({"巧克力":{"target":"neutral","eye":null},"香草":{"target":"surprise","eye":null}})
@@ -580,8 +604,10 @@ async fn parallel_direction_only_uses_visible_pages_replays_on_fork_and_bills_on
 async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_faces() {
     let (dir, db) = database().await;
     let id = create(&db).await;
-    let cut = json!({"p":1,"op":"cut","who":["巧克力"]});
-    let near = json!({"p":1,"op":"near","who":["巧克力"]});
+    let cut = json!({"p":1,"cast":["巧克力"]});
+    let single = json!({"p":1,"cast":["巧克力"]});
+    let locked_move =
+        json!({"p":1,"op":"bow","who":"巧克力","to":"玩家","side":"auto","evidence":"欢迎回来"});
     let (binding, calls) = binding(
         dir.path(),
         vec![
@@ -591,20 +617,20 @@ async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_fac
             json!({"changes":[]}),
         ],
         vec![
-            json!({"actions":[], "edits":[cut],"expressions":[{"p":1,"who":"巧克力","target":"smile","eye":null,"phrase":null}]}),
+            json!({"actions":[], "moves":[], "shots":[cut],"expressions":[{"p":1,"who":"巧克力","target":"smile","eye":null,"phrase":null}]}),
             json!({
-                "actions":[], "edits":[near],
+                "actions":[], "moves":[locked_move.clone()], "shots":[single],
                 "expressions":[
                     {"p":1,"who":"巧克力","target":"surprise","eye":null,"phrase":null},
                     {"p":1,"who":"香草","target":"sad","eye":null,"phrase":null}
                 ]
             }),
             // Changing to another legal shot is itself an invalid repair.
-            json!({"actions":[], "edits":[cut],"expressions":[]}),
-            json!({"edits":[],"actions":[],"expressions":[{"p":1,"who":"巧克力","target":"surprise","eye":null,"phrase":null}]}),
-            json!({"edits":[],"actions":[{"p":1,"op":"lift","who":"巧克力"}],
+            json!({"actions":[], "moves":[], "shots":[cut],"expressions":[]}),
+            json!({"moves":[], "shots":[],"actions":[],"expressions":[{"p":1,"who":"巧克力","target":"surprise","eye":null,"phrase":null}]}),
+            json!({"moves":[], "shots":[],"actions":[{"p":1,"op":"lift","who":"巧克力"}],
                 "expressions":[{"p":1,"who":"巧克力","target":"sad","eye":null,"phrase":"欢迎回来"}]}),
-            json!({"actions":[], "edits":[cut],"expressions":[]}),
+            json!({"actions":[], "moves":[], "shots":[cut],"expressions":[]}),
         ],
         None,
     );
@@ -644,7 +670,7 @@ async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_fac
     let track = snapshot.adv.get(&corrected.turn_id).unwrap();
     assert_eq!(track.backgrounds().unwrap(), [Some("/adv/living-dawn.png")]);
     let frames = json!(track.frames());
-    assert_eq!(frames[0]["camera"], "near");
+    assert_eq!(frames[0]["camera"], "normal");
     assert_eq!(
         frames[0]["actors"][0]["expression"],
         json!({"initial":"surprise","initial_eye":null,"after":[]})
@@ -652,7 +678,7 @@ async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_fac
     let moved = snapshot.adv.get(&moved.turn_id).unwrap();
     assert_eq!(moved.backgrounds().unwrap(), [Some("/adv/shop-day.png")]);
     let frames = json!(moved.frames());
-    assert_eq!(frames[0]["camera"], "near");
+    assert_eq!(frames[0]["camera"], "normal");
     assert_eq!(frames[0]["action"], "lift");
     assert_eq!(
         frames[0]["actors"][0]["expression"],
@@ -682,7 +708,8 @@ async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_fac
             "expressions",
             "fix direction",
         );
-        assert_eq!(detail["locked_edits"], json!([near]));
+        assert_eq!(detail["locked_shots"], json!([single]));
+        assert_eq!(detail["locked_moves"], json!([locked_move]));
         assert_eq!(detail["locked_actions"], json!([]));
     }
     assert_eq!(
@@ -724,11 +751,11 @@ async fn protocol_corrections_only_repeat_invalid_branches_and_bill_each_call_on
         let mut directions = vec![];
         if direction {
             directions.push(
-                json!({"actions":[], "edits":[{"p":33,"op":"in","who":["红豆"]}],"expressions":[]}),
+                json!({"actions":[], "moves":[], "shots":[{"p":33,"cast":["红豆"]}],"expressions":[]}),
             );
         }
         directions.push(
-            json!({"actions":[], "edits":[{"p":1,"op":"cut","who":["巧克力"]}],"expressions":[]}),
+            json!({"actions":[], "moves":[], "shots":[{"p":1,"cast":["巧克力"]}],"expressions":[]}),
         );
         let (binding, _) = binding(dir.path(), scenes, directions, None);
         let writer = FakeWriter::successful(1);
@@ -797,7 +824,7 @@ async fn protocol_corrections_only_repeat_invalid_branches_and_bill_each_call_on
             if invalid {
                 let detail = check_repair(calls[0], calls[0], calls[1], scope, instruction);
                 assert!(detail["error"].as_str().unwrap().contains("页码"));
-                assert!(detail.get("locked_edits").is_none());
+                assert!(detail.get("locked_shots").is_none());
             }
         }
         assert_billed_receipts(dir.path(), &turn.turn_id, &stages);
@@ -812,10 +839,10 @@ async fn offscreen_action_repairs_only_the_direction_and_saves_the_corrected_sho
         dir.path(),
         vec![json!({"changes":[]}); 2],
         vec![
-            json!({"actions":[], "edits":[{"p":1,"op":"cut","who":["巧克力","香草"]}],"expressions":[]}),
-            json!({"edits":[{"p":1,"op":"cut","who":["桂"]}],"actions":[{"p":1,"op":"lift","who":"枫"}],"expressions":[]}),
+            json!({"actions":[], "moves":[], "shots":[{"p":1,"cast":["巧克力","香草"]}],"expressions":[]}),
+            json!({"moves":[], "shots":[{"p":1,"cast":["桂"]}],"actions":[{"p":1,"op":"lift","who":"枫"}],"expressions":[]}),
             json!({
-                "actions":[], "edits":[{"p":1,"op":"cut","who":["桂"]},{"p":2,"op":"in","who":["枫"]}],
+                "actions":[], "moves":[], "shots":[{"p":1,"cast":["桂"]},{"p":2,"cast":["桂","枫"]}],
                 "expressions":[{"p":2,"who":"枫","target":"smile","eye":null,"phrase":null}]
             }),
         ],
@@ -887,14 +914,13 @@ async fn direction_and_expression_repairs_share_a_finite_budget_and_never_commit
     for bad_expression in [false, true] {
         let (dir, db) = database().await;
         let id = create(&db).await;
-        let bad_shot =
-            json!({"edits":[],"actions":[{"p":1,"op":"lift","who":"红豆"}],"expressions":[]});
+        let bad_shot = json!({"moves":[], "shots":[],"actions":[{"p":1,"op":"lift","who":"红豆"}],"expressions":[]});
         let mut replies = vec![bad_shot];
         if bad_expression {
             replies.push(
-                json!({"actions":[], "edits":[{"p":1,"op":"cut","who":["巧克力"]}],"expressions":"malformed"}),
+                json!({"actions":[], "moves":[], "shots":[{"p":1,"cast":["巧克力"]}],"expressions":"malformed"}),
             );
-            replies.push(json!({"actions":[], "edits":[],"expressions":[{"p":1,"who":"巧克力","target":"smile","eye":null,"phrase":"不在原文"}]}));
+            replies.push(json!({"actions":[], "moves":[], "shots":[],"expressions":[{"p":1,"who":"巧克力","target":"smile","eye":null,"phrase":"不在原文"}]}));
         } else {
             replies.resize(3, replies[0].clone());
         }
@@ -940,7 +966,7 @@ async fn direction_and_expression_repairs_share_a_finite_budget_and_never_commit
             "direction",
             "fix direction",
         );
-        assert!(first.get("locked_edits").is_none());
+        assert!(first.get("locked_shots").is_none());
         let scope = if bad_expression {
             "expressions"
         } else {
@@ -954,10 +980,8 @@ async fn direction_and_expression_repairs_share_a_finite_budget_and_never_commit
             "fix direction",
         );
         if bad_expression {
-            assert_eq!(
-                last["locked_edits"],
-                json!([{"p":1,"op":"cut","who":["巧克力"]}])
-            );
+            assert_eq!(last["locked_shots"], json!([{"p":1,"cast":["巧克力"]}]));
+            assert_eq!(last["locked_moves"], json!([]));
             assert_eq!(
                 stages
                     .iter()
@@ -976,7 +1000,7 @@ async fn cancellation_during_direction_or_its_repair_never_commits() {
         let id = create(&db).await;
         let started = Arc::new(Notify::new());
         let replies = if during_repair {
-            vec![json!({"actions":[], "edits":[{"p":33,"op":"cut","who":[]}],"expressions":[]})]
+            vec![json!({"actions":[], "moves":[], "shots":[{"p":33,"cast":[]}],"expressions":[]})]
         } else {
             vec![]
         };

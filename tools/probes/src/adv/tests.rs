@@ -243,7 +243,7 @@ fn recorded_artifacts_enforce_strict_schema_and_round_trip() {
             round: 1,
             scope: RecordedScope::Expressions,
             error: "bad expression".into(),
-            rejected_output: json!({"actions":[], "edits": [], "expressions": []}),
+            rejected_output: json!({"actions":[], "moves":[], "shots": [], "expressions": []}),
             usage: Some(sample_usage(5, 2)),
             metrics: Some(metrics),
         }]),
@@ -317,7 +317,7 @@ fn client_override_requires_all_three_non_blank_arguments() {
 }
 
 #[tokio::test]
-async fn drive_protocol_handles_repairs_no_repair_budget_and_locked_edits_replayability() {
+async fn drive_protocol_handles_repairs_no_repair_budget_and_locked_shots_replayability() {
     let catalog = test_catalog();
     let dir = tempfile::tempdir().unwrap();
     let portraits = install_test_portraits(dir.path(), &catalog);
@@ -402,7 +402,7 @@ async fn drive_protocol_handles_repairs_no_repair_budget_and_locked_edits_replay
         json!({"changes": [{"page": 2, "background": "shop-day"}]})
     );
 
-    // 3. Direction expression repair preserves locked_edits in final_value so offline replay works.
+    // 3. Direction expression repair preserves locked_shots in final_value so offline replay works.
     let prepared = session
         .prepare_turn(turn, "req-3", "att-3", &binding)
         .unwrap();
@@ -421,7 +421,7 @@ async fn drive_protocol_handles_repairs_no_repair_budget_and_locked_edits_replay
             if current == 0 {
                 Ok(ModelOutput {
                     value: json!({
-                        "actions":[], "edits": [{"p": 2, "op": "cut", "who": ["巧克力"]}],
+                        "actions":[], "moves":[], "shots": [{"p": 2, "cast": ["巧克力"]}],
                         "expressions": [{"p": 3, "who": "巧克力", "target": "unknown_expr", "eye": null, "phrase": null}]
                     }),
                     usage: sample_usage(50, 10),
@@ -433,7 +433,7 @@ async fn drive_protocol_handles_repairs_no_repair_budget_and_locked_edits_replay
                 assert_eq!(input["protocol_correction"]["scope"], "expressions");
                 Ok(ModelOutput {
                     value: json!({
-                        "actions":[], "edits": [],
+                        "actions":[], "moves":[], "shots": [],
                         "expressions": [{"p": 3, "who": "巧克力", "target": "smile", "eye": null, "phrase": "主人"}]
                     }),
                     usage: sample_usage(60, 12),
@@ -449,8 +449,8 @@ async fn drive_protocol_handles_repairs_no_repair_budget_and_locked_edits_replay
     assert_eq!(dir_outcome.repairs.len(), 1);
     assert_eq!(dir_outcome.repairs[0].scope, RecordedScope::Expressions);
     assert_eq!(
-        dir_outcome.final_value["edits"],
-        json!([{"p": 2, "op": "cut", "who": ["巧克力"]}])
+        dir_outcome.final_value["shots"],
+        json!([{"p": 2, "cast": ["巧克力"]}])
     );
 
     // Recorded output round-trips cleanly through the strict boundary schema.
@@ -544,8 +544,7 @@ fn build_story_emits_preview_compatible_pages_and_assets_for_builtin_custom_and_
     let mut dir_protocol =
         Protocol::direction(direction, dir_req, binding.direction().unwrap().repair());
     let dir_value = json!({
-        "edits": [
-            {"p": 2, "op": "in", "who": ["巧克力"]}
+        "moves":[{"p":2,"op":"enter_toward","who":"巧克力","side":"auto","to":"玩家","evidence":"转过身来"}],"shots":[{"p":2,"cast":["巧克力"]}
         ],"actions":[{"p": 3, "op": "lift", "who": "巧克力"}
         ],
         "expressions": [
@@ -602,8 +601,10 @@ fn build_story_emits_preview_compatible_pages_and_assets_for_builtin_custom_and_
     assert_eq!(pages[0]["cue"], "hold");
     assert_eq!(pages[0]["motion"], "cut");
     assert_eq!(pages[0]["actors"], json!([]));
+    assert_eq!(pages[0]["staging"]["lens"], 0);
+    assert_eq!(pages[0]["staging"]["moves"], json!([]));
 
-    // Page 1: ungenerated custom local-garden -> null background; enter cue -> step motion.
+    // Page 1: ungenerated custom local-garden -> null background; enter_toward -> step motion + staging.
     assert_eq!(pages[1]["id"], "1-0");
     assert_eq!(pages[1]["origin"], "body");
     assert_eq!(pages[1]["speaker"], Value::Null);
@@ -612,8 +613,17 @@ fn build_story_emits_preview_compatible_pages_and_assets_for_builtin_custom_and_
     assert_eq!(pages[1]["motion"], "step");
     assert_eq!(pages[1]["actors"][0]["id"], "chocola");
     assert_eq!(pages[1]["actors"][0]["src"], "./assets/actor-chocola.png");
+    assert_eq!(
+        pages[1]["staging"]["moves"],
+        json!([{"p": 2, "op": "enter_toward", "who": "chocola", "to": "玩家", "side": "auto", "evidence": "转过身来"}])
+    );
+    assert_eq!(
+        pages[1]["staging"]["state"]["nearPlayer"],
+        json!(["chocola"])
+    );
+    assert_eq!(pages[1]["staging"]["lens"], 1);
 
-    // Page 2: unlisted -> null background; lift cue -> step motion; expression reaction kept.
+    // Page 2: unlisted -> null background; lift cue -> step motion; expression reaction & staging kept.
     assert_eq!(pages[2]["id"], "1-1");
     assert_eq!(pages[2]["speaker"], "巧克力");
     assert_eq!(pages[2]["text"], "*摇尾巴*早安，主人！");
@@ -624,6 +634,16 @@ fn build_story_emits_preview_compatible_pages_and_assets_for_builtin_custom_and_
         pages[2]["actors"][0]["expression"],
         json!({"initial": "neutral", "initial_eye": null, "after": [{"phrase": "主人", "target": "smile", "eye": "star_eyes"}]})
     );
+    assert_eq!(
+        pages[2]["staging"]["start"]["nearPlayer"],
+        json!(["chocola"])
+    );
+    assert_eq!(
+        pages[2]["staging"]["state"]["nearPlayer"],
+        json!(["chocola"])
+    );
+    assert_eq!(pages[2]["staging"]["moves"], json!([]));
+    assert_eq!(pages[2]["staging"]["lens"], 1);
 
     assert!(bundle.assets.contains_key("living-morning.png"));
     assert!(bundle.assets.contains_key("actor-chocola.png"));
@@ -655,6 +675,7 @@ fn build_story_emits_preview_compatible_pages_and_assets_for_builtin_custom_and_
     assert!(undirected_page.get("camera").is_none());
     assert!(undirected_page.get("cue").is_none());
     assert!(undirected_page.get("action").is_none());
+    assert!(undirected_page.get("staging").is_none());
     assert_eq!(undirected_page["motion"], "cut");
     assert_eq!(undirected_page["actors"], json!([]));
 }

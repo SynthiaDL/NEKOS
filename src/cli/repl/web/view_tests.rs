@@ -324,17 +324,38 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
             }),
         )
         .unwrap();
-        let first_frame = if seq == 2 {
+        let empty_state = json!({
+            "playerNear": null,
+            "nearPlayer": [],
+            "facing": null,
+            "pan": 0,
+            "leaning": []
+        });
+        let first_frame = if seq == 1 {
+            json!({
+                "actors": [],
+                "camera": "empty",
+                "staging": {
+                    "before": [],
+                    "start": empty_state,
+                    "state": empty_state,
+                    "moves": [],
+                    "lens": 0
+                },
+                "cue": "hold",
+                "action": null
+            })
+        } else if seq == 2 {
             json!({
                 "actors": [
                     {"id": "chocola", "x": 31, "focus": true, "expression":{"initial":"smile","initial_eye":"star_eyes","after":[]}},
                     {"id": "shigure", "x": 69, "focus": true, "expression":{"initial":"surprise","initial_eye":null,"after":[]}}
                 ],
                 "camera": "normal",
-                "cue":"hold","action":null
+                "staging":null,"cue":"hold","action":null
             })
         } else {
-            json!({"actors": [], "camera": "empty", "cue":"cut","action":null})
+            json!({"actors": [], "camera": "empty", "staging":null,"cue":"cut","action":null})
         };
         let second_frame = if seq == 1 {
             json!({
@@ -345,20 +366,36 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
                     {"id": "shigure", "x": 69, "focus": true, "expression":{"initial":"surprise","initial_eye":null,"after":[]}}
                 ],
                 "camera": "normal",
+                "staging": {
+                    "before": [],
+                    "start": empty_state,
+                    "state": {
+                        "playerNear": null,
+                        "nearPlayer": ["chocola"],
+                        "facing": null,
+                        "pan": 0,
+                        "leaning": [{"id": "shigure", "dir": -1}]
+                    },
+                    "moves": [
+                        {"p": 2, "op": "enter_toward", "who": "chocola", "to": "玩家", "side": "auto", "evidence": "body"},
+                        {"p": 2, "op": "lean_hold", "who": "shigure", "to": "物件", "side": "auto", "evidence": "-1"}
+                    ],
+                    "lens": 2
+                },
                 "cue":"enter","action":null
             })
         } else if seq == 3 {
             json!({
                 "actors": [{"id":"chocola","x":50,"focus":true,"expression":null}],
                 "camera":"normal",
-                "cue":"cut","action":null
+                "staging":null,"cue":"cut","action":null
             })
         } else {
-            json!({"actors": [], "camera": "empty", "cue":"hold","action":null})
+            json!({"actors": [], "camera": "empty", "staging":null,"cue":"hold","action":null})
         };
         let direction = Document::encode(
             "nekos.adv.direction",
-            5,
+            6,
             &json!({
                 "status": "directed",
                 "viewpoint": "嘉祥",
@@ -553,6 +590,25 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
     assert_eq!(
         shot[1]["expression"],
         json!({"initial":"surprise","initial_eye":null,"after":[]})
+    );
+    assert_eq!(
+        first_json["turns"][0]["direction"][1]["staging"],
+        json!({
+            "before": [],
+            "start": {"playerNear": null, "nearPlayer": [], "facing": null, "pan": 0, "leaning": []},
+            "state": {
+                "playerNear": null,
+                "nearPlayer": ["chocola"],
+                "facing": null,
+                "pan": 0,
+                "leaning": [{"id": "shigure", "dir": -1}]
+            },
+            "moves": [
+                {"p": 2, "op": "enter_toward", "who": "chocola", "to": "玩家", "side": "auto", "evidence": "body"},
+                {"p": 2, "op": "lean_hold", "who": "shigure", "to": "物件", "side": "auto", "evidence": "-1"}
+            ],
+            "lens": 2
+        })
     );
     assert!(!first_json.to_string().contains("笑み"));
     let latest = published.page(16);
