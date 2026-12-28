@@ -2015,7 +2015,7 @@ test('实进退不透明且让位单调，离开不补位；同侧交接先出�
   const pair=staged(solo,{maple:31,cinnamon:69},'enter',[move('enter','cinnamon',null,'right')])
   const exit=staged(pair,{maple:31},'exit',[move('exit','cinnamon')])
   const plan=choreography(solo,pair)!
-  assert.equal(plan.sample('maple',110).x,50)
+  assert.equal(plan.sample('maple',260).x,50)
   let x=50
   for(let ms=0;ms<=plan.duration;ms+=5){
     const stayed=plan.sample('maple',ms),guest=plan.sample('cinnamon',ms)
@@ -2028,14 +2028,14 @@ test('实进退不透明且让位单调，离开不补位；同侧交接先出�
   assert.equal(x,31)
   assert.equal(plan.sample('cinnamon',0).path,1)
   assert.equal(plan.sample('cinnamon',plan.duration).path,0)
-  assert(plan.sample('maple',300).dip>.9)
+  assert(plan.sample('maple',670).dip>.6)
   const out=choreography(pair,exit)!
   assert.equal(out.sample('maple',out.duration).x,31)
   assert.equal(out.sample('cinnamon',out.duration).path,1)
   const handoff=staged(pair,{maple:31,vanilla:69},'exchange',[move('exit','cinnamon'),move('enter','vanilla')])
   const exchange=choreography(pair,handoff)!
-  assert.equal(exchange.sample('vanilla',500).path,1)
-  assert.equal(exchange.sample('cinnamon',700).path,1)
+  assert.equal(exchange.sample('vanilla',1400).path,1)
+  assert.equal(exchange.sample('cinnamon',1700).path,1)
   const {art,element,preload}=fakeStage(t)
   const paint=renderStage(element,pair,handoff,preload)
   paint(.3)
@@ -2076,11 +2076,12 @@ test('玩家和人物走近的最终目标相同，只有玩家带动旁人及�
   const actorNear=staged(pair,cast,'hold',[move('toward','cinnamon','玩家')],{nearPlayer:['cinnamon']})
   const playerNear=staged(pair,cast,'hold',[move('toward','玩家','cinnamon')],{playerNear:'cinnamon'})
   const walk=choreography(pair,actorNear)!,camera=choreography(pair,playerNear)!
-  assert.equal(walk.sample('cinnamon',760).scale,camera.sample('cinnamon',760).scale)
-  assert.equal(walk.sample('maple',760).scale,1)
-  assert(camera.sample('maple',760).scale>1)
-  assert.equal(walk.view(760).zoom,0)
-  assert.equal(camera.view(760).zoom,1)
+  assert.equal(walk.duration,960)
+  assert.equal(walk.sample('cinnamon',walk.duration).scale,camera.sample('cinnamon',camera.duration).scale)
+  assert.equal(walk.sample('maple',walk.duration).scale,1)
+  assert(camera.sample('maple',camera.duration).scale>1)
+  assert.equal(walk.view(walk.duration).zoom,0)
+  assert.equal(camera.view(camera.duration).zoom,1)
   const look=staged(actorNear,cast,'hold',[move('turn','玩家','maple','left')],{facing:'maple',pan:8})
   const turn=choreography(actorNear,look)!
   assert.equal(turn.sample('maple',310).pan,turn.view(310).pan)
@@ -2122,12 +2123,12 @@ test('同一演员替换图源按同一时钟交叉淡化，跨组共同人物�
 
 test('enter_toward 连续斜线入镜与三种前移路径区分：已在场原地走近、斜线入镜、无入场先淡入后走近',()=>{
   const solo=staged(undefined,{maple:50},'cut',[])
-  // Case 2: enter_toward continuous ~1000ms diagonal entry
+  // Case 2: enter_toward continuous ~1000-1100ms diagonal entry
   const diagPage=staged(solo,{maple:31,cinnamon:69},'enter',[move('enter_toward','cinnamon','玩家','right')],{nearPlayer:['cinnamon']})
   const diag=choreography(solo,diagPage)!
   assert.equal(diag.first,false)
-  assert.equal(diag.duration,1000)
-  for(let ms=0;ms<=1000;ms+=25){
+  assert(diag.duration>=1100&&diag.duration<=1350,`expected ~1200ms, got ${diag.duration}`)
+  for(let ms=0;ms<=diag.duration;ms+=25){
     assert.equal(diag.sample('cinnamon',ms).opacity,1)
   }
   const at0=diag.sample('cinnamon',0)
@@ -2135,37 +2136,37 @@ test('enter_toward 连续斜线入镜与三种前移路径区分：已在场原�
   assert.equal(at0.scale,1)
   assert.equal(at0.dip,0)
   assert.equal(at0.layer,-1)
-  const at200=diag.sample('cinnamon',200)
-  assert(at200.path>0&&at200.path<1)
-  assert(at200.layer<0&&at200.layer<diag.sample('maple',200).layer)
-  const at500=diag.sample('cinnamon',500)
-  assert(at500.path>0&&at500.path<1)
-  assert(at500.scale>1&&at500.scale<1.4)
-  assert(at500.layer>0&&at500.layer>diag.sample('maple',500).layer)
-  assert(at500.dip>0)
-  const atEnd=diag.sample('cinnamon',1000)
+  const at250=diag.sample('cinnamon',250)
+  assert(at250.path>0&&at250.path<1)
+  assert(at250.layer<0&&at250.layer<diag.sample('maple',250).layer)
+  const atMid=diag.sample('cinnamon',Math.round(diag.duration*0.58))
+  assert(atMid.path>0&&atMid.path<1)
+  assert(atMid.scale>1&&atMid.scale<1.4)
+  assert(atMid.layer>0&&atMid.layer>diag.sample('maple',Math.round(diag.duration*0.58)).layer)
+  assert(atMid.dip>0)
+  const atEnd=diag.sample('cinnamon',diag.duration)
   assert.equal(atEnd.path,0)
   assert.equal(atEnd.scale,1.4)
   assert.equal(atEnd.dip,0)
   assert(atEnd.layer>0)
 
-  // Case 1: already in before + toward -> 760ms in-place approach
+  // Case 1: already in before + toward -> 960ms in-place approach
   const inPlacePage=staged(solo,{maple:50},'hold',[move('toward','maple','玩家')],{nearPlayer:['maple']})
   const inPlace=choreography(solo,inPlacePage)!
-  assert.equal(inPlace.duration,760)
+  assert.equal(inPlace.duration,960)
   assert.equal(inPlace.sample('maple',0).path,0)
-  assert.equal(inPlace.sample('maple',380).opacity,1)
-  assert(inPlace.sample('maple',380).scale>1&&inPlace.sample('maple',380).scale<1.4)
-  assert.equal(inPlace.sample('maple',760).scale,1.4)
+  assert.equal(inPlace.sample('maple',480).opacity,1)
+  assert(inPlace.sample('maple',480).scale>1&&inPlace.sample('maple',480).scale<1.4)
+  assert.equal(inPlace.sample('maple',960).scale,1.4)
 
-  // Case 3: not in before + toward without enter/enter_toward -> fade in first then approach
+  // Case 3: not in before + toward without enter/enter_toward -> 3000ms cut fade then 960ms approach
   const cutApproachPage=staged(solo,{cinnamon:50},'cut',[move('toward','cinnamon','玩家')],{nearPlayer:['cinnamon']})
   const cutApproach=choreography(solo,cutApproachPage)!
-  assert.equal(cutApproach.duration,3760)
+  assert.equal(cutApproach.duration,3960)
   assert.equal(cutApproach.sample('cinnamon',1500).opacity,0)
   assert(cutApproach.sample('cinnamon',2250).opacity>0&&cutApproach.sample('cinnamon',2250).opacity<1)
   assert.equal(cutApproach.sample('cinnamon',3000).scale,1)
-  assert.equal(cutApproach.sample('cinnamon',3760).scale,1.4)
+  assert.equal(cutApproach.sample('cinnamon',3960).scale,1.4)
 
   // enter + toward for same actor with distinct non-overlapping evidence stays allowed and sequential
   const seqPage=staged(solo,{maple:31,cinnamon:69},'enter',[
@@ -2173,10 +2174,11 @@ test('enter_toward 连续斜线入镜与三种前移路径区分：已在场原�
     move('toward','cinnamon','玩家','auto','走到桌前')
   ],{nearPlayer:['cinnamon']})
   const seq=choreography(solo,seqPage)!
-  assert.equal(seq.duration,1440)
-  assert.equal(seq.sample('cinnamon',680).path,0)
-  assert.equal(seq.sample('cinnamon',680).scale,1)
-  assert.equal(seq.sample('cinnamon',1440).scale,1.4)
+  const enterOnly=choreography(solo,staged(solo,{maple:31,cinnamon:69},'enter',[move('enter','cinnamon',null,'right','推门进来')]))!
+  assert.equal(seq.duration,enterOnly.duration+960)
+  assert.equal(seq.sample('cinnamon',enterOnly.duration).path,0)
+  assert.equal(seq.sample('cinnamon',enterOnly.duration).scale,1)
+  assert.equal(seq.sample('cinnamon',seq.duration).scale,1.4)
 })
 
 test('开场页或无分镜空页后首帧正常播放入场，oldFade 结束前不触发入场碰撞且让位跟随最早入场者',()=>{
@@ -2184,16 +2186,22 @@ test('开场页或无分镜空页后首帧正常播放入场，oldFade 结束前
   const firstEnter=staged(undefined,{vanilla:50},'enter',[move('enter','vanilla',null,'right')])
   const enterPlan=choreography(opening,firstEnter)!
   assert.equal(enterPlan.first,false)
-  assert.equal(enterPlan.duration,680)
+  assert(enterPlan.duration>=1850&&enterPlan.duration<=2050,`solo center enter duration ${enterPlan.duration}`)
   assert.equal(enterPlan.sample('vanilla',0).path,1)
-  assert.equal(enterPlan.sample('vanilla',680).path,0)
+  assert.equal(enterPlan.sample('vanilla',enterPlan.duration).path,0)
+  // Steady walk-in speed with zero sprint spike: max step per 10% interval stays <= 0.14
+  for(let k=0;k<10;k++){
+    const p0=enterPlan.sample('vanilla',Math.round(enterPlan.duration*k/10)).path
+    const p1=enterPlan.sample('vanilla',Math.round(enterPlan.duration*(k+1)/10)).path
+    assert(p0-p1<=0.14,`step ${k} too fast: ${p0-p1}`)
+  }
 
   const firstDiag=staged(undefined,{vanilla:50},'enter',[move('enter_toward','vanilla','玩家','right')],{nearPlayer:['vanilla']})
   const diagPlan=choreography(opening,firstDiag)!
   assert.equal(diagPlan.first,false)
-  assert.equal(diagPlan.duration,1000)
+  assert(diagPlan.duration>=1300&&diagPlan.duration<=1500,`solo enter_toward duration ${diagPlan.duration}`)
   assert.equal(diagPlan.sample('vanilla',0).path,1)
-  assert.equal(diagPlan.sample('vanilla',1000).scale,1.4)
+  assert.equal(diagPlan.sample('vanilla',diagPlan.duration).scale,1.4)
 
   // oldFade (maple removed without exit) + enter (vanilla): vanilla waits until outEnd (1500ms)
   const beforeFade=staged(undefined,{maple:50},'cut',[])
@@ -2203,11 +2211,11 @@ test('开场页或无分镜空页后首帧正常播放入场，oldFade 结束前
   assert.equal(fadePlan.sample('vanilla',1490).path,1)
   assert(fadePlan.sample('maple',750).opacity>0&&fadePlan.sample('maple',750).opacity<1)
   assert.equal(fadePlan.sample('maple',1500).opacity,0)
-  assert(fadePlan.sample('vanilla',1700).path<1)
+  assert(fadePlan.sample('vanilla',1800).path<1)
   assert.equal(fadePlan.sample('vanilla',fadePlan.duration).path,0)
 
-  // Two enters where enters[0] waits for same-side exit (680ms) and enters[1] enters opposite side (230ms):
-  // staying actor (maple) begins moving relative to firstArrive (230ms + 110ms = 340ms), not 680ms.
+  // Two enters where enters[0] waits for same-side exit and enters[1] enters opposite side earlier:
+  // staying actor (maple) begins moving relative to firstArrive, not enters[0].
   const trio=staged(undefined,{azuki:20,maple:50},'cut',[],{},2)
   const swapSides=staged(trio,{chocola:20,maple:45,vanilla:80},'exchange',[
     move('exit','azuki',null,'left','退出'),
@@ -2215,9 +2223,53 @@ test('开场页或无分镜空页后首帧正常播放入场，oldFade 结束前
     move('enter','vanilla',null,'right','右入')
   ],{},2)
   const sidePlan=choreography(trio,swapSides)!
-  assert.equal(sidePlan.sample('chocola',680).path,1)
-  assert(sidePlan.sample('vanilla',400).path<1)
-  assert(sidePlan.sample('maple',500).x<50)
+  assert.equal(sidePlan.sample('chocola',1200).path,1)
+  assert(sidePlan.sample('vanilla',500).path<1)
+  assert(sidePlan.sample('maple',700).x<50)
+})
+
+test('进退、让位、换位、转头与姿态时长按跨度自适应，消除瞬缩与空等',()=>{
+  // Longer enter distance takes longer than short edge entry
+  const empty=staged(undefined,{},'hold',[])
+  const shortEnter=choreography(empty,staged(empty,{maple:85},'enter',[move('enter','maple',null,'right')],{},4))!
+  const longEnter=choreography(empty,staged(empty,{maple:50},'enter',[move('enter','maple',null,'right')],{},1))!
+  assert(longEnter.duration>shortEnter.duration+250)
+
+  // Close exit unwinds depth smoothly over ~420ms instead of 160ms instant shrink
+  const soloBase=staged(undefined,{maple:50},'cut',[],{},1)
+  const nearBase=staged(soloBase,{maple:50},'hold',[move('toward','maple','玩家')],{nearPlayer:['maple']},1)
+  const closeOut=choreography(nearBase,staged(nearBase,{},'exit',[move('exit','maple',null,'right')],{nearPlayer:[]},0))!
+  const at200=closeOut.sample('maple',200)
+  assert.equal(at200.path,0)
+  const at210=closeOut.sample('maple',210)
+  assert(at210.scale>1.15&&at210.scale<1.25,`expected smooth mid-unwind at 210ms, got ${at210.scale}`)
+  assert(at210.path>0&&at210.path<0.01)
+  assert(at210.layer>0)
+  assert.equal(closeOut.sample('maple',closeOut.duration).path,1)
+  assert.equal(closeOut.sample('maple',closeOut.duration).scale,1)
+
+  // Wide swap takes longer than narrow swap
+  const wideGroup=staged(undefined,{maple:10,cinnamon:50,vanilla:90},'cut',[],{},3)
+  const wideSwap=choreography(wideGroup,staged(wideGroup,{vanilla:10,cinnamon:50,maple:90},'hold',[move('swap','maple','vanilla')],{},3))!
+  const narrowGroup=staged(undefined,{maple:40,cinnamon:52,vanilla:64},'cut',[],{},3)
+  const narrowSwap=choreography(narrowGroup,staged(narrowGroup,{cinnamon:40,maple:52,vanilla:64},'hold',[move('swap','maple','cinnamon')],{},3))!
+  assert(wideSwap.duration>narrowSwap.duration+400)
+
+  // Wide 16cqw turn sweep takes longer than 8cqw turn and has no dead tail
+  const pair=staged(undefined,{maple:31,cinnamon:69},'cut',[],{},2)
+  const leftTurn=staged(pair,{maple:31,cinnamon:69},'hold',[move('turn','玩家','maple','left')],{facing:'maple',pan:8},2)
+  const rightTurn=staged(leftTurn,{maple:31,cinnamon:69},'hold',[move('turn','玩家','cinnamon','right')],{facing:'cinnamon',pan:-8},2)
+  const backTurn=staged(leftTurn,{maple:31,cinnamon:69},'hold',[move('turn_back','玩家','maple')],{facing:null,pan:0},2)
+  const widePlan=choreography(leftTurn,rightTurn)!, halfPlan=choreography(leftTurn,backTurn)!
+  assert(widePlan.duration>halfPlan.duration)
+  assert(Math.abs(widePlan.view(widePlan.duration-10).pan-(-8))>0)
+  assert.equal(widePlan.view(widePlan.duration).pan,-8)
+
+  // lean_hold / straighten use full duration with zero dead tail
+  const holdPlan=choreography(pair,staged(pair,{maple:31,cinnamon:69},'hold',[move('lean_hold','maple','cinnamon')],{leaning:[{id:'maple',dir:1}]},2))!
+  assert.equal(holdPlan.duration,720)
+  assert(holdPlan.sample('maple',680).pose.body_UD!<24)
+  assert.equal(holdPlan.sample('maple',720).pose.body_UD,24)
 })
 
 test('lean_hold 保留朝向不跨中线翻转，起身和带倾身退场沿原朝向回正',()=>{
@@ -2248,8 +2300,8 @@ test('lean_hold 保留朝向不跨中线翻转，起身和带倾身退场沿原�
   const leaving=staged(stay,{vanilla:20},'exit',[move('exit','maple',null,'right')],{leaning:[]},2)
   const leavePlan=choreography(stay,leaving)!
   assert(leavePlan.sample('maple',0).pose.body_UD!>0)
-  assert(leavePlan.sample('maple',80).pose.body_UD!>0&&leavePlan.sample('maple',80).pose.body_UD!<24)
-  assert.deepEqual(leavePlan.sample('maple',200).pose,{})
+  assert(leavePlan.sample('maple',210).pose.body_UD!>0&&leavePlan.sample('maple',210).pose.body_UD!<24)
+  assert.deepEqual(leavePlan.sample('maple',450).pose,{})
 })
 
 test('六人合影按 groupLayer 排序且退场不跳高度，背景过渡同步或清理变换，首次绘制先送 pose 再 sync',async t=>{
@@ -2318,7 +2370,7 @@ test('六人合影按 groupLayer 排序且退场不跳高度，背景过渡同�
   renderStage(element,leanPage,leanPage,preload,mockIdle)(0)
   assert.equal(events[0],'pose:maple:24')
   assert.equal(events[1],'sync')
-  assert.equal(pitchAtSync,'-16deg')
+  assert.equal(pitchAtSync,'-13deg')
 })
 
 test('staging 校验拒绝同页冲突、重叠 swap、非法 enter_toward、坏 leaning、孤立代理项和非空空镜末态',()=>{

@@ -165,7 +165,7 @@ test('回复模式带走位动作时播放完整走位时长且先显正文，�
   assert.equal(reader.bookmark().complete, false)
   step(500)
   assert.equal(reader.bookmark().complete, false)
-  step(500)
+  step(1000)
   assert.equal(reader.bookmark().complete, true)
 
   // Reply page WITHOUT staging moves (moves: []) still settles immediately.
