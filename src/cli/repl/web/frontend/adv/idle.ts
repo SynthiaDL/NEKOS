@@ -7,6 +7,8 @@ import { sourceOf } from './images.ts'
 export type { IdleFrame, IdleTimelines }
 export type DeviceFactory = (url: string, source: {width: number, height: number}, signal: AbortSignal) => Promise<Device>
 
+const drawIntervalMs = 1000 / 60
+
 type Model = {
   canvas: HTMLCanvasElement
   player?: Player
@@ -231,7 +233,8 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
     stage?.destroy()
     art.style.setProperty('--idle-bottom', String(bottom))
     const visible = new Map<string, Appearance>()
-    let raf = 0, last = 0
+    let raf = 0, nextDraw = 0
+    let last: number | undefined
     let speaker: Appearance | undefined
     let jumping: Appearance | undefined
     let aperture = 0
@@ -296,7 +299,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
         actor.image.style.visibility = ''
         actor.restore = true
       }
-      last = 0
+      last = undefined
     }
 
     function detach() {
@@ -327,7 +330,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       if (!device || !visible.size || paused() || document.hidden || !art.offsetWidth) {
         cancelAnimationFrame(raf)
         raf = 0
-        last = 0
+        last = undefined
         return
       }
       if (!raf) raf = requestAnimationFrame(draw)
@@ -341,19 +344,23 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
         return
       }
       if (paused() || document.hidden || !art.offsetWidth) {
-        last = 0
+        last = undefined
         return
       }
       // An exit moves the last rendered canvas. A late model must neither
       // advance that pose nor replace the PNG halfway through the exit.
       const active = [...visible.values()].filter(({model, exiting}) => model.player && !exiting)
       if (!active.length) {
-        last = 0
+        last = undefined
         return
       }
       wake()
-      if (last && now - last < 1000 / 30 - 1) return
-      const elapsed = last ? Math.min(now - last, 100) : 0
+      // Keep the 60 Hz schedule across uneven rAF intervals (e.g. 144 Hz).
+      // Drop missed frames after a stall, but advance the model by real time.
+      if (last === undefined || now >= nextDraw + drawIntervalMs) nextDraw = now
+      if (now < nextDraw - 1) return
+      nextDraw += drawIntervalMs
+      const elapsed = last === undefined ? 0 : Math.min(now - last, 100)
       last = now
       const width = Math.max(...active.map(s => s.layer.offsetWidth))
       const pixels = Math.ceil(width * (globalThis.devicePixelRatio || 1) / 64) * 64
@@ -472,7 +479,7 @@ export function createIdleSession(bottom: number, reduced: () => boolean, openDe
       }
       cancelAnimationFrame(raf)
       raf = 0
-      last = 0
+      last = undefined
       draw(performance.now())
     }
 

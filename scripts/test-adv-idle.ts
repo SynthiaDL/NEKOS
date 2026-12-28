@@ -565,7 +565,7 @@ test('paused、document.hidden 和零宽舞台停止 rAF 空转，恢复后通�
   assert.equal(layer.children[1].hidden, false)
   assert.equal(img.style.visibility, 'hidden')
 
-  // 30fps throttle: 10ms later skips draw while keeping rAF alive; 40ms draws
+  // A callback before the next 60 Hz frame keeps rAF alive without drawing.
   env.tick(t0 + 10)
   assert.equal(elapsedCalls.length, 1)
   assert.equal(env.queue.size, 1)
@@ -574,8 +574,8 @@ test('paused、document.hidden 和零宽舞台停止 rAF 空转，恢复后通�
   stage.sync()
   assert.deepEqual(elapsedCalls, [0])
   assert.equal(env.queue.size, 1)
-  env.tick(t0 + 40)
-  assert.deepEqual(elapsedCalls, [0, 40])
+  env.tick(t0 + 17)
+  assert.deepEqual(elapsedCalls, [0, 17])
   assert.equal(env.queue.size, 1)
 
   // Tab hidden -> stops rAF without spinning
@@ -591,7 +591,7 @@ test('paused、document.hidden 和零宽舞台停止 rAF 空转，恢复后通�
   stage.wake()
   assert.equal(env.queue.size, 1)
   env.tick(t0 + 500)
-  assert.deepEqual(elapsedCalls, [0, 40, 0])
+  assert.deepEqual(elapsedCalls, [0, 17, 0])
   assert.equal(env.queue.size, 1)
 
   // Zero-width art (e.g. portrait rotate overlay) -> stops rAF without spinning
@@ -605,10 +605,44 @@ test('paused、document.hidden 和零宽舞台停止 rAF 空转，恢复后通�
   stage.wake()
   assert.equal(env.queue.size, 1)
   env.tick(t0 + 600)
-  assert.deepEqual(elapsedCalls, [0, 40, 0, 0])
+  assert.deepEqual(elapsedCalls, [0, 17, 0, 0])
 
   session.destroy()
   assert.equal(env.queue.size, 0)
+})
+
+test('不同刷新率下每秒绘制 60 次并按实际时间推进，长停顿后不追帧', async t => {
+  const env = setupEnv(t)
+  t.mock.method(globalThis, 'fetch', async () => psbResponse())
+  const elapsed: number[] = []
+  const session = createIdleSession(1600, () => false, async () => ({
+    resize() {}, destroy() {},
+    open() {
+      return { finish() {}, ...noLift, canTalk: false, silence() {}, draw(ms) { elapsed.push(ms) } }
+    }
+  }))
+  session.preload(['vanilla'])
+  await flushAsync()
+  const stage = session.attach(env.artEl)
+  const image = env.makeImage('vanilla') as unknown as HTMLImageElement
+  env.artEl.append(stage.actor('vanilla', image, false))
+  stage.wake()
+  env.tick(0)
+  assert.deepEqual(elapsed, [0])
+  let start = 0
+  for (const hz of [60, 90, 120, 144]) {
+    elapsed.length = 0
+    for (let i = 1; i <= hz; i++) env.tick(start + i * 1000 / hz)
+    assert.equal(elapsed.length, 60, hz + ' Hz')
+    assert.equal(elapsed.reduce((sum, ms) => sum + ms, 0), 1000)
+    start += 1000
+  }
+  elapsed.length = 0
+  env.tick(start + 500)
+  env.tick(start + 508)
+  env.tick(start + 517)
+  assert.deepEqual(elapsed, [100, 17])
+  session.destroy()
 })
 
 test('reduced() 隐藏画布、恢复静态立绘且不空转 rAF，关闭后可恢复绘制', async t => {
