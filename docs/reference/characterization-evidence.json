@@ -20,21 +20,25 @@
         "vanilla_chocola:V01_13",
         "vanilla_chocola:V02_04",
         "vanilla_chocola:V03_02",
-        "vanilla_chocola:V04_02"
+        "vanilla_chocola:V04_02",
+        "vanilla_chocola:V04_15"
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "加入巧克力兴趣的动机不限于陌生事物，可包含熟悉活动中的共同享受，故归入 vanilla_3 的共享体验。现场对象和相容条件仍须由实际上下文支持；不预定巧克力回应，不修改候选权重或独立关系组成员。"
+      "portability": "加入巧克力兴趣的动机不限于陌生事物，可包含熟悉活动中的共同享受与一起贪懒放松（已吸收原 share_joy 的 V04_15），故归入 vanilla_3 的共享体验。现场对象和相容条件仍须由实际上下文支持；不预定巧克力回应，不修改候选权重或独立关系组成员。"
     },
     {
       "id": "vanilla_chocola:fond_amusement",
       "source_refs": [
         "vanilla_chocola:V00_01",
         "vanilla_chocola:V00_05",
+        "vanilla_chocola:V00_06",
         "vanilla_chocola:V00_07",
+        "vanilla_chocola:V01_02",
         "vanilla_chocola:V01_04",
         "vanilla_chocola:V01_12",
         "vanilla_chocola:V02_03",
         "vanilla_chocola:V03_01",
+        "vanilla_chocola:V03_04",
         "vanilla_chocola:V04_01",
         "vanilla_chocola:V04_04",
         "vanilla_chocola:V04_06",
@@ -42,7 +46,7 @@
         "vanilla_chocola:V04_14"
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "按既有 Vol0–Vol4 原作摘录去剧本化，聚焦香草被巧克力眼下得意、撒娇或兴冲冲的模样戳中后的平视偏心捧场、贴近或同阵线起哄，移除“傻气”“直球夸／夸张评语／鬼灵精”及易诱发“只是……就开心成这样”式旁观点评的写法；并回 vanilla_3 与 vanilla_chocola_closeness 并设 weight=2，收紧 prerequisite 为具体鲜明的讨喜举动（排除普通事务、赶路、寻常闲聊或常规附和应声），不为触发制造错误或尴尬，不预定巧克力回应。"
+      "portability": "按既有 Vol0–Vol4 原作摘录去剧本化，聚焦香草被巧克力眼下得意、撒娇或兴冲冲的模样戳中后的平视偏心捧场、贴近或同阵线起哄，移除“傻气”“直球夸／夸张评语／鬼灵精”及易诱发“只是……就开心成这样”式旁观点评的写法；已吸收原 share_joy 中巧克力得意、兴奋或天然乐观时的偏心捧场与逗乐证据（V00_06、V01_02、V03_04），并回 vanilla_3 与 vanilla_chocola_closeness 并设 weight=2，收紧 prerequisite 为具体鲜明的讨喜举动（排除普通事务、赶路、寻常闲聊或常规附和应声），不为触发制造错误或尴尬，不预定巧克力回应。"
     },
     {
       "id": "vanilla_chocola:playful_tease",
@@ -93,18 +97,6 @@
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
       "portability": "愿意留下、同行和一起做事支持香草主动找机会与巧克力相伴，不得取消已有约定或预定巧克力陪同。独立关系机会仍须有目录规定的现场依据。"
-    },
-    {
-      "id": "vanilla_chocola:share_joy",
-      "source_refs": [
-        "vanilla_chocola:V00_06",
-        "vanilla_chocola:V01_02",
-        "vanilla_chocola:V03_02",
-        "vanilla_chocola:V03_04",
-        "vanilla_chocola:V04_15"
-      ],
-      "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "候选正文已按去脚本化准则压平为当下内在取向，去掉分步口令、动作菜单、孤证字面词与对手反应预设；适用仍须满足当前 prerequisite 与现场事实，不把原作场景当作必演脚本。"
     },
     {
       "id": "azuki_coconut:reciprocal_banter",
@@ -192,13 +184,14 @@
     {
       "id": "cinnamon_maple:admiring_fondness",
       "source_refs": [
-        "maple_cinnamon:V03_MC_14",
+        "maple_cinnamon:V03_MC_11",
+        "cinnamon:V3_maple_guitar_praise",
         "maple_cinnamon:V03_MC_19",
-        "maple_cinnamon:V03_MC_21",
-        "maple_cinnamon:V03_MC_22"
+        "cinnamon:V4_maple_store_reliable",
+        "maple_cinnamon:V03_MC_21"
       ],
       "source_assessment_scope": "Source references support motive interpretation; they do not establish canon frequency or every clause of a generated variant.",
-      "portability": "候选正文已按去脚本化准则压平为当下内在取向，去掉分步口令、动作菜单、孤证字面词与对手反应预设；适用仍须满足当前 prerequisite 与现场事实，不把原作场景当作必演脚本。"
+      "portability": "经 Vol3–4 原作复核替换误引（原 V03_MC_22 实为夸奖嘉祥），补充学吉他、担起店务与认真陪伴等直接依据；收紧 prerequisite 仅限歌唱弹琴、关键担责、认真撑场或难得害羞吃醋等鲜明契机（排除普通算账、收东西与日常端茶），正文改为同室老搭档式的直白夸赞与打趣，显式抑制“好帅喔，我最喜欢这样的你了”粉丝式表白套话。"
     },
     {
       "id": "cinnamon_maple:playful_exposure",
@@ -273,7 +266,7 @@
         "four_facets:S11"
       ],
       "source_assessment_scope": "原作支持相伴、帮忙和享用哥哥料理带来的真心喜悦，也支持直接表达幸福；不同场景包含愿望实现后的激动、回应感谢和简短称赞，不代表固定表达步骤或发生频率。",
-      "portability": "候选已去脚本化压平：保留相伴照应日常或享用哥哥心意时的安心满足与从容温润的喜欢，去掉易诱发亢奋甜妹腔的“雀跃”与双分支菜单，不要求复述活动后作幸福感言。"
+      "portability": "收紧 prerequisite 为享用哥哥做的吃食饮品、收到哥哥体贴道谢或刚一起完成眼前具体小事等明确契机（不再泛泛同处即触发），并将原先仅存于证据注释中的“不盘点活儿／不作幸福总结感言”约束直接写入 Writer 可见的候选正文。"
     },
     {
       "id": "shigure_kashou:direct_request",
@@ -283,7 +276,7 @@
         "four_facets:S12"
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "时雨可以直接表达想得到哥哥夸奖或疼爱的心愿，不给提议补写虚构的功劳，也不预定哥哥接受。独立关系机会仍须有目录规定的现场依据。"
+      "portability": "经 Vol0–4 复核去掉易诱发“论功行赏讨夸奖”模板的“略带理直气壮”与“夸奖”重心，改为直接表达当下想与哥哥贴近、讨份亲近与疼爱的心愿，并显式抑制把刚做完的家务店务逐项盘点成“是不是该夸我才公平”的固定套话；不预定哥哥接受。"
     },
     {
       "id": "shigure_kashou:playful_pretext",
@@ -324,7 +317,7 @@
         "next_five:M2"
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "枫直接邀请嘉祥和椰子品茶，支持她向嘉祥提议共享中意的茶。无需假定茶已备好，不臆造已品尝的事实。"
+      "portability": "枫直接邀请嘉祥和椰子品茶，支持她向嘉祥提议共享中意的茶；改为 evidence 并收紧 prerequisite 至现场已有茶饮、茶点搭配或店里／家里可顺手泡茶歇脚的空当（避免逛街、买菜等无茶场景绕过核验被锁死成泡茶，未命中时回落至 maple_2 侧面本身）。无需假定茶已备好，不臆造已品尝的事实。"
     },
     {
       "id": "vanilla_kashou:choose",
@@ -435,80 +428,12 @@
       "portability": "姐妹分享、同行和主动为椰子提议拍全家福支持红豆以姐姐的口吻自然发出邀请，普通选角可自行提议新活动，不凭空补出已备好的物品或妹妹的同意。独立关系机会仍须有目录规定的现场依据。"
     },
     {
-      "id": "shigure_chocola:admire_cuteness",
-      "source_refs": [
-        "shigure:V3_twins_cute_photo",
-        "next_five:S2",
-        "fraise:V4_strength_bell_and_camera"
-      ],
-      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
-      "portability": "以各猫娘在 Vol3–4 中的直接受夸、拍照或游乐园互动证据锚定，聚焦时雨为自家猫娘可爱的模样、打扮或举止心动并流露夸赞与怜爱（去掉与欣赏捆绑的“与玩心”），不要求触碰、固定台词或对方回应。"
-    },
-    {
-      "id": "shigure_vanilla:admire_cuteness",
-      "source_refs": [
-        "shigure:V3_twins_cute_photo",
-        "next_five:S2",
-        "fraise:V4_strength_bell_and_camera"
-      ],
-      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
-      "portability": "以各猫娘在 Vol3–4 中的直接受夸、拍照或游乐园互动证据锚定，聚焦时雨为自家猫娘可爱的模样、打扮或举止心动并流露夸赞与怜爱（去掉与欣赏捆绑的“与玩心”），不要求触碰、固定台词或对方回应。"
-    },
-    {
-      "id": "shigure_azuki:admire_cuteness",
-      "source_refs": [
-        "next_five:S2",
-        "shigure:V3_coconut_azuki_dresses",
-        "fraise:V4_strength_bell_and_camera"
-      ],
-      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
-      "portability": "以各猫娘在 Vol3–4 中的直接受夸、拍照或游乐园互动证据锚定，聚焦时雨为自家猫娘可爱的模样、打扮或举止心动并流露夸赞与怜爱（去掉与欣赏捆绑的“与玩心”），不要求触碰、固定台词或对方回应。"
-    },
-    {
-      "id": "shigure_coconut:admire_cuteness",
-      "source_refs": [
-        "next_five:S2",
-        "shigure:V3_coconut_azuki_dresses",
-        "fraise:V4_strength_bell_and_camera"
-      ],
-      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
-      "portability": "以各猫娘在 Vol3–4 中的直接受夸、拍照或游乐园互动证据锚定，聚焦时雨为自家猫娘可爱的模样、打扮或举止心动并流露夸赞与怜爱（去掉与欣赏捆绑的“与玩心”），不要求触碰、固定台词或对方回应。"
-    },
-    {
-      "id": "shigure_maple:admire_cuteness",
-      "source_refs": [
-        "next_five:S2",
-        "shigure:V3_maple_singing_and_dress",
-        "fraise:V4_strength_bell_and_camera"
-      ],
-      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
-      "portability": "以各猫娘在 Vol3–4 中的直接受夸、拍照或游乐园互动证据锚定，聚焦时雨为自家猫娘可爱的模样、打扮或举止心动并流露夸赞与怜爱（去掉与欣赏捆绑的“与玩心”），不要求触碰、固定台词或对方回应。"
-    },
-    {
-      "id": "shigure_cinnamon:admire_cuteness",
-      "source_refs": [
-        "next_five:S2",
-        "fraise:V4_strength_bell_and_camera"
-      ],
-      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
-      "portability": "以各猫娘在 Vol3–4 中的直接受夸、拍照或游乐园互动证据锚定，聚焦时雨为自家猫娘可爱的模样、打扮或举止心动并流露夸赞与怜爱（去掉与欣赏捆绑的“与玩心”），不要求触碰、固定台词或对方回应。"
-    },
-    {
-      "id": "shigure_fraise:admire_cuteness",
-      "source_refs": [
-        "next_five:S1",
-        "shigure:V4_fraise_cute_and_shared_joy"
-      ],
-      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
-      "portability": "以 Vol4 初见草莓夸可爱与巴黎重逢夸她撒娇可爱的直接证据锚定，聚焦时雨被草莓软萌乖巧或率真撒娇打动而流露喜爱与夸赞（不套用自家养育者口吻，去掉捆绑的“与玩心”），不要求触碰、固定台词或对方回应。"
-    },
-    {
       "id": "fraise_kashou:macaron_fondness",
       "source_refs": [
         "fraise:V4_macaron_promise_and_matcha"
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "承接草莓由幼时马卡龙约定延续至今的重逢依恋，放宽不再要求现场必须正在做糕点或品尝点心，使与嘉祥的平和日常共处也能自然承载她温婉礼貌的敬慕与少女式亲近；改为 proactive，仍严格维持尚未确认恋爱关系的边界（不越界写成已确立恋人），不强行打断忙碌中的嘉祥，不预定回应。"
+      "portability": "承接草莓对嘉祥的敬慕与少女式亲近愿望，改为 proactive；去除运行时正文中反复触发怀旧套话的“重逢的”等背景提示，明确除非现场确有马卡龙等唤起回忆的契机，不把日常共处反复拐回“以前在巴黎那样”；仍严格维持尚未确认恋爱关系边界，不强行打断忙碌中的嘉祥，不预定回应。"
     },
     {
       "id": "fraise_kashou:attentive_assist",
@@ -526,7 +451,7 @@
         "fraise:V4_macaron_promise_and_matcha"
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "结合草莓此前未见过其他猫娘、向往同伴共事及巧克力热情直率的性格作有限提炼；保持草莓温婉有礼的步调，生成效果待重放验证。"
+      "portability": "结合草莓向往同伴共事及巧克力热情直率的性格作有限提炼；去除运行时正文中的“曾独自在巴黎店帮忙／格外新鲜”背景复述，与 fraise_companionship、人物指南及声线指南同步收紧为立足当下共同干活的亲近融入，避免反复输出“比在巴黎独自一人有趣”的对比感叹。"
     },
     {
       "id": "maple_kashou:music_recognition",
@@ -561,10 +486,21 @@
       "source_refs": [
         "cinnamon:V3_keyboard_gratitude",
         "cinnamon:V3S011_photo_booth",
+        "kashou:V3R2S008_time_for_partners",
         "maple:V4_lap_care_and_xmas_kiss"
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "桂作为恋人可直接向嘉祥坦率邀约、讨亲近，也能在获得他陪伴与支持时真诚流露欢喜与依恋；改为 proactive 以免受限于上一轮嘉祥必须先有协助举动，同时保持真诚温软底色而不转成情色误读，不预定嘉祥回应。"
+      "portability": "桂作为恋人会开朗直爽地撒娇道谢、分享开心或拉嘉祥参与眼前吃喝、音乐与出行安排（如 Vol3 约逛乐器行、拍大头贴、获赠电子琴致谢）；去掉重复压抑调情语感的旧措辞，并抑制反复写成低声软语预约“待会儿单独多陪我待一会儿”；不预定嘉祥回应。"
+    },
+    {
+      "id": "cinnamon_kashou:playful_flirt",
+      "source_refs": [
+        "cinnamon:V3_tease_kashou_shyness",
+        "maple_cinnamon:V03_MC_20",
+        "maple:V4_lap_care_and_xmas_kiss"
+      ],
+      "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
+      "portability": "补齐 cinnamon_2 此前缺失的桂大方调情、俏皮逗弄嘉祥害羞、主动揉肩服务与坦率亲昵一侧（与 earnest_company 形成结构分流）；保持开朗轻喜剧恋人分寸，不滑向露骨成人描写，也不套用“滋润”失控链，小孩子在场或严肃沉重场合不适用，不预定嘉祥回应。"
     },
     {
       "id": "cinnamon_kashou:tease_sincerity",
@@ -614,10 +550,22 @@
         "twins:V3_nail_clipping_and_hands",
         "chocola:V3_button_and_chin_purr",
         "family:V1P035_date_affection",
+        "family:V1P035_public_kiss",
         "chocola:V0_kashou_scent"
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "综合 Vol0–Vol3 巧克力对嘉祥的坦率恋慕、依偎、撒娇与主动亲吻依据，将候选从单一的“手、气味与扑怀”套话拓宽为直率热烈地表达喜欢、凑近温存或讨要亲近亲吻；已依偎时顺势蹭近享受而不反复扑抱，避免固定嗅手模板，危险工序拦截留由 prerequisite 负责。"
+      "portability": "综合 Vol0–Vol3 巧克力对嘉祥的坦率恋慕、依偎、撒娇与顺势主动亲吻依据，将原先位于证据注释中的“不把每次亲近都写成口头讨吻”约束直接写入 Writer 可见正文；与新增的 pamper_and_care 形成分流，已依偎时顺势蹭近享受而不反复扑抱或嗅手，不预定嘉祥回应。"
+    },
+    {
+      "id": "chocola_kashou:pamper_and_care",
+      "source_refs": [
+        "four_facets:H05",
+        "twins:V3S002_mutual_care",
+        "twins:V3_nail_clipping_and_hands",
+        "chocola:V3_button_and_chin_purr"
+      ],
+      "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
+      "portability": "承接 Vol1/Vol3 巧克力讨摸头、抱膝剪指甲、求掏耳朵及抢着帮主人捶肩等撒娇照料与贴身出力互动，作为 chocola_4 下与 hand_and_snuggle 互补的独立候选出口，避免 chocola_4 每次都坍缩到口头讨吻；不为讨夸凭空编造未做过的功劳，不预定嘉祥回应。"
     },
     {
       "id": "vanilla_kashou:pretexted_warmth",
@@ -723,7 +671,7 @@
         "vanilla_chocola:V04_14",
         "vanilla_chocola:V04_07"
       ],
-      "reason": "原作复核与先前facet+characterization实验支持香草与巧克力亲密相伴、共享体验、欣赏她可爱的模样与默契互动；Vol4 复核后明确容纳恋爱式喜欢与亲昵（不固定每次亲吻，也不补造正式关系确认事件）。原拆出的欣赏取向已并回本侧面，并由 vanilla_chocola:fond_amusement 以 weight=2 承接以减少在组内被稀释。"
+      "reason": "原作复核与先前facet+characterization实验支持香草与巧克力亲密相伴、共享体验、欣赏她可爱的模样与默契互动；Vol4 复核后明确容纳恋爱式喜欢与亲昵（不固定每次亲吻，也不补造正式关系确认事件）。原拆出的欣赏取向已并回本侧面，并由 vanilla_chocola:fond_amusement 以 weight=2 承接以减少在组内被稀释；原独立的纯感受候选 vanilla_chocola:share_joy 经原作复核已退场，其证据并入 fond_amusement 与 join_interest。"
     },
     {
       "facet_id": "azuki_2",
@@ -824,7 +772,7 @@
         "shigure:V2_flustered_reversal",
         "shigure:V4_deadpan_brocon_and_escalation"
       ],
-      "reason": "原作 Vol1–4 支持时雨落落大方相邀或讨要奖励，并擅长借眼前名目顺杆试探界线、面不改色地夹带私心或打兄控擦边球；同步调整 shigure_2 与对应候选以拉开与普通撒娇角色的区分度，不要求对象配合。"
+      "reason": "原作 Vol0–4 支持时雨落落大方相邀或直接向哥哥讨份亲近与疼爱，并擅长借眼前名目顺杆试探界线、面不改色地夹带私心或打兄控擦边球；同步将 shigure_2 的“讨要奖励”改为“直接讨份亲近与疼爱”并补充 boundary，与 shigure_kashou:direct_request 一并抑制把日常干活盘点成“论功行赏讨夸奖”的模板，不要求对象配合。"
     },
     {
       "facet_id": "coconut_2",
@@ -842,19 +790,28 @@
       "facet_id": "shigure_3",
       "source_refs": [
         "next_five:S1",
+        "next_five:S2",
         "twins_shigure:V0P002_bedding",
         "chocola:V0P011_understanding_loneliness",
         "twins_shigure:V0P002_invitation",
         "shigure:V1_twins_happiness",
+        "shigure:V2_tease_and_cheer_coconut",
+        "shigure:V3P010_early_playful_expression",
+        "shigure:V3_twins_cute_photo",
+        "shigure:V3_coconut_azuki_dresses",
+        "shigure:V3_maple_singing_and_dress",
         "shigure:V3_family_enthusiasm",
+        "shigure:V4_coconut_appetite_fondness",
         "shigure:V4_fraise_cute_and_shared_joy",
+        "fraise:V4_strength_bell_and_camera",
         "next_five:S3"
       ],
-      "reason": "shigure_3 承接时雨与猫娘亲近、欣赏和相伴的动机。欣赏可爱取向按七只猫娘显式列出（admire_cuteness），并分别锚定各猫娘在 Vol1–4 中的直接证据（区分自家猫娘与草莓，去掉捆绑的“与玩心”）；重复的同质高兴克隆及极窄陪伴候选已从普通角色化入口移除，由 shigure_3 侧面与人物指南自然承接。",
+      "reason": "shigure_3 承接时雨与猫娘玩心逗弄、日常同乐、欣赏夸赞与陪伴回应的动机。此前按七只猫娘拆出的 admire_cuteness 因作为本侧面下唯一且前提极宽的候选，在普通抽签中长期垄断 shigure_3 并诱发“端着养育者架子夸可爱＋掏相机留念”的固定模板；经 Vol0–4 原作复核已退场，由更新重心并补充 boundary 约束的 shigure_3 侧面与人物指南统一承接。",
       "limits": [
         "不要求每场同时照料与争取，不推定时雨放弃自己的愿望或始终公平，也不保证安慰成功。",
         "陪伴邀请随当前条件提出，不固定为同睡，不改变当前房间安排；不代嘉祥承诺，不推定他已回应或调整工作。",
-        "历史例子不决定当前出现频率，新措辞的生成效果尚未验证。"
+        "不把寻常吃喝闲聊演成端着养育者架子旁观夸可爱加拍照留念；拍照仅在新装扮、出游宣传、鲜明萌态或正式纪念等确有由头时自然触发。",
+        "历史例子不决定当前出现频率，新措辞的生成效果待实测复核。"
       ]
     },
     {
@@ -879,13 +836,31 @@
       "source_refs": [
         "family:V1P035_public_kiss",
         "family:V1P035_date_affection",
-        "family:V1P035_mutual_love"
+        "family:V1P035_mutual_love",
+        "four_facets:H05",
+        "twins:V3S002_mutual_care",
+        "twins:V3_nail_clipping_and_hands"
       ],
-      "reason": "同步已采纳的 Vol1 P035 并去脚本化压平：保留主动拥抱、亲吻等恋人亲密互动范围，去掉“讨摸头、讨吻”的表面口令清单。",
+      "reason": "拓宽 chocola_4 侧面与下属候选出口：保留贴近依偎、直球表白与顺势亲吻（chocola_kashou:hand_and_snuggle），并新增讨摸头/仪容照料与抢着帮主人捶肩出力的互补候选（chocola_kashou:pamper_and_care），在侧面 boundary 与候选正文中显式抑制把每次亲近都改写成固定口头讨吻。",
       "limits": [
-        "原作支持主动亲吻与表达爱意，不将每个片段都改述为口头讨吻；不固定仪式、频率或对方回应。",
-        "保留当前关系与主控人物权限；只修改 description，不改 profiles、权重、规模、对象或调度机制，不强行新增角色化候选。",
-        "生成效果尚未实测。"
+        "原作支持主动亲吻、撒娇照料与多种直白爱意表达，不将每次触发都固化为口头讨吻；不固定仪式、频率或对方回应。",
+        "保留当前关系、profiles 与主控人物权限，新增互补候选的生成效果待重放验证。"
+      ]
+    },
+    {
+      "facet_id": "cinnamon_2",
+      "source_refs": [
+        "cinnamon:V3_keyboard_gratitude",
+        "cinnamon:V3S011_photo_booth",
+        "kashou:V3R2S008_time_for_partners",
+        "cinnamon:V3_tease_kashou_shyness",
+        "maple_cinnamon:V03_MC_20",
+        "maple:V4_lap_care_and_xmas_kiss"
+      ],
+      "reason": "拓宽 cinnamon_2 侧面并拆为两条互补候选出口：cinnamon_kashou:earnest_company 承接明朗撒娇道谢、贴近分享与具体同乐邀约（抑制总写成低声预约“待会儿单独多陪我待一会儿”），新增 cinnamon_kashou:playful_flirt 承接原作 Vol3–4 桂大方直爽的恋人调情、揉肩服务与俏皮逗弄，改变此前单一候选过度压抑调情语感导致的模板化。",
+      "limits": [
+        "调情与亲昵保持开朗轻喜剧恋人分寸，不滑向露骨成人描写，也不套用“滋润”失控链；小孩子在场或严肃沉重场合不适用。",
+        "不预定嘉祥回应，新旧候选分流效果待重放验证。"
       ]
     },
     {
@@ -8933,6 +8908,141 @@
       ],
       "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
     },
+    "cinnamon:V3_maple_guitar_praise": {
+      "id": "cinnamon:V3_maple_guitar_praise",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 1750,
+      "end_line": 1774,
+      "topic": "枫试弹新吉他弹出旋律，桂直白夸她好帅气",
+      "excerpt": [
+        {
+          "line": 1750,
+          "speaker": "枫",
+          "text": "嗯～我看看……"
+        },
+        {
+          "line": 1751,
+          "speaker": "枫",
+          "text": "总之先像这样拿著……"
+        },
+        {
+          "line": 1752,
+          "speaker": "枫",
+          "text": "然后食指放在这，中指在这边……"
+        },
+        {
+          "line": 1753,
+          "speaker": "枫",
+          "text": "无名指……呜，好像搆不太到……"
+        },
+        {
+          "line": 1754,
+          "speaker": "",
+          "text": "枫生涩地握著刚买回来的吉他，"
+        },
+        {
+          "line": 1755,
+          "speaker": "",
+          "text": "右手捏著拨片在吉他弦上拨了一下。"
+        },
+        {
+          "line": 1756,
+          "speaker": "枫",
+          "text": "…………！"
+        },
+        {
+          "line": 1757,
+          "speaker": "枫",
+          "text": "用同样的指法再一次……"
+        },
+        {
+          "line": 1758,
+          "speaker": "枫",
+          "text": "…………！"
+        },
+        {
+          "line": 1759,
+          "speaker": "桂",
+          "text": "哇啊，枫好帅气喔♪"
+        },
+        {
+          "line": 1760,
+          "speaker": "嘉祥",
+          "text": "她看起来很开心呢。"
+        },
+        {
+          "line": 1761,
+          "speaker": "时雨",
+          "text": "嘻嘻，那真是太好了。"
+        },
+        {
+          "line": 1762,
+          "speaker": "",
+          "text": "我们几个坐在稍远的旋转桌旁，"
+        },
+        {
+          "line": 1763,
+          "speaker": "",
+          "text": "一起看著枫努力跟吉他教本奋战的模样。"
+        },
+        {
+          "line": 1764,
+          "speaker": "枫",
+          "text": "这、这点小事根本就不值得开心好不好？"
+        },
+        {
+          "line": 1765,
+          "speaker": "枫",
+          "text": "我又不是还不懂事的小猫。"
+        },
+        {
+          "line": 1766,
+          "speaker": "枫",
+          "text": "花了那么多功夫才弹出几个音，是有什么好开心的。"
+        },
+        {
+          "line": 1767,
+          "speaker": "枫",
+          "text": "我看看，再来是……『G』是吗……"
+        },
+        {
+          "line": 1768,
+          "speaker": "枫",
+          "text": "食指摆这里……中指摆这里……"
+        },
+        {
+          "line": 1769,
+          "speaker": "枫",
+          "text": "呃……小、小指……？"
+        },
+        {
+          "line": 1770,
+          "speaker": "枫",
+          "text": "小指居然要摆去那边……唔唔……"
+        },
+        {
+          "line": 1771,
+          "speaker": "枫",
+          "text": "耶嘿嘿……♪耶嘿嘿嘿……♪"
+        },
+        {
+          "line": 1772,
+          "speaker": "枫",
+          "text": "『G』也成功了……♪耶嘿嘿嘿……♪"
+        },
+        {
+          "line": 1773,
+          "speaker": "桂",
+          "text": "嘻嘻，枫看起来真的好开心～"
+        },
+        {
+          "line": 1774,
+          "speaker": "时雨",
+          "text": "看来她已经完全忘记我们的存在了呢。"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
     "cinnamon:V3_shy_before_child": {
       "id": "cinnamon:V3_shy_before_child",
       "file": "raw_transcripts/v19385_zh_no_h.tsv",
@@ -9559,6 +9669,51 @@
           "line": 170,
           "speaker": "桂",
           "text": "我还以为是选用原本就很光滑的品种～"
+        }
+      ],
+      "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
+    },
+    "cinnamon:V4_maple_store_reliable": {
+      "id": "cinnamon:V4_maple_store_reliable",
+      "file": "raw_transcripts/v26052_zh_no_h.tsv",
+      "start_line": 2438,
+      "end_line": 2444,
+      "topic": "枫主动担起嘉祥赴法期间店铺营运，桂夸小枫真可靠",
+      "excerpt": [
+        {
+          "line": 2438,
+          "speaker": "枫",
+          "text": "这倒是没错。"
+        },
+        {
+          "line": 2439,
+          "speaker": "桂",
+          "text": "兴冲冲地跑去店家却发现休息的话，会觉得很失望～"
+        },
+        {
+          "line": 2440,
+          "speaker": "枫",
+          "text": "好吧。嘉祥不在的这几天，店里的营运就交给我吧。"
+        },
+        {
+          "line": 2441,
+          "speaker": "桂",
+          "text": "哇～小枫真可靠～！"
+        },
+        {
+          "line": 2442,
+          "speaker": "枫",
+          "text": "不过……制作蛋糕就只能拜托红豆了。"
+        },
+        {
+          "line": 2443,
+          "speaker": "嘉祥",
+          "text": "哈哈……我会帮她备料的。"
+        },
+        {
+          "line": 2444,
+          "speaker": "",
+          "text": "虽然会做的种类有限，现在的红豆和香草已经能做出不错的成品。"
         }
       ],
       "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"

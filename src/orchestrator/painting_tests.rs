@@ -366,7 +366,8 @@ fn dependent_jobs() -> (Job, Job, Job) {
     let arrival = accept(
         &timeline,
         json!({
-            "changes":[{"background":"local-shop-night","page":1}],"predictions":[],
+            "changes":[{"background":"local-shop-night","page":1,"narrative":"continuous"}],
+            "predictions":[],
             "additions":[{"id":"local-shop-night","title":"shop-night","mode":"variation","reference":"local-shop","space":null,"condition":"夜晚"}]
         }),
     );
@@ -429,7 +430,8 @@ fn forecast_and_arrival_pair() -> (Job, Job) {
     let second = accept(
         &timeline,
         json!({
-            "changes":[{"background":"local-shop","page":1}], "predictions":[], "additions":[]
+            "changes":[{"background":"local-shop","page":1,"narrative":"continuous"}],
+            "predictions":[], "additions":[]
         }),
     );
     let arrival = second.jobs().next().unwrap().clone();
