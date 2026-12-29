@@ -39,7 +39,8 @@ model_context_windows = { fixture-analysis = 450000 }
 argon_expression = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
 
 [audits]
-continuity_provenance = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+continuity_reality = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
+provenance_authority = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
 self_reference = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
 stable_character = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }
 interaction_continuity = { backend = "codex-app-server", model = "fixture-analysis", reasoning_effort = "medium" }

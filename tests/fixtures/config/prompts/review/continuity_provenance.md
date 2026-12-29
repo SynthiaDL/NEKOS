@@ -1,1 +1,0 @@
-fixture continuity_provenance

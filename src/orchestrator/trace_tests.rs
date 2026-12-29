@@ -187,7 +187,7 @@ async fn stages_are_ordered_and_model_usage_is_accounted_once() {
         .unwrap();
     let output = model_output();
     // Identical values from distinct model calls must each count once.
-    for stage in ["writer_draft", "audit_continuity_provenance"] {
+    for stage in ["writer_draft", "audit_provenance_authority"] {
         trace
             .record_model_stage(stage, "fixture", "model", &output)
             .await
@@ -214,7 +214,7 @@ async fn stages_are_ordered_and_model_usage_is_accounted_once() {
         [
             "cache_inline",
             "writer_draft",
-            "audit_continuity_provenance",
+            "audit_provenance_authority",
             "drama_comedy_replay"
         ]
     );

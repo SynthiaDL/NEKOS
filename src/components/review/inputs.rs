@@ -121,7 +121,7 @@ pub fn render_world_input(
     }
 }
 
-/// Timing contract scoped strictly to continuity audits (`continuity_provenance` and `revision_continuity`).
+/// Timing contract scoped strictly to continuity audits (`AuditTask::Continuity` and `revision_continuity`).
 pub fn render_continuity_timing_input(
     timing: Option<&crate::components::planning::output::TimingContract>,
     prompts: &ReviewPrompts,

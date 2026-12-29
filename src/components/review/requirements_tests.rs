@@ -200,7 +200,7 @@ fn repair_isolates_proposal_ref_sources_and_verification_phrasing_while_verifica
     ];
     let requirements = RepairRequirements::new(
         vec![finding(
-            "continuity_provenance",
+            "continuity_reality",
             RequirementScope::Required,
             "修复时间线。",
         )],

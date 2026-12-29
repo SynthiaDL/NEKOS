@@ -134,7 +134,7 @@ fn audit_ids_are_checked_at_both_configuration_boundaries() {
 
         let mut runtime: toml::Value = toml::from_str(RUNTIME).unwrap();
         let bindings = runtime["audits"].as_table_mut().unwrap();
-        let client = bindings.remove("continuity_provenance").unwrap();
+        let client = bindings.remove("continuity_reality").unwrap();
         bindings.insert(invalid.into(), client);
         let error = runtime_fixture
             .parse(&toml::to_string(&runtime).unwrap())

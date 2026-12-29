@@ -133,7 +133,7 @@ fn repair_contract_is_present_once_in_initial_and_followup_requests() {
     let original = crate::components::review::requirements::RepairRequirements::new(
         vec![
             crate::components::review::requirements::Finding::from_audit(
-                "continuity_provenance",
+                "interaction_continuity",
                 crate::components::review::protocol::ReviewResult::new(audit.clone())
                     .check(&crate::components::planning::proposals::ProposalCatalog::new(
                         vec![],

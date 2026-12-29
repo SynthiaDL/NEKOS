@@ -623,34 +623,40 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
     let continuity_timing =
         render_continuity_timing_input(inputs.timing(), &review_cfg.prompts);
 
-    let continuity_id = AuditId::new("continuity_provenance").unwrap();
-    let provenance_id = AuditId::new("interaction_continuity").unwrap();
-    let self_ref_id = AuditId::new("self_reference").unwrap();
     let mut matrix_review = review_cfg.clone().into_unchecked();
     matrix_review.audits = vec![
         AuditConfig {
-            id: continuity_id.clone(),
+            id: AuditId::new("continuity_reality").unwrap(),
             task: AuditTask::Continuity,
             instructions: "check".into(),
-            task_instructions: String::new(),
+            task_instructions: "TASK_CONTINUITY".into(),
             history: HistoryPolicy::full(),
             world: AuditWorldMode::Review,
             prefix_scope: PrefixScope::Shared("review_full".into()),
         },
         AuditConfig {
-            id: provenance_id.clone(),
+            id: AuditId::new("provenance_authority").unwrap(),
             task: AuditTask::General,
             instructions: "check".into(),
-            task_instructions: String::new(),
+            task_instructions: "TASK_PROVENANCE".into(),
             history: HistoryPolicy::full(),
             world: AuditWorldMode::Review,
             prefix_scope: PrefixScope::Shared("review_full".into()),
         },
         AuditConfig {
-            id: self_ref_id.clone(),
+            id: AuditId::new("interaction_continuity").unwrap(),
             task: AuditTask::General,
             instructions: "check".into(),
-            task_instructions: String::new(),
+            task_instructions: "TASK_INTERACTION".into(),
+            history: HistoryPolicy::full(),
+            world: AuditWorldMode::Review,
+            prefix_scope: PrefixScope::Shared("review_full".into()),
+        },
+        AuditConfig {
+            id: AuditId::new("self_reference").unwrap(),
+            task: AuditTask::General,
+            instructions: "check".into(),
+            task_instructions: "TASK_SELF_REF".into(),
             history: HistoryPolicy::compact(45_000, 5).unwrap(),
             world: AuditWorldMode::None,
             prefix_scope: PrefixScope::Private,
@@ -658,56 +664,28 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
     ];
     let matrix_review = matrix_review.check().unwrap();
 
-    let audit_continuity = audit_request(
-        matrix_review.audit(&continuity_id).unwrap(),
-        AuditInput {
-            context: &story,
-            user_input: "嘉祥：好。",
-            draft: &draft,
-            world_context_text: &review_world,
-            continuity_timing_text: &continuity_timing,
-            attempt_id: "att-1",
-            request_id: "req-3",
-        },
-    )
-    .context
-    .input
-    .text()
-    .into_owned();
-
-    let audit_general_with_world = audit_request(
-        matrix_review.audit(&provenance_id).unwrap(),
-        AuditInput {
-            context: &story,
-            user_input: "嘉祥：好。",
-            draft: &draft,
-            world_context_text: &review_world,
-            continuity_timing_text: &continuity_timing,
-            attempt_id: "att-1",
-            request_id: "req-3",
-        },
-    )
-    .context
-    .input
-    .text()
-    .into_owned();
-
-    let audit_without_world = audit_request(
-        matrix_review.audit(&self_ref_id).unwrap(),
-        AuditInput {
-            context: &story,
-            user_input: "嘉祥：好。",
-            draft: &draft,
-            world_context_text: &review_world,
-            continuity_timing_text: &continuity_timing,
-            attempt_id: "att-1",
-            request_id: "req-3",
-        },
-    )
-    .context
-    .input
-    .text()
-    .into_owned();
+    let audit_input = |id: &str| {
+        audit_request(
+            matrix_review.audit(&AuditId::new(id).unwrap()).unwrap(),
+            AuditInput {
+                context: &story,
+                user_input: "嘉祥：好。",
+                draft: &draft,
+                world_context_text: &review_world,
+                continuity_timing_text: &continuity_timing,
+                attempt_id: "att-1",
+                request_id: "req-3",
+            },
+        )
+        .context
+        .input
+        .text()
+        .into_owned()
+    };
+    let audit_continuity = audit_input("continuity_reality");
+    let audit_provenance = audit_input("provenance_authority");
+    let audit_interaction = audit_input("interaction_continuity");
+    let audit_without_world = audit_input("self_reference");
 
     let rep_view = PlanReview::repetition_view_for(Some(&state), &proposals, turn)
         .expect("populated repetition view");
@@ -768,7 +746,8 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
         ("writer", &writer),
         ("review", &review_world),
         ("audit(continuity)", &audit_continuity),
-        ("audit(general,world=review)", &audit_general_with_world),
+        ("audit(provenance)", &audit_provenance),
+        ("audit(interaction)", &audit_interaction),
         ("audit(world=none)", &audit_without_world),
         ("repetition", &repetition),
         ("options", &options),
@@ -889,7 +868,25 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
 
     // Timing contract is scoped strictly to Continuity audits, never General audits or Writer.
     assert!(audit_continuity.contains("## 本轮计时契约"));
-    assert!(!audit_general_with_world.contains("## 本轮计时契约"));
+    assert!(audit_continuity.contains("TASK_CONTINUITY"));
+    for other_task in ["TASK_PROVENANCE", "TASK_INTERACTION", "TASK_SELF_REF"] {
+        assert!(!audit_continuity.contains(other_task));
+    }
+    for (input, expected_task, other_task) in [
+        (&audit_provenance, "TASK_PROVENANCE", "TASK_INTERACTION"),
+        (&audit_interaction, "TASK_INTERACTION", "TASK_PROVENANCE"),
+    ] {
+        assert!(input.starts_with(review_world.trim_start()));
+        assert!(input.contains("<draft>\n红豆：CANDIDATE_NARRATIVE\n</draft>"));
+        assert!(input.contains(expected_task));
+        assert!(!input.contains(other_task));
+        assert!(!input.contains("TASK_CONTINUITY"));
+        assert!(!input.contains("## 本轮计时契约"));
+        assert!(!input.contains("## 缓存锚点后的对话记录"));
+        assert!(!input.contains("\"narrative\":"));
+    }
+    assert!(audit_without_world.contains("TASK_SELF_REF"));
+    assert!(!audit_without_world.contains("TASK_CONTINUITY"));
     assert!(!audit_without_world.contains("## 本轮计时契约"));
 
     // Review deduplicates BackgroundState.actors (actor name only as map key) and omits empty anchor header.
@@ -951,7 +948,6 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
     assert!(!audit_continuity.contains("\"narrative\":"));
     assert!(!audit_without_world.contains("\"narrative\":"));
     assert!(!audit_continuity.contains("## 缓存锚点后的对话记录"));
-    assert!(!audit_general_with_world.contains("## 缓存锚点后的对话记录"));
 
     // 2. Visibility matrix: (token, expected in [writer, audit(continuity), audit(none), repetition, options]).
     let matrix: &[(&str, [bool; 5])] = &[
@@ -1025,6 +1021,17 @@ fn cross_component_visibility_matrix_enforces_exact_boundaries() {
                 payload.contains(token),
                 should_see,
                 "visibility mismatch for `{token}` in `{view_name}` (expected present={should_see})"
+            );
+        }
+        for (view_name, payload) in [
+            ("audit(provenance)", &audit_provenance),
+            ("audit(interaction)", &audit_interaction),
+        ] {
+            assert_eq!(
+                payload.contains(token),
+                expected[1],
+                "visibility mismatch for `{token}` in `{view_name}` (expected present={})",
+                expected[1]
             );
         }
     }
@@ -1472,7 +1479,7 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
     )
     .unwrap();
     let writer_repair = format!(
-        "{}\n\n## [continuity_provenance]\n\n修复错误前提。\n{}",
+        "{}\n\n## [provenance_authority]\n\n修复错误前提。\n{}",
         review_cfg.prompts.findings_intro,
         writer_rejection_requirements(&new_rejections, &review_cfg.prompts)
     );
@@ -1566,7 +1573,7 @@ fn revision_verification_and_revision_continuity_enforce_rejection_isolation_and
     let continuity_timing =
         render_continuity_timing_input(inputs.timing(), &review_cfg.prompts);
     let verification_reqs = format!(
-        "{}\n\n## [continuity_provenance]\n\n修复错误前提。\n{}",
+        "{}\n\n## [provenance_authority]\n\n修复错误前提。\n{}",
         review_cfg.prompts.findings_intro,
         verification_rejection_requirements(&new_rejections, &review_cfg.prompts)
     );

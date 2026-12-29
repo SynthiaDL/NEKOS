@@ -12,6 +12,11 @@ use std::{
 use nekos::{
     components::{
         planning::{characterization::Candidate, relationship::Group},
+        review::{
+            AuditId,
+            client::AuditTask,
+            config::{AuditWorldMode, HistoryPolicy, PrefixScope},
+        },
         scenes::SceneFile,
     },
     config::files as config_files,
@@ -397,6 +402,33 @@ fn tracked_configs_and_scenes_load_and_validate() {
         checked.drama_designer().is_some(),
         "tracked runtime.toml + planning.toml should enable drama_designer"
     );
+    let review = checked.review();
+    let continuity = review.continuity();
+    assert_eq!(continuity.id.as_str(), "continuity_reality");
+    let provenance = review
+        .audit(&AuditId::new("provenance_authority").unwrap())
+        .expect("shipped provenance review must run independently");
+    let interaction = review
+        .audit(&AuditId::new("interaction_continuity").unwrap())
+        .expect("shipped interaction continuity review must exist");
+    assert_eq!(provenance.task, AuditTask::General);
+    assert_eq!(interaction.task, AuditTask::General);
+    assert_ne!(provenance.task_instructions, continuity.task_instructions);
+    assert_ne!(interaction.task_instructions, continuity.task_instructions);
+    assert_ne!(interaction.task_instructions, provenance.task_instructions);
+    let expected_scope = PrefixScope::Shared("review_full".into());
+    assert_eq!(review.verification.prefix_scope, expected_scope);
+    assert_eq!(review.revision_continuity.prefix_scope, expected_scope);
+    assert_eq!(
+        review.revision_continuity.instructions,
+        review.verification.instructions
+    );
+    for audit in [continuity, provenance, interaction] {
+        assert_eq!(audit.world, AuditWorldMode::Review);
+        assert_eq!(audit.history, HistoryPolicy::full());
+        assert_eq!(audit.prefix_scope, expected_scope);
+        assert_eq!(audit.instructions, review.verification.instructions);
+    }
 
     let mut enabled: toml::Value = toml::from_str(&raw_runtime).unwrap();
     assert!(enabled["adv"]["enabled"].is_bool());

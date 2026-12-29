@@ -99,7 +99,7 @@ async fn explicit_tasks_select_schema_despite_conflicting_lane_labels() {
         .await
         .unwrap();
     assert_eq!(continuity.value.elapsed_minutes, Some(3));
-    context.authority.as_mut().unwrap().lane = "audit:continuity_provenance".into();
+    context.authority.as_mut().unwrap().lane = "audit:continuity_reality".into();
     audit_task(&client, AuditTask::Character, "instructions", &context)
         .await
         .unwrap();
