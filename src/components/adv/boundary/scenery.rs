@@ -11,7 +11,7 @@ mod cache;
 pub use cache::Cache;
 
 pub(super) const EXPANDED: &str = "nekos.adv.scenery";
-pub(super) const VERSION: u32 = 2;
+pub(super) const VERSION: u32 = 3;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -562,8 +562,11 @@ impl Extension {
     pub(super) fn jobs(&self) -> impl Iterator<Item = &Job> {
         self.jobs.values()
     }
-    pub(super) fn has(&self, id: &str) -> bool {
-        self.jobs.contains_key(id)
+    pub(super) fn camera(&self, id: &str) -> Option<&Camera> {
+        self.jobs
+            .get(id)
+            .filter(|job| !job.predicted)
+            .map(|job| job.location.camera.as_ref())
     }
     pub(super) fn url(&self, id: &str) -> Option<&str> {
         self.jobs.get(id).map(|j| j.url.as_str())
@@ -608,7 +611,7 @@ impl Registry {
             })
             .collect::<Vec<_>>()
     }
-    fn camera<'a>(&'a self, catalog: &'a Catalog, id: &str) -> Option<&'a Arc<Camera>> {
+    pub(super) fn camera<'a>(&'a self, catalog: &'a Catalog, id: &str) -> Option<&'a Arc<Camera>> {
         self.places
             .get(id)
             .map(|p| &p.camera)

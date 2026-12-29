@@ -106,7 +106,7 @@ test('受理预览按请求和版本隔离，取消或失败移除预览并保�
 test('先到的历史只跟随本页提交的玩家输入，迟到的受理回包不复活预览',async t=>{
   const f=fixture(t), c=f.client
   await c.sync()
-  const row=(turn:number)=>({turn,input:'早安',body:'你好',time:'09:01',backgrounds:null})
+  const row=(turn:number)=>({turn,input:'早安',body:'你好',time:'09:01',backgrounds:null,transitions:null})
   f.history=()=>Response.json({before:0,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},
     turns:Array.from({length:f.state.session.count},(_,i)=>row(i+1))})
   f.command=async ({id})=>{
@@ -164,7 +164,7 @@ test('同次刷新结算旧稿并切档，阅读器同步看到新档和新游�
   f.state.version='v2'
   f.state.session.id='B'
   f.state.session.count=2
-  const row=(turn:number)=>({turn,time:'09:00',input:'',body:'早安。',backgrounds:null})
+  const row=(turn:number)=>({turn,time:'09:00',input:'',body:'早安。',backgrounds:null,transitions:null})
   const opening=f.history
   f.history=()=>Response.json({before:1,opening:null,openingTime:null,openingBackground:null,turns:[row(2)],assets:{backgrounds:[],portraits:false}})
   await c.sync()

@@ -127,8 +127,8 @@ async fn adv_skips_the_original_draft_when_revising_and_replay_follows_the_fork(
     let id = create(&storage).await;
     let (binding, calls) = camera(
         vec![
-            json!({"changes":[{"page":2,"background":"shop-day"}]}),
-            json!({"changes":[{"page":1,"background":"unlisted"}]}),
+            json!({"changes":[{"page":2,"background":"shop-day","narrative":"travel"}]}),
+            json!({"changes":[{"page":1,"background":"unlisted","narrative":"continuous"}]}),
             json!({"changes":[]}),
         ],
         None,
@@ -175,13 +175,16 @@ async fn adv_skips_the_original_draft_when_revising_and_replay_follows_the_fork(
         track.backgrounds().unwrap(),
         [Some("/adv/living-morning.png"), Some("/adv/shop-day.png")]
     );
+    assert_eq!(json!(track.transitions()), json!([null, "travel"]));
     let attempts = storage.attempts(&id).await.unwrap();
     let stages = storage.stages(&attempts[0].id).await.unwrap();
     let stage = stages.iter().find(|s| s.stage == "adv_selection").unwrap();
     assert_eq!((stage.usage.cached_input_tokens, stage.duration_ms), (5, 7));
     let input: Value = serde_json::from_str(stage.input.as_ref().unwrap()).unwrap();
     assert_eq!(input["pages"], json!(["进店", "终稿"]));
-    assert!(stages.iter().any(|s| s.stage == "adv_decision"));
+    let decision = stages.iter().find(|s| s.stage == "adv_decision").unwrap();
+    let details: Value = serde_json::from_str(&decision.output).unwrap();
+    assert_eq!(details["track"]["transitions"], json!([null, "travel"]));
     assert_eq!(
         runtime
             .run_turn_in(&mut active, "忽略", "first", &|_| {}, None)
@@ -197,27 +200,19 @@ async fn adv_skips_the_original_draft_when_revising_and_replay_follows_the_fork(
         .unwrap()
         .turn;
     let root = runtime.session_snapshot(&id).await.unwrap();
-    assert_eq!(
-        root.adv
-            .get(&second.turn_id)
-            .unwrap()
-            .backgrounds()
-            .unwrap(),
-        [None]
-    );
+    let unlisted = root.adv.get(&second.turn_id).unwrap();
+    assert_eq!(unlisted.backgrounds().unwrap(), [None]);
+    assert_eq!(json!(unlisted.transitions()), json!([null]));
     let fork = sessions::fork_at_validating_planning(&storage, &id, Some(&first.turn_id))
         .await
         .unwrap();
     let branch = runtime.run_turn(&fork.id, "", "branch").await.unwrap();
     let cold = runtime.session_snapshot(&fork.id).await.unwrap();
-    assert_eq!(
-        cold.adv
-            .get(&branch.turn_id)
-            .unwrap()
-            .backgrounds()
-            .unwrap(),
-        [Some("/adv/shop-day.png")]
-    );
+    let inherited = cold.adv.get(&first.turn_id).unwrap();
+    assert_eq!(json!(inherited.transitions()), json!([null, "travel"]));
+    let stayed = cold.adv.get(&branch.turn_id).unwrap();
+    assert_eq!(stayed.backgrounds().unwrap(), [Some("/adv/shop-day.png")]);
+    assert_eq!(json!(stayed.transitions()), json!([null]));
     assert!(cold.adv.get(&second.turn_id).is_none());
     assert_eq!(calls.load(Ordering::SeqCst), 3);
     drop(active);
@@ -229,6 +224,145 @@ async fn adv_skips_the_original_draft_when_revising_and_replay_follows_the_fork(
         "{report:?}"
     );
     assert_eq!(report.legacy_records, 0);
+}
+
+#[tokio::test]
+async fn background_replay_distinguishes_time_skips_from_continuous_light_and_same_image_pages() {
+    let (_dir, storage) = database().await;
+    let id = create(&storage).await;
+    let (binding, calls) = camera(
+        vec![
+            // A missing judgment and a cross-room light change both need correction.
+            json!({"changes":[{"page":1,"background":"living-dawn"}]}),
+            json!({"changes":[{"page":1,"background":"shop-day","narrative":"light"}]}),
+            json!({"changes":[{"page":1,"background":"living-dawn","narrative":"light"}]}),
+            json!({"changes":[{"page":1,"background":"living-morning","narrative":"continuous"}]}),
+            json!({"changes":[
+                {"page":1,"background":"living-morning","narrative":"skip"},
+                {"page":3,"background":"living-morning","narrative":"skip"}
+            ]}),
+        ],
+        None,
+    );
+    let writer = FakeWriter::new(
+        [
+            "[只剩下一点窗光。]",
+            "[我看着天一点点亮了起来。]",
+            "[敲门声把我惊醒了。]\n[已经早上了。]\n[一周后的早晨，我又在这里醒来。]",
+        ]
+        .map(|s| Ok(draft(s)))
+        .into(),
+    );
+    let runtime = fixture_runtime_with_adv(
+        storage.clone(),
+        writer,
+        FakeReviewClient::passing(3),
+        isolated_turn_prompts(),
+        Some(binding),
+    )
+    .unwrap();
+    let light = runtime.run_turn(&id, "关灯。", "light").await.unwrap();
+    let awake = runtime.run_turn(&id, "", "awake").await.unwrap();
+    let fork = sessions::fork_at_validating_planning(&storage, &id, Some(&light.turn_id))
+        .await
+        .unwrap();
+    let asleep = runtime.run_turn(&fork.id, "", "asleep").await.unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 5);
+
+    let root = runtime.session_snapshot(&id).await.unwrap();
+    let branch = runtime.session_snapshot(&fork.id).await.unwrap();
+    for snapshot in [&root, &branch] {
+        let first = snapshot.adv.get(&light.turn_id).unwrap();
+        assert_eq!(
+            first.backgrounds().unwrap(),
+            [Some("/adv/living-dawn.png"); 2]
+        );
+        assert_eq!(json!(first.transitions()), json!(["light", null]));
+        assert!(first.frames().is_none());
+    }
+    let sunrise = root.adv.get(&awake.turn_id).unwrap();
+    let waking = branch.adv.get(&asleep.turn_id).unwrap();
+    assert_eq!(
+        sunrise.backgrounds().unwrap(),
+        [Some("/adv/living-morning.png")]
+    );
+    assert_eq!(
+        waking.backgrounds().unwrap(),
+        [Some("/adv/living-morning.png"); 3]
+    );
+    assert_eq!(json!(sunrise.transitions()), json!(["gradual"]));
+    assert_eq!(json!(waking.transitions()), json!(["skip", null, "skip"]));
+    assert!(branch.adv.get(&awake.turn_id).is_none());
+    assert!(root.adv.get(&asleep.turn_id).is_none());
+}
+
+#[tokio::test]
+async fn committed_transitions_are_rechecked_on_both_background_routes() {
+    for (kind, path) in [
+        ("nekos.adv.backgrounds", "/changes/0"),
+        ("nekos.adv.scenery", "/route/changes/0"),
+    ] {
+        let (dir, storage) = database().await;
+        let id = create(&storage).await;
+        let changes = json!([{"page":1,"background":"living-dawn","narrative":"continuous"}]);
+        let (_fake, binding) = if kind == "nekos.adv.scenery" {
+            let (fake, binding) = images::binding(
+                dir.path(),
+                &fixture_png(),
+                selector(vec![
+                    json!({"changes":changes,"additions":[],"predictions":[]}),
+                ]),
+                &nekos_test_fakes::ControlSpec::default(),
+                images::policy(),
+            );
+            (Some(fake), binding)
+        } else {
+            (None, camera(vec![json!({"changes":changes})], None).0)
+        };
+        let runtime = fixture_runtime_with_adv(
+            storage.clone(),
+            FakeWriter::successful(1),
+            FakeReviewClient::passing(1),
+            isolated_turn_prompts(),
+            Some(binding),
+        )
+        .unwrap();
+        let turn = runtime.run_turn(&id, "", "commit").await.unwrap();
+        let snapshot = runtime.session_snapshot(&id).await.unwrap();
+        let track = snapshot.adv.get(&turn.turn_id).unwrap();
+        assert_eq!(json!(track.transitions()), json!(["gradual"]));
+        let docs = storage
+            .documents_at_turns(std::slice::from_ref(&turn.turn_id), kind)
+            .await
+            .unwrap();
+        let original = docs[&turn.turn_id].payload().as_ref().unwrap();
+        for (value, reason) in [
+            (None, "missing field `narrative`"),
+            (Some("gradual"), "unknown variant"),
+            (Some("door"), "不同地点"),
+        ] {
+            let mut bad = original.clone();
+            let change = bad.pointer_mut(path).unwrap().as_object_mut().unwrap();
+            assert_eq!(change.remove("narrative"), Some(json!("continuous")));
+            if let Some(value) = value {
+                change.insert("narrative".into(), json!(value));
+            }
+            let changed =
+                tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3"))
+                    .unwrap()
+                    .execute(
+                        "UPDATE commit_documents SET payload_json=?1 WHERE turn_id=?2 AND kind=?3",
+                        [bad.to_string().as_str(), &turn.turn_id, kind],
+                    )
+                    .unwrap();
+            assert_eq!(changed, 1);
+            let Err(error) = runtime.session_snapshot(&id).await else {
+                panic!("accepted invalid {kind} transition {value:?}");
+            };
+            assert!(format!("{error:#}").contains(reason), "{kind}: {error:#}");
+        }
+        runtime.shutdown().await;
+    }
 }
 
 #[tokio::test]
@@ -245,7 +379,7 @@ async fn old_turns_remain_neutral_but_failed_selection_repairs_never_advance_the
     let old = off.run_turn(&id, "", "old").await.unwrap();
     let (binding, calls) = camera(
         [999, 888, 777]
-            .map(|p| json!({"changes":[{"page":p,"background":"shop-day"}]}))
+            .map(|p| json!({"changes":[{"page":p,"background":"shop-day","narrative":"continuous"}]}))
             .into(),
         None,
     );
@@ -408,7 +542,8 @@ fn stay() -> Value {
 }
 
 fn visit(id: &str) -> Value {
-    json!({"changes":[{"page":1,"background":id}],"additions":[location(id)],"predictions":[]})
+    json!({"changes":[{"page":1,"background":id,"narrative":"travel"}],
+        "additions":[location(id)],"predictions":[]})
 }
 fn selector(responses: Vec<Value>) -> Camera {
     Camera {
@@ -439,11 +574,11 @@ async fn invalid_forecasts_never_retry_or_replace_the_actual_route() {
     let id = create(&storage).await;
     let replies = [
         json!({
-            "changes":[{"page":1,"background":"shop-day"}],
+            "changes":[{"page":1,"background":"shop-day","narrative":"door"}],
             "additions":[], "predictions":["local-missing"]
         }),
         json!({
-            "changes":[{"page":1,"background":"living-dawn"}],
+            "changes":[{"page":1,"background":"living-dawn","narrative":"travel"}],
             "additions":[{"id":"local-forecast"}], "predictions":["local-forecast"]
         }),
         json!({
@@ -467,10 +602,10 @@ async fn invalid_forecasts_never_retry_or_replace_the_actual_route() {
         Some(binding),
     )
     .unwrap();
-    for (i, (key, expected)) in [
-        ("unknown", "/adv/shop-day.png"),
-        ("incomplete", "/adv/living-dawn.png"),
-        ("malformed", "/adv/living-dawn.png"),
+    for (i, (key, expected, transition)) in [
+        ("unknown", "/adv/shop-day.png", Some("door")),
+        ("incomplete", "/adv/living-dawn.png", Some("travel")),
+        ("malformed", "/adv/living-dawn.png", None),
     ]
     .into_iter()
     .enumerate()
@@ -479,6 +614,7 @@ async fn invalid_forecasts_never_retry_or_replace_the_actual_route() {
         let snapshot = runtime.session_snapshot(&id).await.unwrap();
         let track = snapshot.adv.get(&turn.turn_id).unwrap();
         assert_eq!(track.backgrounds().unwrap(), [Some(expected)]);
+        assert_eq!(json!(track.transitions()), json!([transition]));
         assert_eq!(track.jobs().count(), 0);
         let locations = &track.details()["locations"];
         assert_eq!(locations["predictions"], json!([]));
@@ -524,7 +660,8 @@ async fn committed_prediction_can_preload_on_its_branch_without_arrival_or_repea
     };
     let camera = selector(vec![
         json!({"changes":[],"additions":[location("local-pier")],"predictions":["local-pier"]}),
-        json!({"changes":[{"page":2,"background":"local-pier"}],"additions":[],"predictions":[]}),
+        json!({"changes":[{"page":2,"background":"local-pier","narrative":"travel"}],
+            "additions":[],"predictions":[]}),
         json!({"changes":[],"additions":[],"predictions":["living-dawn"]}),
     ]);
     let (fake, binding) =
@@ -576,19 +713,16 @@ async fn committed_prediction_can_preload_on_its_branch_without_arrival_or_repea
         first_track.backgrounds().unwrap(),
         [Some("/adv/living-morning.png"); 2]
     );
+    assert_eq!(json!(first_track.transitions()), json!([null, null]));
     let second = runtime.run_turn(&id, "出发", "two").await.unwrap();
     let arrived = runtime.session_snapshot(&id).await.unwrap();
     assert!(arrived.adv.arrived(asset));
+    let arrival = arrived.adv.get(&second.turn_id).unwrap();
     assert_eq!(
-        arrived
-            .adv
-            .get(&second.turn_id)
-            .unwrap()
-            .backgrounds()
-            .unwrap()[1]
-            .unwrap(),
+        arrival.backgrounds().unwrap()[1].unwrap(),
         format!("/api/adv/{asset}")
     );
+    assert_eq!(json!(arrival.transitions()), json!([null, "travel"]));
     let fork = sessions::fork_at_validating_planning(&storage, &id, Some(&first.turn_id))
         .await
         .unwrap();
@@ -608,7 +742,8 @@ async fn committed_prediction_can_preload_on_its_branch_without_arrival_or_repea
         dir.path(),
         &fixture_png(),
         selector(vec![
-            json!({"changes":[{"page":1,"background":"local-pier"}],"additions":[],"predictions":[]}),
+            json!({"changes":[{"page":1,"background":"local-pier","narrative":"continuous"}],
+                "additions":[],"predictions":[]}),
         ]),
         &ControlSpec::default(),
         images::policy(),
@@ -628,8 +763,12 @@ async fn committed_prediction_can_preload_on_its_branch_without_arrival_or_repea
         .await
         .unwrap();
     assert_eq!(observer.pending().collect::<Vec<_>>(), [asset]);
-    other.run_turn(&fork.id, "", "arrival").await.unwrap();
+    let turn = other.run_turn(&fork.id, "", "arrival").await.unwrap();
     let other_fork = other.session_snapshot(&fork.id).await.unwrap();
+    assert_eq!(
+        json!(other_fork.adv.get(&turn.turn_id).unwrap().transitions()),
+        json!(["cut"])
+    );
     assert!(
         read_authorized(other.image_access(), &other_fork.adv, asset)
             .await
@@ -748,6 +887,7 @@ async fn committed_prediction_can_preload_on_its_branch_without_arrival_or_repea
     assert!(denied.ready().next().is_none());
     let arrived = disabled.session_snapshot(&id).await.unwrap();
     let replay = arrived.adv.get(&third.turn_id).unwrap();
+    assert_eq!(json!(replay.transitions()), json!([null]));
     assert_eq!(replay.details()["locations"]["predictions"], json!([]));
     assert_eq!(
         replay.backgrounds().unwrap(),
@@ -820,7 +960,7 @@ async fn budget_reserves_demand_and_retries_only_before_submission() {
     policy["budget"] = 3.into();
     policy["forecast_budget"] = 1.into();
     let camera = selector(vec![
-        json!({"changes":[{"page":1,"background":"local-z"}],
+        json!({"changes":[{"page":1,"background":"local-z","narrative":"travel"}],
         "additions":[location("local-a"),location("local-z"),location("local-b")],"predictions":["local-a","local-b"]}),
         visit("local-sea"),
     ]);
@@ -1009,7 +1149,8 @@ async fn concurrent_workers_share_budget_and_queued_arrival_overtakes_forecast()
     let camera = selector(vec![
         json!({"changes":[],"additions":[location("local-a"),location("local-b"),location("local-c")],
                "predictions":["local-a","local-b","local-c"]}),
-        json!({"changes":[{"page":1,"background":"local-c"}],"additions":[location("local-d")],"predictions":["local-d"]}),
+        json!({"changes":[{"page":1,"background":"local-c","narrative":"travel"}],
+            "additions":[location("local-d")],"predictions":["local-d"]}),
         visit("local-z"),
     ]);
     let (fake, binding) = images::binding(dir.path(), &fixture_png(), camera, &spec, policy);

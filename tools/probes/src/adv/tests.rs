@@ -343,7 +343,7 @@ async fn drive_protocol_handles_repairs_no_repair_budget_and_locked_shots_replay
         calls += 1;
         async {
             Ok(ModelOutput {
-                value: json!({"changes": [{"page": 99, "background": "shop-day"}]}),
+                value: json!({"changes": [{"page": 99, "background": "shop-day", "narrative": "continuous"}]}),
                 usage: sample_usage(10, 5),
                 metrics: ModelMetrics::default(),
                 input: None,
@@ -375,7 +375,7 @@ async fn drive_protocol_handles_repairs_no_repair_budget_and_locked_shots_replay
             if current == 0 {
                 assert!(input.get("protocol_correction").is_none());
                 Ok(ModelOutput {
-                    value: json!({"changes": [{"page": 99, "background": "shop-day"}]}),
+                    value: json!({"changes": [{"page": 99, "background": "shop-day", "narrative": "continuous"}]}),
                     usage: sample_usage(100, 20),
                     metrics: ModelMetrics::default(),
                     input: None,
@@ -384,7 +384,7 @@ async fn drive_protocol_handles_repairs_no_repair_budget_and_locked_shots_replay
             } else {
                 assert_eq!(input["protocol_correction"]["scope"], "selection");
                 Ok(ModelOutput {
-                    value: json!({"changes": [{"page": 2, "background": "shop-day"}]}),
+                    value: json!({"changes": [{"page": 2, "background": "shop-day", "narrative": "continuous"}]}),
                     usage: sample_usage(120, 15),
                     metrics: ModelMetrics::default(),
                     input: None,
@@ -399,7 +399,7 @@ async fn drive_protocol_handles_repairs_no_repair_budget_and_locked_shots_replay
     assert_eq!(outcome.total_usage, sample_usage(220, 35));
     assert_eq!(
         outcome.final_value,
-        json!({"changes": [{"page": 2, "background": "shop-day"}]})
+        json!({"changes": [{"page": 2, "background": "shop-day", "narrative": "continuous"}]})
     );
 
     // 3. Direction expression repair preserves locked_shots in final_value so offline replay works.
@@ -483,7 +483,7 @@ async fn drive_protocol_handles_repairs_no_repair_budget_and_locked_shots_replay
         attempts += 1;
         async {
             Ok(ModelOutput {
-                value: json!({"changes": [{"page": 99, "background": "shop-day"}]}),
+                value: json!({"changes": [{"page": 99, "background": "shop-day", "narrative": "continuous"}]}),
                 usage: sample_usage(10, 5),
                 metrics: ModelMetrics::default(),
                 input: None,
@@ -518,8 +518,8 @@ fn build_story_emits_preview_compatible_pages_and_assets_for_builtin_custom_and_
     // page 3 moves to unlisted.
     let sel_value = json!({
         "changes": [
-            {"page": 2, "background": "local-garden"},
-            {"page": 3, "background": "unlisted"}
+            {"page": 2, "background": "local-garden", "narrative": "continuous"},
+            {"page": 3, "background": "unlisted", "narrative": "continuous"}
         ],
         "additions": [{
             "id": "local-garden",
@@ -660,8 +660,12 @@ fn build_story_emits_preview_compatible_pages_and_assets_for_builtin_custom_and_
         undirected_prep.selection_request,
         undirected_binding.repair(),
     );
-    let Decision::Background(undirected_track, _) =
-        undirected_proto.accept(&json!({"changes": []})).unwrap()
+    let Decision::Background(undirected_track, _) = undirected_proto
+        .accept(&json!({"changes": [
+            {"page": 2, "background": "living-dawn", "narrative": "continuous"},
+            {"page": 3, "background": "living-dawn", "narrative": "skip"}
+        ]}))
+        .unwrap()
     else {
         panic!("expected background");
     };
@@ -671,7 +675,11 @@ fn build_story_emits_preview_compatible_pages_and_assets_for_builtin_custom_and_
     let undirected_bundle =
         build_story(&fixture, undirected_session.timeline(), &catalog, None).unwrap();
     assert_eq!(undirected_bundle.story.pages[0].direction, None);
-    let undirected_page = &serde_json::to_value(&undirected_bundle.story).unwrap()["pages"][0];
+    let story = serde_json::to_value(&undirected_bundle.story).unwrap();
+    assert_eq!(story["pages"][1]["transition"], "gradual");
+    assert_eq!(story["pages"][2]["transition"], "skip");
+    let undirected_page = &story["pages"][0];
+    assert_eq!(undirected_page["transition"], Value::Null);
     assert!(undirected_page.get("camera").is_none());
     assert!(undirected_page.get("cue").is_none());
     assert!(undirected_page.get("action").is_none());

@@ -5,6 +5,8 @@ use std::sync::Arc;
 mod direction;
 mod protocol;
 mod scenery;
+#[cfg(test)]
+mod tests;
 use super::{Selection, turn_pages};
 use crate::components::{
     context::StoryContext,
@@ -27,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, num::NonZeroUsize};
 
 const KIND: &str = "nekos.adv.backgrounds";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const UNLISTED: &str = "unlisted";
 
 /// Bounded ADV protocol correction budget and instruction prompt.
@@ -284,6 +286,85 @@ impl<C> Binding<C> {
 struct Change {
     page: usize,
     background: String,
+    #[serde(deserialize_with = "Narrative::from_text")]
+    narrative: Narrative,
+}
+
+// The model describes continuity. Only the host can resolve actual camera
+// relationships, including local variants and first-page changes of room.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Narrative {
+    Continuous,
+    Light,
+    Door,
+    Travel,
+    Skip,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Transition {
+    Gradual,
+    Light,
+    Cut,
+    Door,
+    Travel,
+    Skip,
+}
+
+impl Narrative {
+    // The stored record has the same string-only contract as the model
+    // schema. Serde's enum decoder also accepts externally tagged objects.
+    fn from_text<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        use serde::de::IntoDeserializer;
+        Self::deserialize(String::deserialize(deserializer)?.into_deserializer())
+    }
+
+    fn resolve(
+        self,
+        same_image: bool,
+        from: Option<&catalog::Camera>,
+        to: Option<&catalog::Camera>,
+    ) -> std::result::Result<Option<Transition>, &'static str> {
+        if same_image && self != Self::Skip {
+            return Err("仅明确跳时可重复设置当前背景");
+        }
+        let (Some(from), Some(to)) = (from, to) else {
+            return if self == Self::Continuous {
+                Ok(None)
+            } else {
+                Err("起图或目标为 unlisted 时只能用 continuous")
+            };
+        };
+        Ok(Some(match self {
+            Self::Skip => Transition::Skip,
+            Self::Continuous if from.base == to.base => Transition::Gradual,
+            Self::Continuous => Transition::Cut,
+            Self::Light if from.base == to.base => Transition::Light,
+            Self::Light => return Err("light 要求同机位的不同环境图"),
+            Self::Door | Self::Travel if from.site == to.site => {
+                return Err("door 和 travel 要求不同地点");
+            }
+            Self::Door => Transition::Door,
+            Self::Travel => Transition::Travel,
+        }))
+    }
+}
+
+impl Transition {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Gradual => "渐变",
+            Self::Light => "灯光骤变",
+            Self::Cut => "直切",
+            Self::Door => "过门短淡黑",
+            Self::Travel => "换地点淡黑",
+            Self::Skip => "跳时慢淡黑",
+        }
+    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -319,7 +400,12 @@ pub struct Track<State = Unchecked> {
     #[serde(skip)]
     state: State,
 }
-pub type CheckedTrack = Track<Arc<Catalog>>;
+#[derive(Clone, Debug)]
+pub struct Resolved {
+    assets: Arc<Catalog>,
+    transitions: Vec<Option<Transition>>,
+}
+pub type CheckedTrack = Track<Resolved>;
 
 impl Track {
     fn check(
@@ -330,6 +416,7 @@ impl Track {
         input_count: usize,
         total: usize,
     ) -> std::result::Result<CheckedTrack, &'static str> {
+        let mut transitions = Vec::new();
         if let Data::Selected {
             start,
             input_pages,
@@ -347,31 +434,47 @@ impl Track {
             if let Some(ext) = &mut self.extension {
                 ext.resolve(registry, assets, start, changes)?;
             }
+            // A private start displaced on page one has no job this turn.
+            // Consult the checked ancestor registry only for open-catalog tracks.
+            let mut from = if self.extension.is_some() {
+                registry.camera(assets, start).map(AsRef::as_ref)
+            } else {
+                assets.image(start).map(|image| image.camera.as_ref())
+            };
+            if start != UNLISTED && from.is_none() {
+                return Err("未知起图");
+            }
+            transitions.resize(total, None);
             let mut last = 0;
             let mut current = start.as_str();
             for change in changes {
                 if change.page <= last || change.page > total {
                     return Err("换景页码越界、重复或乱序");
                 }
-                if change.background == current
-                    || (change.background != UNLISTED
-                        && assets.image(&change.background).is_none()
-                        && !self
-                            .extension
-                            .as_ref()
-                            .is_some_and(|e| e.has(&change.background)))
-                {
-                    return Err("未知或重复的目标背景");
+                let to = assets
+                    .image(&change.background)
+                    .map(|image| image.camera.as_ref())
+                    .or_else(|| self.extension.as_ref()?.camera(&change.background));
+                if change.background != UNLISTED && to.is_none() {
+                    return Err("未知目标背景");
                 }
+                transitions[change.page - 1] =
+                    change
+                        .narrative
+                        .resolve(change.background == current, from, to)?;
                 last = change.page;
                 current = &change.background;
+                from = to;
             }
         }
         Ok(Track {
             data: self.data,
             extension: self.extension,
             direction: self.direction,
-            state: assets.clone(),
+            state: Resolved {
+                assets: assets.clone(),
+                transitions,
+            },
         })
     }
 }
@@ -471,6 +574,7 @@ impl CheckedTrack {
     }
     pub fn details(&self) -> serde_json::Value {
         let mut value = self.background_details();
+        value["transitions"] = serde_json::json!(self.transitions());
         if let Some(record) = &self.direction {
             value["direction"] = serde_json::json!(record);
         }
@@ -510,8 +614,15 @@ impl CheckedTrack {
         frames.resize(*pages, current);
         Some(frames)
     }
+    pub fn transitions(&self) -> Option<&[Option<Transition>]> {
+        match self.data {
+            Data::Selected { .. } => Some(&self.state.transitions),
+            Data::Unavailable {} => None,
+        }
+    }
     fn url(&self, id: &str) -> Option<&str> {
         self.state
+            .assets
             .image(id)
             .map(|i| i.url.as_str())
             .or_else(|| self.extension.as_ref()?.url(id))
@@ -538,6 +649,9 @@ impl CheckedTrack {
         for change in changes {
             use std::fmt::Write;
             let _ = write!(summary, "，第 {} 页 → {}", change.page, change.background);
+            if let Some(transition) = self.state.transitions[change.page - 1] {
+                let _ = write!(summary, "（{}）", transition.label());
+            }
         }
         if let Some(extension) = &self.extension {
             extension.summarize(&mut summary);

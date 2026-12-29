@@ -55,10 +55,8 @@ impl Camera {
             title: &'a str,
             condition: &'a str,
             space: &'a str,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            site: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            base: Option<&'a str>,
+            site: &'a str,
+            base: &'a str,
             #[serde(skip_serializing_if = "Option::is_none")]
             view: Option<&'a str>,
         }
@@ -67,8 +65,8 @@ impl Camera {
             title,
             condition,
             space: &self.space,
-            site: discover.then_some(&self.site),
-            base: discover.then_some(&self.base),
+            site: &self.site,
+            base: &self.base,
             view: self.view.as_deref().filter(|_| discover),
         }
     }

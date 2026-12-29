@@ -1,4 +1,4 @@
-import {choreography} from '../src/cli/repl/web/frontend/adv/motion.ts'
+import {choreography, pageTiming} from '../src/cli/repl/web/frontend/adv/motion.ts'
 import type {Move, PoseState} from '../src/cli/repl/web/frontend/adv/staging.ts'
 import { idleBottom, installPortraits, maxAnchorY } from '../src/cli/repl/web/frontend/adv/portraits.ts'
 import manifestFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
@@ -129,6 +129,7 @@ function fakeStage(t: TestContext) {
   }
   const art = {
     children: [] as FakeImage[],
+    style: { setProperty(name: string, value: string) { Reflect.set(this, name, value) } },
     replaceChildren(fragment: {nodes: FakeImage[]}) { this.children = fragment.nodes }
   }
   const globals = {
@@ -318,6 +319,198 @@ test('预载命中和同图翻页复用节点，慢图不会覆盖已切换的�
   assert.equal(art.children.length, 1)
   assert.ok(art.children[0].hidden)
   assert.equal(art.children[0].src, b.background)
+})
+
+test('入暮和开关灯只叠化背景，走近与转头中两层同取景，直切不拖慢微跳', async t => {
+  const {art, element, preload} = fakeStage(t)
+  const room = {...staged(undefined, {maple:50}, 'cut', []), background:'/room.png'}
+  const light = {...staged(room, {maple:50}, 'hold', [move('toward','玩家','maple')], {playerNear:'maple'}),
+    background:'/lamps-off.png', transition:'light' as const}
+  const dusk = {...staged(light, {maple:50}, 'hold', [move('turn','玩家','maple','left')], {facing:'maple', pan:8}),
+    background:'/rain.png', transition:'gradual' as const}
+  const changes = (from:Page, to:Page) => renderStage(element,from,to,preload)
+  changes(room,room)(1)
+  const [morning, actor] = art.children
+  await morning.load()
+  const dim = changes(room,light)
+  dim(0)
+  const night = art.children[1]
+  await night.load()
+  dim(100/960)
+  assert.equal(night.style.opacity,'0.5')
+  assert.equal(morning.style.opacity,'1')
+  assert.equal(morning.style.transform,night.style.transform)
+  assert.equal(morning.style.transformOrigin,night.style.transformOrigin)
+  assert.equal(actor.style.opacity,'1')
+  dim(200/960)
+  assert.deepEqual(art.children,[night,actor])
+  dim(1)
+  const rain = changes(light,dusk)
+  rain(0)
+  const exterior = art.children[1]
+  await exterior.load()
+  rain(.25)
+  assert.equal(night.style.transform,exterior.style.transform)
+  assert.equal(night.style.transformOrigin,exterior.style.transformOrigin)
+  assert.equal(night.dataset.camera,exterior.dataset.camera)
+  rain(.5)
+  assert.equal(exterior.style.opacity,'0.5')
+  assert.equal(night.style.opacity,'1')
+  assert.equal(actor.style.opacity,'1')
+  rain(1)
+  assert.deepEqual(art.children,[exterior,actor])
+  // A replay on the already visible destination uses the actual previous shot.
+  const replay = changes(light,dusk)
+  replay(.5)
+  assert.deepEqual(art.children,[night,exterior,actor])
+  replay(1)
+  const cut = changes(dusk, {...dusk, staging:{...dusk.staging!,moves:[],start:dusk.staging!.state},
+    background:light.background, transition:'cut', motion:'step', action:'lift'})
+  cut(0)
+  assert.deepEqual(art.children,[night,actor])
+  assert.equal(night.style.opacity,'1')
+  const y = () => Number.parseFloat(actor.style.translate.split(' ').at(-1)!)
+  const before = y()
+  cut(.5)
+  assert.ok(Math.abs(before - y() - layoutFixture.motion.liftCqh) < 1e-6)
+  cut(1)
+  assert.equal(y(),before)
+})
+
+test('常规淡黑在黑点换掉背景和人物，旧分镜与同图跳时复用舞台，打断不残留遮罩', async t => {
+  const {art, element, preload} = fakeStage(t)
+  const black = () => Number(Reflect.get(art.style,'--adv-blackout'))
+  const first: Page = {...page('first',[actor('vanilla',50)]),camera:'normal',cue:'cut'}
+  const room: Page = {...page('room',[actor('maple',50)]),camera:'near',cue:'cut',
+    background:'/room.png',transition:'travel'}
+  renderStage(element,first,first,preload)(1)
+  const [home, leaving] = art.children
+  await home.load()
+  const travel = renderStage(element,first,room,preload)
+  travel(0)
+  const [,bedroom,,arriving] = art.children
+  await bedroom.load()
+  travel(245/1200)
+  assert.equal(black(),.5)
+  assert.equal(home.style.opacity,'1')
+  assert.equal(bedroom.style.opacity,'0')
+  assert.equal(leaving.style.opacity,'1')
+  assert.equal(arriving.style.opacity,'0')
+  travel(490/1200)
+  assert.equal(black(),1)
+  assert.deepEqual(art.children,[bedroom,arriving])
+  assert.equal(bedroom.style.opacity,'1')
+  assert.equal(arriving.style.opacity,'1')
+  travel(885/1200)
+  assert.equal(black(),.5)
+  travel(1)
+  assert.equal(black(),0)
+  const nextDay: Page = {...room,id:'next-day',transition:'skip'}
+  renderStage(element,room,nextDay,preload)(.45)
+  assert.deepEqual(art.children,[bedroom,arriving])
+  assert.equal(bedroom.style.opacity,'1')
+  assert.equal(black(),1)
+  renderStage(element,nextDay,{...nextDay,transition:null},preload)(1)
+  assert.equal(black(),0)
+  assert.deepEqual(art.children,[bedroom,arriving])
+})
+
+test('同行过门保留人物与倾身，亮起后才启动一次待机模型微跳，补完直接归位', async t => {
+  const {art, element, preload} = fakeStage(t)
+  const poses: number[] = []
+  const jumps: string[] = []
+  const animation: IdleStage = {
+    ...noLift,
+    actor(_id,img){return img}, canPresent:()=>true,
+    pose(_id,pose){poses.push(pose?.body_UD ?? 0)},
+    startLift(id){jumps.push(id);return true},
+    expression(){}, mouth:()=>false, silence(){}, prepare(){}, sync(){}, prune(){}, wake(){}, destroy(){}
+  }
+  const shop = staged(undefined,{maple:61},'cut',[move('lean_hold','maple','物件')],{leaning:[{id:'maple',dir:-1}]})
+  const kitchen:Page = {...staged(shop,{maple:61},'hold',[]),background:'/kitchen.png',transition:'door',
+    action:'lift',motion:'step'}
+  renderStage(element,shop,shop,preload,animation)(1)
+  const [old,actor] = art.children
+  await old.load()
+  const walk = renderStage(element,shop,kitchen,preload,animation)
+  walk(0)
+  const kitchenImage = art.children[1]
+  await kitchenImage.load()
+  walk(320/1120)
+  assert.equal(Reflect.get(art.style,'--adv-blackout'),'1')
+  assert.deepEqual(art.children,[kitchenImage,actor])
+  walk(719/1120)
+  assert.deepEqual(jumps,[])
+  walk(721/1120)
+  walk(.9)
+  walk(1)
+  assert.deepEqual(jumps,['maple'])
+  assert.ok(poses.every(v=>v===24))
+  assert.equal(actor.style.opacity,'1')
+  renderStage(element,shop,kitchen,preload,animation)(1)
+  assert.deepEqual(jumps,['maple'])
+  assert.deepEqual(art.children,[kitchenImage,actor])
+})
+
+test('过门遇到迟图或解码失败时守住黑点，旧景不会在亮起时闪回', async t => {
+  const {art, element, preload} = fakeStage(t)
+  const a = page('a',[])
+  const b: Page = {...page('b',[]),background:'/b.png',transition:'door'}
+  renderStage(element,a,a,preload)(1)
+  const home = art.children[0]
+  await home.load()
+  const door = renderStage(element,a,b,preload)
+  door(0)
+  const failed = art.children[1]
+  await failed.fail()
+  door(319/720)
+  assert.deepEqual(art.children,[home,failed])
+  door(320/720)
+  assert.deepEqual(art.children,[failed])
+  door(1)
+  const retry = renderStage(element,a,b,preload)
+  retry(.1)
+  assert.equal(art.children[0],home)
+  const late = art.children[1]
+  assert.notEqual(late,failed)
+  retry(.8)
+  assert.deepEqual(art.children,[late])
+  retry(1)
+  await late.load()
+  assert.equal(late.style.opacity,'1')
+  assert.equal(Reflect.get(art.style,'--adv-blackout'),'0')
+})
+
+test('叠化涉及私图先撤旧图，从底色显现，同图续页复用，迟到结果不能覆盖返回页', async t => {
+  const {art, element, preload} = fakeStage(t)
+  const a = page('a',[])
+  const b: Page = {...page('b',[]),background:'/api/adv/0193210b-abcd-7001-8000-000000000001',transition:'gradual'}
+  const c: Page = {...b,id:'c',background:'/api/adv/0193210b-abcd-7001-8000-000000000002',transition:'light'}
+  renderStage(element,a,a,preload)(1)
+  const home = art.children[0]
+  await home.load()
+  const dawn = renderStage(element,a,b,preload)
+  dawn(0)
+  const first = art.children[0]
+  assert.equal(art.children.length,1)
+  assert.notEqual(first,home)
+  await first.load()
+  dawn(.5)
+  assert.equal(first.style.opacity,'0.5')
+  dawn(1)
+  renderStage(element,b,{...b,id:'b2',transition:null},preload)(1)
+  assert.deepEqual(art.children,[first])
+  renderStage(element,b,c,preload)(.5)
+  const late = art.children[0]
+  assert.deepEqual(art.children,[late])
+  assert.notEqual(late,first)
+  const back = renderStage(element,c,{...a,transition:'gradual'},preload)
+  back(.5)
+  await late.load()
+  assert.deepEqual(art.children,[home])
+  assert.equal(home.style.opacity,'0.5')
+  back(1)
+  assert.equal(home.style.opacity,'1')
 })
 
 test('跨过同景对白只预载下一张背景，沿用在途解码，换景后回看无需再加载', async t => {
@@ -2455,4 +2648,317 @@ test('staging 校验拒绝同页冲突、重叠 swap、非法 enter_toward、坏
       staging:{before:['maple'],start:{...basePose(),leaning:badLeaning},state:{...basePose(),leaning:badLeaning},lens:1,moves:[]}}
     assert.throws(()=>readStory({title:'坏倾身',pages:[raw]},base),TypeError)
   }
+})
+
+test('长换光不伸长微跳、转头、走近，直切背景保留人物切组', () => {
+  const cast = {maple: 31, cinnamon: 69}
+  const first = staged(undefined, cast, 'cut', [])
+  const next = staged(first, cast, 'hold', [
+    move('turn', '玩家', 'maple', 'left'), move('toward', 'maple', '玩家')
+  ], {pan: 8, facing: 'maple', nearPlayer: ['maple']})
+  const lift = {...next, motion: 'step', action: 'lift'} as const
+  const original = pageTiming(first, lift)
+  const change = pageTiming(first, {...lift, background: base + 'rain.png', transition: 'gradual'})
+  assert.equal(original.duration, 960)
+  assert.equal(change.duration, 1600)
+  for (const ms of [0, 200, 400, 620, 960]) {
+    const a = original.sample(ms / original.duration)
+    const b = change.sample(ms / change.duration)
+    assert.equal(a.liftProgress, b.liftProgress)
+    assert.deepEqual(original.plan!.sample('maple', a.ms), change.plan!.sample('maple', b.ms))
+  }
+  assert.equal(change.sample(.5).blend, .5)
+  assert.equal(change.sample(.75).ms, 960)
+  const other = staged(first, {maple: 31, vanilla: 69}, 'cut', [])
+  const cut = pageTiming(first, {...other, background: base + 'reverse.png', transition: 'cut'})
+  assert.equal(cut.duration, 3000)
+  assert.equal(cut.sample(0).blend, 1)
+})
+
+test('整幕暗下时落到新构图，离场先于淡黑，入场和身体动作留到亮起后', () => {
+  const first = staged(undefined, {maple: 31, cinnamon: 69}, 'cut', [])
+  const next = staged(first, {maple: 41, vanilla: 59}, 'cut', [])
+  const travel = pageTiming(first, {...next, background: base + 'home.png', transition: 'travel'})
+  assert.equal(travel.duration, 1200)
+  for (const ms of [0, 489, 490, 570, 1200]) {
+    const arrived = ms >= 490
+    const frame = travel.sample(ms / travel.duration)
+    assert.equal(frame.target, arrived)
+    assert.equal(travel.plan!.sample('maple', ms).x, arrived ? 41 : 31)
+    assert.equal(travel.plan!.sample('maple', ms).opacity, 1)
+    assert.equal(travel.plan!.sample('cinnamon', ms).opacity, Number(!arrived))
+    assert.equal(travel.plan!.sample('vanilla', ms).opacity, Number(arrived))
+  }
+  const out = staged(first, {maple: 31}, 'exit', [move('exit', 'cinnamon')])
+  const lead = choreography(first, out)!.duration
+  const moves = staged(first, {maple: 31, vanilla: 69}, 'exchange', [
+    move('exit', 'cinnamon'), move('enter', 'vanilla'), move('bow', 'maple')
+  ])
+  const door = pageTiming(first, {...moves, background: base + 'kitchen.png', transition: 'door'})
+  assert.equal(door.sample(lead / door.duration).black, 0)
+  assert.equal(door.plan!.sample('cinnamon', lead).path, 1)
+  assert.equal(door.sample((lead + 320) / door.duration).black, 1)
+  assert.equal(door.plan!.sample('vanilla', lead + 720).path, 1)
+  assert(door.plan!.sample('vanilla', lead + 900).path < 1)
+  assert(door.plan!.sample('maple', door.duration - 700).pitch > 0)
+  assert.equal(door.plan!.sample('maple', door.duration).pitch, 0)
+  const wider = staged(first, {cinnamon: 31, maple: 69, vanilla: 88}, 'cut',
+    [move('swap', 'maple', 'cinnamon')], {}, 3)
+  const swap = pageTiming(first, {...wider, background: base + 'hall.png', transition: 'travel'})
+  assert.equal(swap.plan!.sample('maple', 1200).x, 31)
+  const crossing = swap.plan!.sample('maple', 1750)
+  assert(crossing.x > 31 && crossing.x < 69)
+  assert.equal(swap.plan!.sample('maple', swap.duration).x, 69)
+})
+
+test('跳时的瞬显、姓名、表情和口型从亮起才开始，暂停冻结，微跳等到亮起结束', t => {
+  const [night, day] = speechPages()
+  const target = {...day, transition: 'skip', background: base + 'room.png'} as const
+  const s = speechReader(t, [{...night, background: target.background}, target])
+  const {reader, state, words, faces, samples, step} = s
+  const line: boolean[] = []
+  const lifts: string[] = []
+  s.surface.onLineVisible = visible => line.push(visible)
+  s.animation.startLift = id => { lifts.push(id); return false }
+  reader.start(0, undefined, true)
+  faces.length = 0
+  reader.advance()
+  for (const ms of [400, 450, 209]) {
+    step(ms)
+    const before = reader.bookmark().elapsed
+    state.paused = true
+    reader.wake()
+    step(5000)
+    state.paused = false
+    reader.wake()
+    assert.equal(reader.bookmark().elapsed, before)
+    assert.equal(words.firstChild.text, '')
+    assert.deepEqual(line, [true, false])
+    assert.deepEqual(faces, [])
+    assert.deepEqual(samples, [])
+  }
+  step(1)
+  assert.equal(words.firstChild.text, pageText(target))
+  assert.deepEqual(line, [true, false, true])
+  assert.equal(faces.length, 2)
+  step(150)
+  assert.deepEqual(samples, [['chocola', mouthAt(plan(spokenLine).spans, 150)]])
+  state.paused = true
+  reader.wake()
+  step(7000)
+  state.paused = false
+  reader.wake()
+  step(789)
+  assert.deepEqual(lifts, [])
+  step(1)
+  assert.deepEqual(lifts, ['vanilla'])
+  step(400)
+  assert(reader.bookmark().complete)
+  reader.destroy()
+})
+
+test('淡出、全黑、淡入可分别补完，历史定位与减少动态效果均落到同一终态', t => {
+  const a = page('night', [])
+  const b = {...page('morning', []), speaker: null, transition: 'skip'} as const
+  const {reader, words, step, state, element} = speechReader(t, [a, b])
+  const mask = () => Reflect.get(element.style, '--adv-blackout')
+  reader.start(0)
+  reader.advance()
+  for (const at of [370, 900, 1530]) {
+    step(at)
+    assert(Number(mask()) > 0)
+    assert(!reader.bookmark().complete)
+    reader.advance()
+    assert(reader.bookmark().complete)
+    assert.equal(mask(), '0')
+    assert.equal(words.firstChild.text, b.text)
+    reader.replay()
+  }
+  step(590)
+  state.reduced = true
+  reader.wake()
+  assert.equal(mask(), '0')
+  assert(reader.bookmark().complete)
+  state.reduced = false
+  reader.replay()
+  step(440)
+  reader.back()
+  reader.goTo(1)
+  assert(reader.bookmark().complete)
+  assert.equal(mask(), '0')
+  reader.destroy()
+})
+
+test('跳时不累计暗场中的打字时间，未亮起就回看也不触发表情', t => {
+  const night = {...page('night', []), background: base + 'night.png'}
+  const day = {...reactionPage('甲乙', '甲', '乙'), transition: 'skip'} as const
+  const {reader, words, step, surface, faces} = speechReader(t, [night, day])
+  surface.speed = () => 'normal'
+  reader.start(0, undefined, true)
+  reader.advance()
+  step(900)
+  reader.back()
+  assert.equal(faces.length, 0)
+  reader.advance()
+  step(1060 + 46)
+  assert.equal(words.firstChild.text, '')
+  step(1)
+  assert.equal(words.firstChild.text, '甲')
+  assert(!faces.some(([, target]) => target === 'sad'))
+  reader.destroy()
+})
+
+test('过门和回房保留旁白，回复页有转场时不提前补完，自动等到画面和阅读结束', t => {
+  const first = page('night', [])
+  for (const transition of ['door', 'travel'] as const) {
+    const timing = pageTiming(first, {...page('next', []), speaker: null, transition})
+    assert.equal(timing.lineStart, 0)
+    assert(timing.reactionStart > 0)
+  }
+  const {reader, words, step, surface} = speechReader(t, [first])
+  surface.speed = () => 'normal'
+  reader.start(0, undefined, true)
+  reader.append([
+    {...page('input', []), origin: 'input', speaker: null, text: '[推门]', background: 'hall.png', transition: 'door'},
+    {...page('next', []), speaker: null, text: '到了。', background: 'hall.png'}
+  ], 'reply')
+  reader.setAuto(true)
+  assert.equal(words.firstChild.text, '推门')
+  step(719)
+  assert(!reader.bookmark().complete)
+  step(1)
+  assert(reader.bookmark().complete)
+  step(1400 + 2 * 72 - 1)
+  assert.equal(reader.current(), 'input')
+  step(1)
+  assert.equal(reader.current(), 'next')
+  reader.destroy()
+})
+
+test('缺上一镜、重挂载、跟读跳页或跳到新回合时不在空画面重演旧镜', t => {
+  const from = {...page('old', [actor('maple', 50)]), background: 'old.png'}
+  const target = {...page('arrival', []), background: 'home.png', transition: 'travel'} as const
+  const {reader, step, element} = speechReader(t, [from, target])
+  const still = () => {
+    assert(reader.bookmark().complete)
+    assert.equal(Reflect.get(element.style, '--adv-blackout'), '0')
+    assert(!Array.from(element.children).some(el => (el as HTMLElement).dataset.actor))
+  }
+  reader.start(1)
+  still()
+  reader.goTo(0)
+  reader.advance()
+  step(240)
+  const mark = reader.bookmark()
+  assert(!mark.complete)
+  reader.start(1, mark)
+  still()
+  reader.goTo(0)
+  reader.append([{...target, id: 'other', turn: 2, background: 'street.png'}])
+  still()
+  reader.goTo(0)
+  reader.append([{...target, id: 'latest', turn: 3, background: 'street.png'}], 'retain')
+  reader.latest()
+  still()
+  reader.destroy()
+})
+
+test('跳页落地后点重播仍按上一页重演转场与分镜，首张缺前页不虚构转场', async t => {
+  const from = {...staged(undefined, {maple: 50}, 'cut', []), id: 'old', background: base + 'old.png', camera: 'normal' as const}
+  const target: Page = {
+    ...staged(from, {maple: 50, vanilla: 69}, 'enter', [move('enter', 'vanilla')]),
+    id: 'arrival', background: base + 'home.png', camera: 'near', transition: 'travel'
+  }
+  const after: Page = {...staged(target, {maple: 50, vanilla: 69}, 'hold', []), id: 'after', background: base + 'street.png'}
+  const {reader, step, element} = speechReader(t, [from, target, after])
+  const mask = () => Number(Reflect.get(element.style, '--adv-blackout'))
+  const loadVisible = async () => {
+    for (const child of Array.from(element.children) as unknown as {load?: () => Promise<void>}[]) {
+      await child.load?.()
+    }
+  }
+  reader.start(2)
+  await loadVisible()
+  reader.goTo(1)
+  await loadVisible()
+  assert(reader.bookmark().complete)
+  assert.equal(mask(), 0)
+  // Explicit replay after a jump replays both the public background transition
+  // and the page's staging choreography.
+  reader.replay()
+  assert(!reader.bookmark().complete)
+  const bgs = Array.from(element.children).filter(el => el.classList.contains('adv-bg')) as HTMLElement[]
+  assert.equal(bgs.length, 2)
+  assert.equal(bgs[0].dataset.source, from.background)
+  assert.equal(bgs[0].dataset.camera, 'normal')
+  assert.equal(bgs[1].dataset.source, target.background)
+  step(490)
+  assert.equal(mask(), 1)
+  step(710)
+  assert.equal(mask(), 0)
+  assert(!reader.bookmark().complete)
+  const actorEl = Array.from(element.children).find(el => (el as HTMLElement).dataset.actor === 'vanilla') as HTMLElement
+  assert.notEqual(actorEl.style.translate, '')
+  reader.advance()
+  assert(reader.bookmark().complete)
+  reader.destroy()
+
+  // Replaying from a private preceding page never resurrects the private background.
+  const priv = {...from, id: 'priv', background: '/api/adv/0193210b-abcd-7001-8000-000000000001'}
+  const pubTarget: Page = {...target, id: 'pub-arrival'}
+  const s2 = speechReader(t, [priv, pubTarget])
+  s2.reader.start(1)
+  for (const child of Array.from(s2.element.children) as unknown as {load?: () => Promise<void>}[]) {
+    await child.load?.()
+  }
+  s2.reader.replay()
+  const pubBgs = Array.from(s2.element.children).filter(el => el.classList.contains('adv-bg')) as HTMLElement[]
+  assert.equal(pubBgs.length, 1)
+  assert.equal(pubBgs[0].dataset.source, pubTarget.background)
+  s2.reader.destroy()
+
+  // Replaying the first page in the window (no previous page) never invents a transition.
+  const s3 = speechReader(t, [{...page('head', []), background: base + 'home.png', transition: 'travel'}])
+  s3.reader.start(0)
+  s3.reader.replay()
+  assert(s3.reader.bookmark().complete)
+  assert.equal(Reflect.get(s3.element.style, '--adv-blackout'), '0')
+  s3.reader.destroy()
+})
+
+test('淡黑前半段重播保持旧图镜头，旧分镜叠加长渐变时离场只清理一次', async t => {
+  const {art, element, preload} = fakeStage(t)
+  const a: Page = {...page('a', [actor('vanilla', 50)]), background: '/a.png', camera: 'normal'}
+  const b: Page = {...page('b', [actor('maple', 50)]), background: '/b.png', camera: 'near', cue: 'exit', motion: 'step', transition: 'travel'}
+  renderStage(element, a, a, preload)(1)
+  const imgA = art.children[0]
+  await imgA.load()
+  const travel = renderStage(element, a, b, preload)
+  travel(0)
+  const imgB = art.children[1]
+  await imgB.load()
+  travel(100 / 1600)
+  assert.equal(imgB.style.opacity, '0')
+  // Clearing lastPublic verifies displayed was captured before take mutated bg opacity.
+  preload.lastPublic = undefined
+  const midReplay = renderStage(element, a, b, preload)
+  midReplay(0)
+  assert.equal(art.children[0], imgA)
+  assert.equal(imgA.dataset.camera, 'normal')
+  assert.equal(art.children[1], imgB)
+
+  let prunes = 0
+  const animation: IdleStage = {
+    ...noLift,
+    actor(_id, img) { return img }, canPresent: () => true, pose() {},
+    expression() {}, mouth: () => false, silence() {}, prepare() {}, sync() {},
+    prune() { prunes++ }, wake() {}, destroy() {}
+  }
+  const gradualExit: Page = {...page('c', []), background: '/c.png', camera: 'empty', cue: 'exit', motion: 'step', transition: 'gradual'}
+  renderStage(element, a, a, preload, animation)(1)
+  const paint = renderStage(element, a, gradualExit, preload, animation)
+  paint(400 / 1600)
+  paint(800 / 1600)
+  paint(1)
+  assert.equal(prunes, 1)
 })

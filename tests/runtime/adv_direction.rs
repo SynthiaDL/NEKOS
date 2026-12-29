@@ -176,7 +176,7 @@ async fn adv_context_limits_abort_without_retry_and_keep_one_receipt_and_input()
                 // Even an independently invalid response must be recorded, but
                 // there is no point in repairing it once its sibling failed.
                 let scene = if provider_rejection {
-                    json!({"changes":[{"page":999,"background":"shop-day"}]})
+                    json!({"changes":[{"page":999,"background":"shop-day","narrative":"door"}]})
                 } else {
                     json!({"changes":[]})
                 };
@@ -612,8 +612,8 @@ async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_fac
         dir.path(),
         vec![
             json!({"changes":[]}),
-            json!({"changes":[{"page":1,"background":"living-dawn"}]}),
-            json!({"changes":[{"page":1,"background":"shop-day"}]}),
+            json!({"changes":[{"page":1,"background":"living-dawn","narrative":"continuous"}]}),
+            json!({"changes":[{"page":1,"background":"shop-day","narrative":"door"}]}),
             json!({"changes":[]}),
         ],
         vec![
@@ -669,6 +669,7 @@ async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_fac
     let snapshot = runtime.session_snapshot(&id).await.unwrap();
     let track = snapshot.adv.get(&corrected.turn_id).unwrap();
     assert_eq!(track.backgrounds().unwrap(), [Some("/adv/living-dawn.png")]);
+    assert_eq!(json!(track.transitions()), json!(["gradual"]));
     let frames = json!(track.frames());
     assert_eq!(frames[0]["camera"], "normal");
     assert_eq!(
@@ -677,6 +678,7 @@ async fn expression_repairs_lock_the_camera_and_only_viewpoint_changes_reset_fac
     );
     let moved = snapshot.adv.get(&moved.turn_id).unwrap();
     assert_eq!(moved.backgrounds().unwrap(), [Some("/adv/shop-day.png")]);
+    assert_eq!(json!(moved.transitions()), json!(["door"]));
     let frames = json!(moved.frames());
     assert_eq!(frames[0]["camera"], "normal");
     assert_eq!(frames[0]["action"], "lift");
@@ -745,9 +747,10 @@ async fn protocol_corrections_only_repeat_invalid_branches_and_bill_each_call_on
         let id = create(&db).await;
         let mut scenes = vec![];
         if background {
-            scenes.push(json!({"changes":[{"page":33,"background":"shop-day"}]}));
+            scenes
+                .push(json!({"changes":[{"page":33,"background":"shop-day","narrative":"door"}]}));
         }
-        scenes.push(json!({"changes":[{"page":1,"background":"shop-day"}]}));
+        scenes.push(json!({"changes":[{"page":1,"background":"shop-day","narrative":"door"}]}));
         let mut directions = vec![];
         if direction {
             directions.push(

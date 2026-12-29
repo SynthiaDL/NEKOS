@@ -960,8 +960,8 @@ fn adv_probe_results_offline_multiturn_replay_jobs_story_and_drift_rejection() {
         &builtin_src,
         false,
         false,
-        json!({"changes": [{"page": 2, "background": "living-dawn"}]}),
-        json!({"changes": [{"page": 2, "background": "shop-day"}]}),
+        json!({"changes": [{"page": 2, "background": "living-dawn", "narrative": "continuous"}]}),
+        json!({"changes": [{"page": 2, "background": "shop-day", "narrative": "travel"}]}),
         None,
         None,
     );
@@ -988,6 +988,8 @@ fn adv_probe_results_offline_multiturn_replay_jobs_story_and_drift_rejection() {
     assert_eq!(summary[0]["turn"], 1);
     assert_eq!(summary[1]["turn"], 2);
     assert_eq!(summary[1]["track"]["start"], "living-dawn");
+    assert_eq!(summary[0]["track"]["transitions"][1], "gradual");
+    assert_eq!(summary[1]["track"]["transitions"][1], "travel");
 
     // 2. Open-catalog scenery + portrait direction + expressions + --emit-story (passing run root).
     let full_run_root = dir.path().join("src-full");
@@ -996,7 +998,7 @@ fn adv_probe_results_offline_multiturn_replay_jobs_story_and_drift_rejection() {
         true,
         true,
         json!({
-            "changes": [{"page": 2, "background": "local-porch"}],
+            "changes": [{"page": 2, "background": "local-porch", "narrative": "continuous"}],
             "additions": [
                 {
                     "id": "local-porch",
@@ -1018,7 +1020,7 @@ fn adv_probe_results_offline_multiturn_replay_jobs_story_and_drift_rejection() {
             "predictions": ["local-street"]
         }),
         json!({
-            "changes": [{"page": 2, "background": "shop-day"}],
+            "changes": [{"page": 2, "background": "shop-day", "narrative": "continuous"}],
             "additions": [],
             "predictions": []
         }),
@@ -1088,6 +1090,8 @@ fn adv_probe_results_offline_multiturn_replay_jobs_story_and_drift_rejection() {
     assert_eq!(pages.len(), 6);
     assert_eq!(pages[0]["background"], "./assets/living-morning.png");
     assert_eq!(pages[1]["background"], Value::Null); // ungenerated custom local-porch
+    assert_eq!(pages[1]["transition"], Value::Null);
+    assert_eq!(pages[4]["transition"], Value::Null); // no source image in this export
     assert_eq!(pages[4]["background"], "./assets/shop-day.png");
     assert_eq!(pages[2]["actors"][0]["src"], "./assets/actor-chocola.png");
     assert_eq!(
@@ -1138,7 +1142,7 @@ fn adv_probe_results_offline_multiturn_replay_jobs_story_and_drift_rejection() {
     std::fs::write(
         bad_bg_dir.join("1.selection.output.json"),
         serde_json::to_vec(
-            &json!({"value": {"changes": [{"page": 2, "background": "nonexistent-bg"}]}}),
+            &json!({"value": {"changes": [{"page": 2, "background": "nonexistent-bg", "narrative": "continuous"}]}}),
         )
         .unwrap(),
     )

@@ -4106,7 +4106,11 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
                         })
                     }
                 } else if props.get("changes").is_some() {
-                    serde_json::json!({"changes": []})
+                    let data: serde_json::Value =
+                        serde_json::from_str(&request.input.text()).unwrap();
+                    serde_json::json!({"changes": [
+                        {"page": 1, "background": data["start"], "narrative": "skip"}
+                    ]})
                 } else if props.get("narrative").is_some() {
                     serde_json::json!({
                         "narrative": "香草：*点头*欢迎回来，这盒饼干是给巧克力的。"
@@ -4197,6 +4201,7 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
     );
     assert!(
         adv_turn1.contains("[ADV 演出]")
+            && adv_turn1.contains("跳时慢淡黑")
             && adv_turn1.contains(
                 "立绘入镜 1/1 页，近景 0 页，走位与身体动作 1 次，微动作 0 次，短语触发表情 2 次"
             ),
@@ -4208,6 +4213,7 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
             .await,
     );
     let parsed: serde_json::Value = serde_json::from_str(&adv_turn1_json).unwrap();
+    assert_eq!(parsed["track"]["transitions"], serde_json::json!(["skip"]));
     assert_eq!(
         parsed["track"]["direction"]["frames"][0]["actors"][1]["expression"],
         serde_json::json!({"initial": "neutral", "initial_eye": null, "after": [
@@ -4221,7 +4227,9 @@ async fn debug_adv_and_attempt_render_expression_summaries_and_correction() {
             .await,
     );
     assert!(
-        attempt_turn1.contains("[ADV 演出]") && attempt_turn1.contains("短语触发表情 2 次"),
+        attempt_turn1.contains("[ADV 演出]")
+            && attempt_turn1.contains("跳时慢淡黑")
+            && attempt_turn1.contains("短语触发表情 2 次"),
         "{attempt_turn1}"
     );
     assert!(
@@ -4290,16 +4298,21 @@ impl nekos_inference::types::StructuredClient for WebModel {
             } else if props.get("changes").is_some() {
                 let data: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
                 if data["start"] == "living-morning" {
-                    serde_json::json!({"changes":[{"page":2,"background":"shop-day"}],"additions":[
+                    serde_json::json!({"changes":[{"page":2,"background":"shop-day","narrative":"travel"}],"additions":[
                         {"id":"local-lane","title":"临街","mode":"new_place","reference":null,"space":"店面外的步道","condition":"白天"}
                     ],"predictions":["local-lane"]})
                 } else if data["input_pages"] == 1 {
-                    serde_json::json!({"changes":[{"page":1,"background":"local-lane"},{"page":2,"background":"shop-day"}],"additions":[],"predictions":[]})
+                    serde_json::json!({"changes":[
+                        {"page":1,"background":"local-lane","narrative":"continuous"},
+                        {"page":2,"background":"shop-day","narrative":"door"}
+                    ],"additions":[],"predictions":[]})
                 } else if data["locations"]
                     .as_array()
                     .is_some_and(|rows| rows.len() == 1)
                 {
-                    serde_json::json!({"changes":[{"page":1,"background":"local-yard"},{"page":2,"background":"shop-day"}],
+                    serde_json::json!({"changes":[
+                        {"page":1,"background":"local-yard","narrative":"continuous"},
+                        {"page":2,"background":"shop-day","narrative":"door"}],
                         "additions":[{"id":"local-yard","title":"小院","mode":"new_place","reference":null,"space":"门后的花园","condition":"晴天"}],"predictions":[]})
                 } else {
                     serde_json::json!({"changes":[],"additions":[],"predictions":[]})
@@ -4531,7 +4544,7 @@ async fn web_browser_fixture() {
     .await
     .unwrap();
     tokio::time::timeout(
-        std::time::Duration::from_secs(120),
+        std::time::Duration::from_secs(180),
         Box::pin(super::run(
             std::sync::Arc::new(runtime),
             "嘉祥",

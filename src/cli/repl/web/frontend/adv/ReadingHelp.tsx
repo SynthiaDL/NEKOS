@@ -9,7 +9,7 @@ const playback: Shortcut[] = [
   {label:'回看', detail:'点选已读段落可跳到对应页面。按 Esc 关闭回看。', keys:['L']},
   {label:'隐藏', detail:'暂停并隐藏界面。点按画面或再按 H 恢复。', keys:['H']},
   {label:'重播', detail:'从头播放本页。背景暂不可用时，可稍后重播。'},
-  {label:'播放', detail:'「自动」在回合末或遇到长文时停下。打字速度选「即时」可直接显示整页。'}
+  {label:'播放', detail:'「自动」在回合末或遇到长文时停下。「即时」一次显示整页文字，淡黑换景后的对白与跳时正文等画面亮起再显示。'}
 ]
 
 const interaction: Shortcut[] = [

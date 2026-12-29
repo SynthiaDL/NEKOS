@@ -1,6 +1,6 @@
 import {samePose,type Staging} from './adv/staging.ts'
 import { paragraphs } from './adv/paragraphs.ts'
-import { catalogId } from './adv/background.ts'
+import { catalogId, matchesTransition } from './adv/background.ts'
 import { framing, readExpression } from './adv/direction.ts'
 import { bodyLine, inputLine } from './adv/line.ts'
 
@@ -148,21 +148,38 @@ function fixedAssets(value: unknown) {
 export function historyPage(value: unknown, end: number) {
   const data = record(value)
   const before = count(data.before)
+  const openingBackground = background(data.openingBackground, false)
+  let previous: string | null | undefined = before === 0 ? openingBackground : undefined
   const turns = list(data.turns, row => {
     const input = text(row.input)
     const body = text(row.body)
-    const frames = row.backgrounds
+    const frames = row.backgrounds, changes = row.transitions
     const player = paragraphs(input), lines = paragraphs(body)
     const length = player.length + lines.length
-    if (frames !== null && (!Array.isArray(frames) || frames.length !== length)) invalid()
-    return { turn: count(row.turn), input, time: text(row.time), body,
-      ...('direction' in row ? { direction: direction(row.direction, player, lines) } : {}),
-      backgrounds: frames === null ? null : frames.map(frame => background(frame, true)) }
+    const turn = { turn: count(row.turn), input, time: text(row.time), body,
+      ...('direction' in row ? { direction: direction(row.direction, player, lines) } : {}) }
+    if (frames === null && changes === null) {
+      previous = null
+      return {...turn, backgrounds: null, transitions: null}
+    }
+    if (!Array.isArray(frames) || frames.length !== length ||
+        !Array.isArray(changes) || changes.length !== length) invalid()
+    const backgrounds = frames.map(frame => background(frame, true))
+    const transitions = backgrounds.map((target, i) => {
+      const change: unknown = changes[i]
+      if (!matchesTransition(change, previous, target)) invalid()
+      // A new turn in fixed-catalog mode can start without the outgoing private image.
+      if (change === null && previous && target && previous !== target &&
+          (i > 0 || !privateBackground.test(previous) || privateBackground.test(target))) invalid()
+      previous = target
+      return change
+    })
+    return {...turn, backgrounds, transitions}
   })
   if ((end > 0 && !turns.length) || before + turns.length !== end || turns.some((row, i) => row.turn !== before + i + 1)) invalid()
   const opening = optional(data.opening), openingTime = optional(data.openingTime)
   if (!!opening !== !!openingTime || (before > 0 && opening !== null)) invalid()
-  return {before, opening, openingTime, openingBackground: background(data.openingBackground, false), turns,
+  return {before, opening, openingTime, openingBackground, turns,
     assets: fixedAssets(data.assets)}
 }
 export type HistoryPage = ReturnType<typeof historyPage>

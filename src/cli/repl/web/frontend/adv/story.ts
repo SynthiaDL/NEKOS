@@ -1,5 +1,8 @@
 // All external story data and asset references enter here.
 import { framing, readExpression } from './direction.ts'
+import { matchesTransition } from './background.ts'
+export type { Transition } from './background.ts'
+
 function requireField(ok: unknown, field: string): asserts ok {
   if (!ok) throw new TypeError('无效的故事字段 ' + field)
 }
@@ -37,6 +40,7 @@ export function readStory(input: unknown, base: string) {
   const title = storyTitle(story.title)
   requireField(Array.isArray(story.pages) && story.pages.length, 'pages')
   const seen = new Set<string>()
+  let previous: string | null | undefined
   const pages = story.pages.map((value: unknown) => {
     const p = record(value)
     const id = uniqueId(p?.id, seen, 'id')
@@ -49,6 +53,9 @@ export function readStory(input: unknown, base: string) {
     const speaker = p.speaker === null ? null : label(p.speaker, 'speaker')
     requireField(motion === 'cut' || motion === 'step' || motion === 'slow' || motion === 'fade', 'motion')
     const background = p.background === null ? null : imageUrl(p.background, base)
+    const transition = 'transition' in p ? p.transition : null
+    requireField(matchesTransition(transition, previous, background), 'transition')
+    previous = background
     requireField(Array.isArray(p.actors), 'actors')
     const ids = new Set<string>()
     const directed = 'camera' in p || 'cue' in p || 'action' in p || 'staging' in p
@@ -65,7 +72,8 @@ export function readStory(input: unknown, base: string) {
     })
     const shot = directed ? framing(p.camera, p.cue, p.action, actors, p.staging) : undefined
     if (shot?.action) requireField(motion !== 'cut', 'motion')
-    return { id, turn, player, speaker, text, silent, motion, background, actors, origin, ...shot } as const
+    return { id, turn, player, speaker, text, silent, motion, background, actors, origin,
+      ...('transition' in p ? {transition} : {}), ...shot } as const
   })
   return { title, pages }
 }

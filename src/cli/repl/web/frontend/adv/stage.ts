@@ -1,9 +1,9 @@
-import { choreography } from './motion.ts'
+import { pageTiming } from './motion.ts'
 import { actorTracks, frameAt, type Page } from './story.ts'
 import { portraits } from './portraits.ts'
 import type { IdleStage } from './idle.ts'
 import type { BackgroundState } from '../boundary.ts'
-import { decoding, image, imageNode, release, sourceOf, type ImagePool } from './images.ts'
+import { decoding, image, imageNode, isPrivateSource, release, sourceOf, type ImagePool } from './images.ts'
 
 export type StageImages = {
   pool?: ImagePool
@@ -85,7 +85,8 @@ export function renderStage(
   previous: Page,
   page: Page,
   preload: StageImages,
-  animation?: IdleStage
+  animation?: IdleStage,
+  timing = pageTiming(previous, page)
 ) {
   // Keep a decoded node when two adjacent pages use the same asset, even
   // when the HTTP server sends Cache-Control: no-store.
@@ -112,30 +113,45 @@ export function renderStage(
   }
   const layer = document.createDocumentFragment()
   const changed = previous.background !== page.background
+  // Capture what is actually visible before `take` resets reused node styles.
+  const displayed = old.findLast((el) => el.classList.contains('adv-bg') && !el.hidden && el.style.opacity !== '0')
   const bg = page.background ? take(page.background, 'adv-bg') : null
   if (bg) bg.dataset.camera = page.camera ?? 'full'
   // Never carry a private location across a scene change, even during a slow load.
-  const displayed = old.reverse().find((el) => el.classList.contains('adv-bg') && !el.hidden)
   const outgoing = displayed && !displayed.dataset.private && displayed !== bg ? displayed : null
+  // Replaying a page can start with its destination already on screen. Only
+  // mix the actual preceding shot, never an older fallback from a slow load.
+  const source = timing.transition
+    ? [outgoing, preload.lastPublic].find((el) => el && el !== bg && sourceOf(el) === previous.background)
+    : outgoing
+  const fromSrc = source
+    ? sourceOf(source)
+    : timing.transition && changed && displayed === bg && previous.background && !isPrivateSource(previous.background)
+      ? previous.background
+      : null
   const from =
-    !bg?.dataset.private && outgoing && (bg || page.motion === 'fade')
-      ? take(sourceOf(outgoing), 'adv-bg adv-out')
+    !bg?.dataset.private && !displayed?.dataset.private && fromSrc && (bg || timing.blackout || page.motion === 'fade')
+      ? take(fromSrc, 'adv-bg adv-out')
       : null
   // Back and A → B → A can reuse this node after the transition removes it.
-  if (outgoing) preload.lastPublic = outgoing
+  preload.lastPublic = from ?? outgoing ?? preload.lastPublic
   if (preload.lastPublic) kept.add(preload.lastPublic)
-  if (from) layer.append(from)
+  if (from) {
+    from.dataset.camera = (bg && !timing.blackout ? page.camera : previous.camera) ?? 'full'
+    layer.append(from)
+  }
   if (bg) layer.append(bg)
-  const plan = choreography(previous, page)
-  const before = plan ? (plan.first ? page : previous) : page.cue === 'cut' ? page : previous
+  const { plan } = timing
+  const before = plan ? (plan.first ? page : previous) : page.cue === 'cut' && !timing.blackout ? page : previous
   const currentShot = portraits.shot(page.camera, page.actors, page.staging?.lens)
   const lastShot =
     before === page ? currentShot : portraits.shot(before.camera, before.actors, before.staging?.lens)
-  function crop(el: HTMLElement, frame: Page, shot: typeof currentShot) {
+  function crop(el: HTMLElement, id: string, frame: Page, shot: typeof currentShot) {
     const count = frame.staging?.lens ?? frame.actors.length
     el.dataset.camera =
       frame.camera === 'near' ? 'near' : frame.camera ? (count > 2 ? 'group' : 'normal') : 'full'
     el.dataset.count = String(count)
+    if (!plan) el.style.zIndex = frame.camera === 'group' ? String(portraits.actors.get(id)!.groupLayer) : ''
     if (shot) {
       el.style.setProperty('--canvas-height', String(portraits.canvas.height))
       el.style.setProperty('--anchor', String(shot.anchorY))
@@ -158,8 +174,7 @@ export function renderStage(
     el.dataset.actor = id
     const frame = track.exit ? before : page
     const shot = track.exit ? lastShot : currentShot
-    crop(el, frame, shot)
-    el.style.zIndex = frame.camera === 'group' ? String(portraits.actors.get(id)!.groupLayer) : ''
+    crop(el, id, frame, shot)
     if (!plan) {
       el.style.transform = ''
       el.style.transformOrigin = ''
@@ -167,7 +182,7 @@ export function renderStage(
       animation?.pose(id, undefined)
     }
     layer.append(el)
-    return { el, img, track, ghost, pair: shot?.pair, old: track.exit }
+    return { el, img, track, ghost, old: track.exit, removed: false }
   })
   if (!plan) {
     for (const node of [bg, from]) {
@@ -182,12 +197,14 @@ export function renderStage(
   // Playback assigns the current text-dependent targets before the first
   // paint, including on jumps and bookmark restores.
   let first = true
+  let pruned = false
   let liftPending = !!animation && page.action === 'lift'
   let wasRestoring = false
   let modelLift = false
-  return (progress: number, restoring = false, paused = false) => {
-    wasRestoring ||= restoring
-    const ms = plan ? progress * plan.duration : 0
+  return (pageProgress: number, restoring = false, paused = false) => {
+    const { ms, progress, liftMs, liftProgress, black, target, blend } = timing.sample(pageProgress)
+    wasRestoring ||= restoring && liftMs >= 0
+    if (first || timing.blackout) art.style.setProperty('--adv-blackout', String(black))
     const samples = plan ? actors.map(({ track }) => plan.sample(track.actor.id, ms)) : undefined
     if (animation && samples) {
       for (let i = 0; i < actors.length; i++) {
@@ -197,15 +214,16 @@ export function renderStage(
         animation.pose(track.actor.id, sample.pose)
       }
     }
-    const active = !paused && !document.hidden && art.offsetWidth !== 0
-    if (first || (liftPending && (progress >= 1 || active))) {
+    const liftDue = liftPending && liftMs >= 0
+    const active = liftDue && !paused && !document.hidden && art.offsetWidth !== 0
+    if (first || (liftDue && (liftProgress >= 1 || active))) {
       first = false
       animation?.sync()
       // Settle entry expressions before starting a parallel main timeline.
       // Wait for an active stage before choosing; once chosen, commit to one
       // path for the page even if the model arrives mid-jump.
-      if (liftPending) {
-        if (progress >= 1) {
+      if (liftDue) {
+        if (liftProgress >= 1) {
           liftPending = false
           modelLift = false
         } else if (active) {
@@ -215,12 +233,15 @@ export function renderStage(
         }
       }
     }
-    if (from) {
-      if (progress >= 1 && (!bg || !bg.hidden || bg.dataset.failed === 'yes')) from.remove()
-      else if (!bg) from.style.opacity = String(1 - progress)
+    if (changed && bg) bg.style.opacity = String(target ? blend : 0)
+    if (timing.blackout && bg) bg.dataset.camera = (target ? page : previous).camera ?? 'full'
+    if (from && target) {
+      // Black is the swap point even when decoding is late. Exposing the
+      // previous room again on the way up would imply a second scene change.
+      if (timing.blackout || (blend === 1 && (!bg || !bg.hidden || bg.dataset.failed))) from.remove()
+      else if (!bg) from.style.opacity = String(1 - blend)
     }
-    if (changed && bg && page.motion === 'fade') bg.style.opacity = String(progress)
-    const phase = progress === 0 || progress === 1 ? 0 : Math.sin(Math.PI * progress) ** 2
+    const phase = liftProgress === 0 || liftProgress === 1 ? 0 : Math.sin(Math.PI * liftProgress) ** 2
     if (plan && (bg || from)) {
       const { pan, zoom } = plan.view(ms)
       const transform = 'translateX(' + pan + 'cqw) scale(' + (1.17 + zoom * 0.15) + ')'
@@ -232,18 +253,20 @@ export function renderStage(
     }
     for (let i = 0; i < actors.length; i++) {
       const item = actors[i]
-      const { el, img, track, ghost, pair } = item
+      const { el, img, track, ghost } = item
       const id = track.actor.id
       const sample = samples?.[i]
       const { x, opacity } = sample ?? frameAt(track, progress)
+      const old = sample?.old ?? (track.exit || (timing.blackout && !target && !track.enter))
+      const shot = old ? lastShot : currentShot
+      if (item.old !== old) {
+        crop(el, id, old ? before : page, shot)
+        item.old = old
+      }
       const reacting =
         track.actor.focus && !track.exit && page.action === 'lift' && !modelLift && !liftPending
+      const lift = reacting ? -portraits.motion.liftCqh * phase : 0
       if (sample) {
-        if (item.old !== sample.old) {
-          crop(el, sample.old ? before : page, sample.old ? lastShot : currentShot)
-          item.old = sample.old
-        }
-        const lift = reacting ? -portraits.motion.liftCqh * Math.sin(Math.PI * Math.min(ms / 400, 1)) ** 2 : 0
         const { pan, side, path, scale, layer: depth, tilt, dip } = sample
         // Travel starts outside the real viewport plus half the entire canvas.
         // The percentage in translate refers to this actor's own box.
@@ -281,10 +304,11 @@ export function renderStage(
           if (progress === 1) {
             ghost.remove()
             release(ghost)
+            item.ghost = undefined
           }
         }
       } else {
-        el.style.left = pair ? 'calc(50% + ' + (x - 50) + ' * min(1cqw, 16cqh / 9))' : x + '%'
+        el.style.left = shot?.pair ? 'calc(50% + ' + (x - 50) + ' * min(1cqw, 16cqh / 9))' : x + '%'
         el.style.opacity = String(opacity)
         const side = track.actor.x < 50 ? -1 : 1
         const travel =
@@ -293,15 +317,18 @@ export function renderStage(
             : page.cue === 'exit' && track.exit
               ? side * (1 - opacity) * portraits.motion.exitCqw
               : 0
-        const lift = reacting ? -phase * portraits.motion.liftCqh : 0
         el.style.translate = travel || lift ? travel + 'cqw ' + lift + 'cqh' : ''
       }
-      if (track.exit && progress === 1) {
+      if (track.exit && progress === 1 && !item.removed) {
+        item.removed = true
         el.remove()
         release(img)
       }
     }
-    if (progress === 1 && actors.some(({ track }) => track.exit)) animation?.prune()
+    if (progress === 1 && !pruned && actors.some(({ track }) => track.exit)) {
+      pruned = true
+      animation?.prune()
+    }
   }
 }
 
@@ -335,10 +362,12 @@ export function prepareStage(
   pages: readonly Page[],
   index: number,
   preload: StageImages,
-  animation?: IdleStage
+  animation?: IdleStage,
+  timing?: ReturnType<typeof pageTiming>
 ) {
   const page = pages[index]
-  const paint = renderStage(art, pages[index - 1] ?? page, page, preload, animation)
+  const previous = timing?.previous ?? pages[index - 1] ?? page
+  const paint = renderStage(art, previous, page, preload, animation, timing)
   prepareIdle(animation, pages, index)
   // The paired reader has its own pack queue. Mobile demand starts here,
   // when renderStage actually places a node on the stage.

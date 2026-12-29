@@ -43,6 +43,12 @@ body.adv-host {
 }
 .adv-stage { cursor:pointer; touch-action:manipulation }
 .adv-art { overflow:hidden; pointer-events:none; container-type:size; isolation:isolate }
+/* Cover every portrait layer inside the isolated artwork. The dialogue,
+   tools and image pool remain outside the curtain; status pills sit above it. */
+.adv-art::before {
+  content:""; position:absolute; inset:0; z-index:10000;
+  background:#000; opacity:var(--adv-blackout,0)
+}
 .adv-bg { object-fit:cover }
 .adv-art:has(.adv-bg[data-private][hidden])::after,
 .adv-art:has(.adv-bg[data-failed])::after,.adv-restore {
@@ -50,6 +56,7 @@ body.adv-host {
   max-width:80%; padding:6px 12px; border-radius:9px; background:var(--surface);
   color:var(--muted); font-size:14px; pointer-events:none
 }
+.adv-art::after { z-index:10001 }
 .adv-art:has(.adv-bg[data-failed][hidden])::after { content:"背景暂不可用 · 稍后可重新播放本页" }
 .adv-hidden .adv-art::after { display:none }
 .adv-actor {

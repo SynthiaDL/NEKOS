@@ -8,8 +8,8 @@ pub use boundary::{
 use nekos::Result;
 use nekos::components::adv::{
     Action, Binding, Camera, Catalog, Checked as AdvChecked, CheckedTrack, Cue, Decision,
-    Direction, Job, Painting, Portraits, Protocol, Rejection, Selection, Timeline, line_dialogue,
-    turn_pages,
+    Direction, Job, Painting, Portraits, Protocol, Rejection, Selection, Timeline, Transition,
+    line_dialogue, turn_pages,
 };
 use nekos::components::context::{StoryContext, TranscriptTurn, TurnContext};
 use nekos::components::error::Error as ComponentError;
@@ -54,6 +54,7 @@ pub struct StoryPage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub staging: Option<Value>,
     pub background: Option<String>,
+    pub transition: Option<Transition>,
     pub actors: Vec<StoryActor>,
     #[serde(flatten)]
     pub direction: Option<StoryDirection>,
@@ -279,7 +280,7 @@ pub fn build_story(
             )
         })?
         .to_owned();
-    let mut pages = Vec::new();
+    let mut pages: Vec<StoryPage> = Vec::new();
     let mut assets: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for turn in fixture.turns() {
         let track = timeline.get(&turn_id(turn.turn())).ok_or_else(|| {
@@ -288,12 +289,16 @@ pub fn build_story(
                 turn.turn()
             ))
         })?;
-        let backgrounds = track.backgrounds().ok_or_else(|| {
-            ComponentError::InvalidModelOutput(format!(
-                "turn {} ADV track has no selected backgrounds",
-                turn.turn()
-            ))
-        })?;
+        let (backgrounds, transitions) =
+            track
+                .backgrounds()
+                .zip(track.transitions())
+                .ok_or_else(|| {
+                    ComponentError::InvalidModelOutput(format!(
+                        "turn {} ADV track has no selected backgrounds",
+                        turn.turn()
+                    ))
+                })?;
         let mut frames = track.direction_frames();
         let (input_pages, raw_pages) = turn_pages(turn.input(), &turn.draft().narrative);
         if backgrounds.len() != raw_pages.len() {
@@ -390,6 +395,11 @@ pub fn build_story(
             } else {
                 ("cut", Vec::new(), None, None)
             };
+            // Private images are absent from the standalone bundle. Never
+            // animate a change to or from the resulting neutral frame.
+            let transition = transitions[index].filter(|_| {
+                background.is_some() && pages.last().is_some_and(|p| p.background.is_some())
+            });
             pages.push(StoryPage {
                 id,
                 turn: turn.turn(),
@@ -400,6 +410,7 @@ pub fn build_story(
                 silent: false,
                 motion,
                 background,
+                transition,
                 actors,
                 direction,
                 staging,

@@ -24,7 +24,7 @@ test('立绘按实际分页落位，保留画外署名，禁止越界、错位�
   const both = [{id:'chocola',x:30,focus:false,expression:null},{id:'vanilla',x:70,focus:true,expression:null}]
   const cut = {camera:'normal',cue:'cut', action:null,staging:null,actors:both}
   const history = (direction: unknown) => historyPage({before:5,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[
-    {turn:6,time:'10:10',input:'早',body:'[厨房里\n有声音。]\n红豆：*隔门*好啦！',backgrounds:null,direction}
+    {turn:6,time:'10:10',input:'早',body:'[厨房里\n有声音。]\n红豆：*隔门*好啦！',backgrounds:null,transitions:null,direction}
   ]},6)
   const frames = [cut,cut,{...cut,action:'lift'}]
   const legacy = replayPages(history([cut,cut,{...cut,action:'look'}]))[2]
@@ -53,7 +53,7 @@ test('多人合影经过历史及预览边界，保留八人顺序，切回双�
   const oldPair = {camera:'normal',cue:'cut', action:null,staging:null,actors:[{...cast[3],x:30},{...cast[4],x:70}]}
   const shots = [group(5),group(6),group(7),group(8),oldPair]
   const history = (direction: unknown) => historyPage({before:0,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[
-    {turn:1,time:'10:00',input:'',body:'[集合。]\n[又来了一人。]\n[站好。]\n[合影。]\n[两人看照片。]',backgrounds:null,direction}
+    {turn:1,time:'10:00',input:'',body:'[集合。]\n[又来了一人。]\n[站好。]\n[合影。]\n[两人看照片。]',backgrounds:null,transitions:null,direction}
   ]},1)
   const {pages} = readStory({title:'合影',pages:replayPages(history(shots))},'https://localhost/')
   assert.deepEqual(pages.map(p => p.actors.length), [5,6,7,8,2])
@@ -75,7 +75,7 @@ test('窗口首轮自带表情，短语只匹配本页实际文字，拒绝署�
   const frames = phrases.map(phrase => frame(cue(phrase)))
   const history = (direction: unknown) => historyPage({
     before:12, opening:null, openingTime:null, openingBackground:null, assets:{backgrounds:[],portraits:true},
-    turns:[{turn:13,time:'10:00',input:'店长: 早安！\n[开门]',backgrounds:null,direction,
+    turns:[{turn:13,time:'10:00',input:'店长: 早安！\n[开门]',backgrounds:null,transitions:null,direction,
       body:'巧克力：*放下给香草的盒子*饼干是给香草的！\n[门铃响了。\n她到了。]\n好好好呀\n再会。'}]
   },13)
   const pages = readStory({title:'窗口首轮',pages:replayPages(history(frames))},'https://localhost/').pages
@@ -108,7 +108,7 @@ test('历史窗口与故事页逐人复核两段表情，允许共用短语和�
   const second = {phrase:'早安呀', target:'neutral', eye:null}
   const history = (after:unknown) => historyPage({
     before:12, opening:null, openingTime:null, openingBackground:null, assets:{backgrounds:[],portraits:true},
-    turns:[{turn:13,time:'10:00',input:'',body:'巧克力：*说早安*早安呀！',backgrounds:null,direction:[
+    turns:[{turn:13,time:'10:00',input:'',body:'巧克力：*说早安*早安呀！',backgrounds:null,transitions:null,direction:[
       {camera:'normal',cue:'hold', action:null,staging:null,actors:[
         {id:'chocola',x:30,focus:true,expression:{initial:'neutral',initial_eye:null,after}},
         {id:'vanilla',x:70,focus:true,expression:{initial:'smile',initial_eye:null,after:[first]}}
@@ -229,7 +229,7 @@ test('存档和场景读取分叉信息与简介，拒绝错误字段类型', ()
 })
 
 test('历史窗口仅接受连续且止于请求位置的回合', () => {
-  const row = (turn: number) => ({turn, time: '09:00', input: '问候', body: '早安。', backgrounds: null})
+  const row = (turn: number) => ({turn, time: '09:00', input: '问候', body: '早安。', backgrounds: null, transitions: null})
   const data = {before: 1, turns: [row(2), row(3)], opening: null, openingTime: null, openingBackground: null, assets:{backgrounds:[],portraits:false}}
   assert.deepEqual(historyPage(data, 3), data)
   assert.throws(() => historyPage(data, 4), TypeError)
@@ -267,7 +267,7 @@ test('立绘表情与 Web 读者对署名和短语锚点使用同一跨语言边
         turn: 1, time: '10:00',
         input: sample.origin === 'input' ? sample.line : '',
         body: sample.origin === 'body' ? sample.line : '续。',
-        backgrounds: null,
+        backgrounds: null, transitions: null,
         direction: sample.origin === 'input'
           ? [shot(phrase), {camera: 'empty', cue:'cut', action:null, staging:null, actors: []}]
           : [shot(phrase)]
@@ -295,17 +295,71 @@ test('立绘表情与 Web 读者对署名和短语锚点使用同一跨语言边
 test('跨历史窗口逐页取图，未知地点清空背景，拒绝路径越界和错位', async () => {
   const {replayPages} = await import('../src/cli/repl/web/frontend/adv/pages.ts')
   const row = {turn:17,time:'09:00',input:'甲：走吧。',body:'[出门。\n\n到达。]\n乙：*回头*走吧。'}
-  const history = (backgrounds: unknown) => historyPage({before:16,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[{...row, backgrounds}]},17)
+  const history = (backgrounds: unknown) => historyPage({before:16,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[{...row, backgrounds, transitions:[null,null,null]}]},17)
   const frames = ['/adv/shop-day.png', null, '/adv/street-day.png']
   assert.deepEqual(replayPages(history(frames)).map(p => p.background), frames)
   for (const bad of [frames.slice(1), [], 'x', [null,null,'/adv/../secret.png'],
     ['https://example.com/adv/a.png',null,null], [null,3,null]]) assert.throws(() => history(bad), TypeError)
 })
 
+test('转场按玩家输入和正文逐页生效，窗口补载、同图跳时和空镜不依赖分镜', () => {
+  const room = '/adv/room.png', night = '/adv/room-night.png', desk = '/adv/desk.png'
+  const kitchen = '/api/adv/01941dbc-9c75-7032-929f-e15f2fa42121'
+  const first = {turn:1, time:'10:00', input:'[窗外暗了。]', body:'[开灯。]\n[望向书桌。]',
+    backgrounds:[night, room, desk], transitions:['gradual', 'light', 'cut'], direction:null}
+  const second = {turn:2, time:'11:00', input:'[穿过门。]', body:'[回房。]\n[次日。]\n[天亮了。]',
+    backgrounds:[kitchen, room, room, room], transitions:['door', 'travel', 'skip', null], direction:null}
+  const assets = {backgrounds:[room, night, desk], portraits:false}
+  const full = historyPage({before:0, opening:'开场', openingTime:'09:00', openingBackground:room,
+    assets, turns:[first, second]}, 2)
+  const window = historyPage({before:1, opening:null, openingTime:null, openingBackground:null,
+    assets, turns:[second]}, 2)
+  const pages = replayPages(full)
+  assert.deepEqual(pages.slice(-4), replayPages(window))
+  assert.deepEqual(pages.map(p => p.transition), [null, ...first.transitions, ...second.transitions])
+  assert(pages.every(p => p.actors.length === 0 && p.motion === 'cut'))
+  const story = readStory({title:'空镜', pages}, 'https://localhost/')
+  assert.deepEqual(story.pages.map(p => p.transition), pages.map(p => p.transition))
+  const batch = replayPages(window)
+  assert.equal(readStory({title:'新窗口', pages:batch}, 'https://localhost/').pages[0].transition, 'door')
+  // Loading an earlier window restores the missing source and rechecks adjacency.
+  const gap = {...pages[3], background:null, transition:null}
+  assert.throws(() => readStory({title:'断镜', pages:[gap,...batch]}, 'https://localhost/'), /transition/)
+})
+
+test('拒绝历史中缺失、错位、未知、目标不匹配或跨缺页的转场', () => {
+  const a = '/adv/room.png', b = '/adv/desk.png'
+  const data = {before:0, opening:'开场', openingTime:'09:00', openingBackground:a,
+    assets:{backgrounds:[a, b], portraits:false}}
+  const row = {turn:1, time:'09:30', input:'[抬头。]', body:'[看见书桌。]', backgrounds:[a, b]}
+  const read = (transitions: unknown, backgrounds: unknown = row.backgrounds) =>
+    historyPage({...data, turns:[{...row, backgrounds, transitions}]}, 1)
+  assert.doesNotThrow(() => read([null,'cut']))
+  assert.doesNotThrow(() => read(['skip','skip']))
+  assert.throws(() => historyPage({...data, turns:[row]}, 1), TypeError)
+  for (const invalid of [null, 'cut', [], [null], [null,'cut',null], [null,3], [null,{}],
+    [null,'fade'], [null,null], ['cut','cut'], ['gradual','skip'], ['door','travel']]) {
+    assert.throws(() => read(invalid), TypeError)
+  }
+  assert.throws(() => read([null,null], null), TypeError)
+  assert.throws(() => read([null,'skip'], [a,null]), TypeError)
+  assert.throws(() => read([null,'light'], [null,b]), TypeError)
+  const gap = {...row, backgrounds:null, transitions:null}
+  const next = {...row, turn:2, transitions:['skip','cut']}
+  assert.throws(() => historyPage({...data, turns:[gap,next]}, 2), TypeError)
+  const privateUrl = '/api/adv/01941dbc-9c75-7032-929f-e15f2fa42121'
+  const privateEnd = {...row, backgrounds:[a,privateUrl], transitions:[null,'gradual']}
+  const fixed = {...next, transitions:[null,'cut']}
+  assert.doesNotThrow(() => historyPage({...data, turns:[privateEnd,fixed]}, 2))
+  const another = {...fixed, backgrounds:['/api/adv/01941dbc-9c75-7032-929f-e15f2fa42122',b]}
+  assert.throws(() => historyPage({...data, turns:[privateEnd,another]}, 2), TypeError)
+  assert.throws(() => historyPage({...data, turns:[{...row, transitions:[null,'cut']},fixed]}, 2), TypeError)
+})
+
 test('仅允许按服务器分配的图片身份读取私图，不接受目录、查询串或私有开场图', () => {
   const url = '/api/adv/01941dbc-9c75-7032-929f-e15f2fa42121'
   const page = {before:0,opening:'开场',openingTime:'08:00',openingBackground:null,assets:{backgrounds:[],portraits:false},
-    turns:[{turn:1,time:'09:00',input:'',body:'抵达。',backgrounds:[url]}]}
+    turns:[{turn:1,time:'09:00',input:'',body:'抵达。',backgrounds:[url],transitions:[null]}]}
   assert.deepEqual(historyPage(page,1),page)
   assert.throws(()=>historyPage({...page,openingTime:null},1),TypeError)
   assert.throws(()=>historyPage({...page,openingTime:42},1),TypeError)
@@ -325,7 +379,7 @@ test('走位证据可以引用开头星号动作，首次载入只恢复已有�
   const last={...frame,staging:{start:state,state,lens:1,before:['vanilla'],moves:[]}}
   const read=(direction:unknown)=>historyPage({before:5,opening:null,openingTime:null,openingBackground:null,
     assets:{backgrounds:[],portraits:true},turns:[{turn:6,time:'10:10',input:'',
-      body:'香草：*挪近半步*一起看吧。\n[两人望向窗外。]',backgrounds:null,direction}]},6)
+      body:'香草：*挪近半步*一起看吧。\n[两人望向窗外。]',backgrounds:null,transitions:null,direction}]},6)
   const pages=replayPages(read([first,last]))
   assert.deepEqual(pages[1].staging?.state,state)
   assert.equal(pages[0].motion,'step')
@@ -362,7 +416,7 @@ test('历史边界校验 enter_toward、带朝向的 leaning 以及空镜清空�
   }
   const read=(direction:unknown)=>historyPage({before:0,opening:null,openingTime:null,openingBackground:null,
     assets:{backgrounds:[],portraits:true},turns:[{turn:1,time:'10:10',input:'',
-      body:'香草：*小跑进来*早安。\n香草：*凑近细看*嗯？\n[转到窗外空镜。]',backgrounds:null,direction}]},1)
+      body:'香草：*小跑进来*早安。\n香草：*凑近细看*嗯？\n[转到窗外空镜。]',backgrounds:null,transitions:null,direction}]},1)
   const pages=replayPages(read([f1,f2,f3]))
   assert.deepEqual(pages[0].staging?.state,nearPose)
   assert.deepEqual(pages[1].staging?.state,leanPose)

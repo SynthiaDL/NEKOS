@@ -72,25 +72,78 @@ fn adv_inspection_accepts_only_current_commit_records() {
             &crate::ExpressionRenames::none(),
         )
     };
-    for data in [
-        json!({"status":"unavailable"}),
-        json!({"status":"selected","start":"living-dawn","pages":3,"input_pages":1,"changes":[{"page":2,"background":"unlisted"}]}),
+    let unavailable = json!({"status":"unavailable"}).to_string();
+    let legacy = json!({"status":"selected","start":"living-dawn","pages":3,"input_pages":1,
+        "changes":[{"page":2,"background":"unlisted"}]});
+    let mut current = legacy.clone();
+    current["changes"][0]["narrative"] = json!("continuous");
+    for (old, new) in [
+        (unavailable.clone(), unavailable),
+        (legacy.to_string(), current.to_string()),
     ] {
-        let raw = data.to_string();
-        assert_eq!(inspect(1, &raw).unwrap(), (1, raw.clone(), false));
+        assert_eq!(inspect(1, &old).unwrap(), (2, new.clone(), false));
+        assert_eq!(inspect(2, &new).unwrap(), (2, new.clone(), false));
         assert!(
-            inspect(2, &raw)
+            inspect(3, &new)
                 .unwrap_err()
                 .to_string()
                 .contains("version")
         );
     }
+    assert!(
+        inspect(1, &current.to_string())
+            .unwrap_err()
+            .to_string()
+            .contains("unexpected legacy ADV narrative")
+    );
+    assert!(
+        inspect(2, &legacy.to_string())
+            .unwrap_err()
+            .to_string()
+            .contains("invalid ADV change")
+    );
     let bad = json!({"status":"selected","start":"unlisted","pages":2,"input_pages":1,"changes":[{"page":3,"background":"shop-day"}]});
     assert!(
         inspect(1, &bad.to_string())
             .unwrap_err()
             .to_string()
             .contains("page order")
+    );
+}
+
+#[test]
+fn background_narratives_require_known_images_and_only_skip_can_repeat_one() {
+    let route = |start: &str, target: &str, narrative: &str| {
+        json!({"status":"selected","start":start,"pages":1,"input_pages":0,
+            "changes":[{"page":1,"background":target,"narrative":narrative}]})
+    };
+    // Only the runtime knows whether two distinct IDs share a site or a camera.
+    for kind in ["continuous", "light", "door", "travel", "skip"] {
+        for (start, target, valid) in [
+            ("a", "b", true),
+            ("a", "a", kind == "skip"),
+            ("a", "unlisted", kind == "continuous"),
+            ("unlisted", "a", kind == "continuous"),
+            ("unlisted", "unlisted", false),
+        ] {
+            let value = route(start, target, kind);
+            let result = inspect_backgrounds(&value, false);
+            if valid {
+                result.unwrap();
+            } else {
+                assert_eq!(
+                    result.unwrap_err().to_string(),
+                    "invalid ADV background change",
+                    "{value}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        inspect_backgrounds(&route("living-dawn", "shop-day", "cut"), false)
+            .unwrap_err()
+            .to_string(),
+        "invalid ADV narrative"
     );
 }
 
@@ -398,7 +451,7 @@ fn scenery_checks_version_and_identity_after_parsing() {
     let id = "0193210b-abcd-7001-8000-000000000001";
     let mut scene = json!({
         "route":{"status":"selected","start":"unlisted","pages":1,"input_pages":0,
-                 "changes":[{"page":1,"background":"local-park"}]},
+                 "changes":[{"page":1,"background":"local-park","narrative":"continuous"}]},
         "locations":{"predictions":[],"additions":[{"asset":id,"visual":{
             "id":"local-park","title":"park","space":"trees","condition":"day",
             "mode":"new_place","reference":null}}]}
@@ -453,7 +506,15 @@ fn scenery_references_require_an_explicit_mode_and_an_earlier_base() {
                 "mode":"new_angle","space":"toward counter","reference":"cafe-day"}}
         ]}
     });
-    assert_eq!(inspect(2, &scene).unwrap(), (2, scene.to_string(), false));
+    let mut current = scene.clone();
+    for change in current["route"]["changes"].as_array_mut().unwrap() {
+        change["narrative"] = json!("continuous");
+    }
+    assert_eq!(inspect(2, &scene).unwrap(), (3, current.to_string(), false));
+    assert_eq!(
+        inspect(3, &current).unwrap(),
+        (3, current.to_string(), false)
+    );
     assert!(
         inspect(1, &scene)
             .unwrap_err()
@@ -461,7 +522,7 @@ fn scenery_references_require_an_explicit_mode_and_an_earlier_base() {
             .contains("legacy ADV")
     );
     assert!(
-        inspect(3, &scene)
+        inspect(4, &current)
             .unwrap_err()
             .to_string()
             .contains("version")

@@ -90,6 +90,144 @@ fn offline_runtime(storage: Storage) -> Orchestrator<OfflineClient, OfflineClien
     .unwrap()
 }
 
+fn unchanged_background(pages: usize) -> Document {
+    Document::encode(
+        "nekos.adv.backgrounds",
+        2,
+        &json!({
+            "status": "selected",
+            "start": "living-morning",
+            "input_pages": 0,
+            "pages": pages,
+            "changes": []
+        }),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn adv_backgrounds_require_explicit_upgrade_and_keep_only_known_camera_relationships() {
+    use nekos::components::adv::Transition::{Cut, Gradual};
+
+    for (kind, old, current, expected) in [
+        ("nekos.adv.backgrounds", 1, 2, Gradual),
+        ("nekos.adv.scenery", 1, 3, Cut),
+        ("nekos.adv.scenery", 2, 3, Gradual),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("adv-background.sqlite3");
+        let storage = Storage::open(&path).await.unwrap();
+        let scene = SceneFile::new(
+            2,
+            "la-soleil-friday".into(),
+            "测试场景".into(),
+            "2026-10-01T08:00:00Z".into(),
+            "开场前情".into(),
+        )
+        .check()
+        .unwrap();
+        let session = create_session_from_scene(&storage, &scene, "嘉祥")
+            .await
+            .unwrap();
+        let route = |target: &str| {
+            json!({"status":"selected", "start":"living-morning", "input_pages":1, "pages":2,
+                "changes":[{"page":2, "background":target}]})
+        };
+        let legacy = if kind == "nekos.adv.backgrounds" {
+            route("living-dawn")
+        } else {
+            let mut visual =
+                json!({"id":"local-living-dawn", "title":"living", "condition":"dawn"});
+            if old == 1 {
+                visual["space"] = json!("table");
+            } else {
+                visual["space"] = Value::Null;
+                visual["mode"] = json!("variation");
+                visual["reference"] = json!("living-morning");
+            }
+            json!({"route":route("local-living-dawn"), "locations":{"predictions":[],
+                "additions":[{"asset":"0193210b-abcd-7001-8000-000000000001","visual":visual}]}})
+        };
+        let document = Document::encode(kind, old, &legacy).unwrap();
+        storage
+            .commit_batch(CommitBatch {
+                expected: storage.boundary(&session.id).await.unwrap(),
+                turn_id: "t".into(),
+                request_id: "req".into(),
+                attempt_id: "att".into(),
+                turn_sequence: 1,
+                user_input: "晚安。".into(),
+                end_time: "2026-10-02T06:00:00Z".into(),
+                usage: vec![],
+                documents: vec![
+                    Document::encode(
+                        "nekos.narrative",
+                        2,
+                        &json!({
+                            "elapsed_minutes":1320, "narrative":"一觉醒来，已是次日。"
+                        }),
+                    )
+                    .unwrap(),
+                    document.clone(),
+                ],
+            })
+            .await
+            .unwrap();
+        let runtime = offline_runtime(storage.clone());
+        let Err(error) = runtime.session_snapshot(&session.id).await else {
+            panic!("runtime accepted legacy {kind} v{old}");
+        };
+        assert!(
+            error.to_string().contains(&format!(
+                "{kind}: unsupported version {old} (expected {current})"
+            )),
+            "{error}"
+        );
+        assert_eq!(
+            storage
+                .documents_at_turns(&["t".into()], kind)
+                .await
+                .unwrap()["t"],
+            document
+        );
+        drop(runtime);
+        drop(storage);
+
+        nekos_storage_migrate::apply(&path).unwrap();
+        let storage = Storage::open(&path).await.unwrap();
+        let migrated = storage
+            .documents_at_turns(&["t".into()], kind)
+            .await
+            .unwrap();
+        let runtime = offline_runtime(storage);
+        let snapshot = runtime.session_snapshot(&session.id).await.unwrap();
+        let track = snapshot.adv.get("t").unwrap();
+        assert_eq!(track.transitions().unwrap(), [None, Some(expected)]);
+        assert!(track.frames().is_none());
+        // Mislabeling old data with the current version must not bypass validation.
+        let db = Connection::open(&path).unwrap();
+        let mut malformed = migrated["t"].decode::<Value>(current).unwrap();
+        let changes = if kind == "nekos.adv.backgrounds" {
+            &mut malformed["changes"]
+        } else {
+            &mut malformed["route"]["changes"]
+        };
+        assert_eq!(
+            changes[0].as_object_mut().unwrap().remove("narrative"),
+            Some(json!("continuous"))
+        );
+        db.execute(
+            "UPDATE commit_documents SET payload_json=?1 WHERE kind=?2",
+            params![malformed.to_string(), kind],
+        )
+        .unwrap();
+        let Err(error) = runtime.session_snapshot(&session.id).await else {
+            panic!("runtime accepted {kind} without narrative");
+        };
+        assert!(error.to_string().contains("narrative"), "{error}");
+    }
+}
+
 #[tokio::test]
 async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit_apply_upgrades_to_v6()
  {
@@ -109,18 +247,7 @@ async fn runtime_rejects_legacy_v2_adv_direction_without_rewriting_then_explicit
         .await
         .unwrap();
 
-    let background = Document::encode(
-        "nekos.adv.backgrounds",
-        1,
-        &json!({
-            "status": "selected",
-            "start": "living-morning",
-            "input_pages": 0,
-            "pages": 1,
-            "changes": []
-        }),
-    )
-    .unwrap();
+    let background = unchanged_background(1);
 
     let legacy_reaction_payload = json!({
         "status": "directed",
@@ -331,18 +458,7 @@ async fn runtime_rejects_legacy_v3_adv_direction_and_upgrades_actions_to_v6() {
         .await
         .unwrap();
 
-    let background = Document::encode(
-        "nekos.adv.backgrounds",
-        1,
-        &json!({
-            "status": "selected",
-            "start": "living-morning",
-            "input_pages": 0,
-            "pages": 1,
-            "changes": []
-        }),
-    )
-    .unwrap();
+    let background = unchanged_background(1);
 
     let v3_cut = json!({
         "status": "directed",
@@ -549,18 +665,7 @@ async fn runtime_rejects_legacy_v4_adv_direction_and_upgrades_eyes_to_v6() {
         .await
         .unwrap();
 
-    let background = Document::encode(
-        "nekos.adv.backgrounds",
-        1,
-        &json!({
-            "status": "selected",
-            "start": "living-morning",
-            "input_pages": 0,
-            "pages": 1,
-            "changes": []
-        }),
-    )
-    .unwrap();
+    let background = unchanged_background(1);
 
     let v4_payload = json!({
         "status": "directed",
@@ -670,30 +775,8 @@ async fn runtime_rejects_legacy_v5_adv_direction_and_upgrades_staging_to_v6() {
         .await
         .unwrap();
 
-    let bg_two_pages = Document::encode(
-        "nekos.adv.backgrounds",
-        1,
-        &json!({
-            "status": "selected",
-            "start": "living-morning",
-            "input_pages": 0,
-            "pages": 2,
-            "changes": []
-        }),
-    )
-    .unwrap();
-    let bg_one_page = Document::encode(
-        "nekos.adv.backgrounds",
-        1,
-        &json!({
-            "status": "selected",
-            "start": "living-morning",
-            "input_pages": 0,
-            "pages": 1,
-            "changes": []
-        }),
-    )
-    .unwrap();
+    let bg_two_pages = unchanged_background(2);
+    let bg_one_page = unchanged_background(1);
 
     let v5_root_payload = json!({
         "status": "directed",

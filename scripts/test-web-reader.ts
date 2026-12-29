@@ -90,6 +90,7 @@ function setupReplyPlayback(t: TestContext) {
   }
   const art = {
     children: [] as FakeImage[],
+    style: { setProperty() {} },
     offsetWidth: 1280,
     replaceChildren(fragment: { nodes: FakeImage[] }) { this.children = fragment.nodes }
   }

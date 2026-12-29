@@ -75,13 +75,11 @@ function webControls() {
  const send=(body:Command)=>fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  const execute=async(input:string)=>(await send(await command(input))).status;
  const exported=async()=>(await read('export',{'X-Version':(await state()).version})).text();
- const openingTime=async()=>{
-  const history:Pick<HistoryPage,'openingTime'>=await (await read('history',{'X-Version':(await state()).version,'X-Before':'1'})).json();
-  return history.openingTime;
- };
+ const firstTurn=async():Promise<HistoryPage>=>
+  (await read('history',{'X-Version':(await state()).version,'X-Before':'1'})).json();
  const realFetch=window.fetch;
  return {
-  element, dialog, button, field, select, typeDraft, openPage, state, command, send, execute, exported, openingTime,
+  element, dialog, button, field, select, typeDraft, openPage, state, command, send, execute, exported, firstTurn,
   get draft(){return field('draft')},
   get panel(){return dialog('panel')},
   get story(){return element('story')},
@@ -474,7 +472,16 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  assert.equal(await web.evaluate(c=>c.composer.hidden&&document.querySelector<HTMLElement>('#adv .adv-name')!.textContent==='嘉祥'),true);
  assert.equal(await page.evaluate(()=>document.querySelector<HTMLElement>('#adv .adv-line')!.textContent),'早安');
  assert.equal(await page.evaluate(()=>document.querySelector<HTMLElement>('#adv .adv-context')),null);
- await page.evaluate(()=>document.querySelector<HTMLButtonElement>('#adv [data-action=advance]')!.click());
+ // The prediction is absent from the actual route. The first change belongs
+ // to the body page, after the player's line, and comes from committed history.
+ assert.deepEqual(await web.evaluate(async c=>(await c.firstTurn()).turns[0].transitions),[null,'travel',null]);
+ await page.locator('#adv [data-action=advance]').click();
+ await until(c=>{
+  const art=c.adv.querySelector('.adv-art')!;
+  const black=Number(getComputedStyle(art,'::before').opacity);
+  return c.adv.dataset.page==='1-0'&&black>0.1&&black<1&&!!art.querySelector('.adv-bg:not([hidden])');
+ });
+ await screenshot('mobile-travel');
  await until(c=>c.adv.dataset.page==='1-0'&&c.adv.dataset.complete==='true');
  assert.equal(await clock.getAttribute('datetime'),await page.locator('#turn-1 .turn-meta time').getAttribute('datetime'));
  assert.equal(await page.evaluate(()=>document.querySelector<HTMLElement>('#adv .adv-line')!.textContent),'门铃响了。');
@@ -1005,8 +1012,8 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   Object.assign(root.style,{position:'fixed',inset:'0',zIndex:'100'});
   document.body.append(root);
   const mounted=reader.mountReplay(root,{before:0,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[
-   {turn:1,input:'',time:'2026-09-04T08:00:00+09:00',body:'[走下楼梯。]',backgrounds:['/adv/stairs-day.png']},
-   {turn:2,input:'',time:'2026-09-04T08:01:00+09:00',body:'[店外的步道。]\n[推开门。]\n[走进厨房。]',backgrounds:[generated,generated,'/adv/kitchen-day.png']}
+   {turn:1,input:'',time:'2026-09-04T08:00:00+09:00',body:'[走下楼梯。]',backgrounds:['/adv/stairs-day.png'],transitions:[null]},
+   {turn:2,input:'',time:'2026-09-04T08:01:00+09:00',body:'[店外的步道。]\n[推开门。]\n[走进厨房。]',backgrounds:[generated,generated,'/adv/kitchen-day.png'],transitions:['travel',null,'door']}
   ]},'换景',{turn:2,previous:false},{speed:'instant'});
   if(!mounted)throw Error('Missing transition reader');
   return mounted;
@@ -1014,14 +1021,27 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await until(c=>!!c.element('transition').querySelector('.adv-bg[data-private]:not([hidden])'));
  assert.equal((await earlierImage).resourceType(),'image');
  await poll(async()=>!!publicImage,'preload the next background across same-scene pages');
- await transitionReader.evaluate(reader=>{reader.advance();reader.advance()});
+ await until(c=>c.element('transition').dataset.complete==='true');
+ assert.equal(await transitionReader.evaluate(reader=>{
+  const root=document.getElementById('transition')!;
+  const lane=root.querySelector('.adv-bg[data-private]');
+  reader.advance();
+  const reused=lane===root.querySelector('.adv-bg[data-private]');
+  reader.advance();
+  return reused&&!root.querySelector('.adv-out,[data-private]');
+ }),true);
  await until(c=>c.element('transition').querySelector<HTMLImageElement>('.adv-bg[hidden]')!=null);
  assert.equal(await web.evaluate(c=>c.element('transition').querySelector<HTMLElement>('.adv-out,[data-private]')===null),true);
+ await until(c=>c.element('transition').dataset.complete==='true');
+ const kitchenLine=await page.locator('#transition .adv-line').evaluateHandle(line=>line.firstChild!);
  await screenshot('desktop-transition');
  assert(publicImage);
  assert.equal(publicImage.request().resourceType(),'image');
  await publicImage.continue();
  await until(c=>!!c.element('transition').querySelector('.adv-bg:not([hidden])'));
+ assert(await kitchenLine.evaluate(node=>node===document.querySelector('#transition .adv-line')!.firstChild));
+ await kitchenLine.dispose();
+ assert.equal(await web.evaluate(c=>c.element('transition').dataset.complete),'true');
  await screenshot('desktop-kitchen');
  await transitionReader.evaluate(reader=>reader.back());
  await until(c=>!!c.element('transition').querySelector('.adv-bg[data-private]:not([hidden])'));
@@ -1056,7 +1076,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
    }
   };
   const mounted=reader.mountReplay(root,{before:0,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[
-   {turn:1,input:'',time:'2026-09-04T08:00:00+09:00',body:'[门铃响了，店里热闹了起来。]',backgrounds:null}
+   {turn:1,input:'',time:'2026-09-04T08:00:00+09:00',body:'[门铃响了，店里热闹了起来。]',backgrounds:null,transitions:null}
   ]},'暂停校验',{turn:1,previous:false},{speed:'slow',idleSession:fakeIdle});
   if(!mounted||!checkIdlePaused)throw Error('Missing suspend-check reader');
   try{
@@ -1160,6 +1180,43 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await screenshot('mobile-recovered');
  await desktop(1440,900);
  await screenshot('desktop-recovered');
+ // Walk from the recovered private background into the shop. Sample the
+ // actual paired reader, including its optional live actor canvases.
+ for(const [label,resize,width,height] of [
+  ['desktop',desktop,1440,810],
+  ['tablet',touchViewport,1024,768],
+  ['mobile',touchViewport,568,320]
+ ] as const){
+  await resize(width,height);
+  await until(c=>c.adv.dataset.page==='3-0'&&c.adv.dataset.complete==='true'&&
+    !!c.adv.querySelector('.adv-bg[data-private]:not([hidden])'));
+  if(dynamic)await until(c=>c.adv.querySelectorAll('.adv-actor canvas:not([hidden])').length===2);
+  const retained=await page.evaluateHandle(()=>{
+   const root=document.getElementById('adv')!;
+   return [...root.querySelectorAll('.adv-actor canvas:not([hidden]),img.adv-actor')];
+  });
+  try{
+   assert(await web.evaluate(c=>{
+    c.adv.querySelector<HTMLButtonElement>('[data-action=advance]')!.click();
+    return c.adv.dataset.page==='3-1'&&!c.adv.querySelector('.adv-out,.adv-bg[data-private]');
+   }));
+   await until(c=>{
+    const art=c.adv.querySelector('.adv-art')!;
+    const black=Number(getComputedStyle(art,'::before').opacity);
+    const target=art.querySelector<HTMLElement>('.adv-bg:not([hidden])');
+    return black>0.05&&black<1&&target?.style.opacity==='1';
+   });
+   await screenshot('door-'+label);
+   await until(c=>c.adv.dataset.complete==='true');
+   await background('shop-day');
+   assert(await retained.evaluate(nodes=>nodes.length===2&&nodes.every(node=>node.isConnected)));
+   assert.equal(await page.locator('#adv .adv-art').evaluate(el=>getComputedStyle(el,'::before').opacity),'0');
+   await screenshot('door-landed-'+label);
+  }finally{
+   await retained.dispose();
+  }
+  await page.locator('#adv [data-action=back]').click();
+ }
  await touchViewport(844,390);
  assert.equal(await web.evaluate(async(c,command)=>(await c.send({...command,id:crypto.randomUUID()})).status,testReq),409);
  assert.equal(await web.evaluate(c=>c.execute(':quit')),403);
@@ -1207,7 +1264,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await web.evaluate(c=>c.reconnect());
  await until(c=>c.connected()&&c.element('subtitle').textContent.endsWith('第 1 回合')&&!c.draft.disabled);
  // The branch starts at turn one, but the opening keeps the root scene's clock.
- assert.equal(await web.evaluate(c=>c.openingTime()),'2026-09-04T08:00:00+09:00');
+ assert.equal(await web.evaluate(async c=>(await c.firstTurn()).openingTime),'2026-09-04T08:00:00+09:00');
  assert.equal(await page.evaluate(path=>fetch(path).then(r=>r.status),generated),200);
  assert.equal(await page.evaluate(path=>fetch(path).then(r=>r.status),late),404);
  assert.deepEqual(await web.evaluate(async c=>(await c.state()).readyBackgrounds),[{src:forecast,predicted:true}]);
@@ -1540,7 +1597,8 @@ async function checkStagedChoreography(
     '巧克力：*凑向香草*蛋糕烤好了吗？',
     '巧克力：*直起身*那我来端吧。'
    ].join('\n'),
-   backgrounds:['/adv/shop-day.png','/adv/shop-day.png','/adv/shop-day.png','/adv/shop-day.png','/adv/shop-day.png'],
+   backgrounds:['/adv/living-dawn.png','/adv/living-dawn.png','/adv/living-morning.png','/adv/living-night.png','/adv/living-night.png'],
+   transitions:[null,null,'gradual','light','skip'],
    direction:[
     {
      camera:'normal',cue:'cut',action:null,actors:solo,
@@ -1581,8 +1639,9 @@ async function checkStagedChoreography(
   }]
  };
  for(const [label,resize,width,height] of [
-  ['desktop',desktop,1440,900],
-  ['mobile',touchViewport,844,390]
+  ['desktop',desktop,1440,810],
+  ['tablet',touchViewport,1024,768],
+  ['mobile',touchViewport,568,320]
  ] as const){
   await resize(width,height);
   const mounted=await page.evaluateHandle(async history=>{
@@ -1623,8 +1682,28 @@ async function checkStagedChoreography(
    assert(diagState.chZ>diagState.vZ,JSON.stringify(diagState));
    assert(diagState.vCenter<diagState.mid&&diagState.vCenter<diagState.chCenter,JSON.stringify(diagState));
 
-   // Advance to turn + toward page
-   await mounted.evaluate(r=>r.advance());
+   // Inspect both decoded backgrounds during a turn and an approach. Sample
+   // in the page's own animation loop so screenshot I/O can't skew the test.
+   const blend=await mounted.evaluate(async r=>{
+    r.advance();
+    while(r.bookmark().elapsed<420&&!r.bookmark().complete)await new Promise(requestAnimationFrame);
+    r.suspend('all');
+    const root=document.getElementById('staging-check')!;
+    const layers=Array.from(root.querySelectorAll<HTMLElement>('.adv-bg:not([hidden])'),el=>{
+     const css=getComputedStyle(el);
+     return {opacity:Number(css.opacity),transform:css.transform,origin:css.transformOrigin};
+    });
+    const actors=Array.from(root.querySelectorAll('.adv-actor'),el=>getComputedStyle(el).opacity);
+    return {layers,actors};
+   });
+   assert.equal(blend.layers.length,2,JSON.stringify(blend));
+   assert.equal(blend.layers[0].opacity,1);
+   assert(blend.layers[1].opacity>0&&blend.layers[1].opacity<1,JSON.stringify(blend));
+   assert.equal(blend.layers[0].transform,blend.layers[1].transform);
+   assert.equal(blend.layers[0].origin,blend.layers[1].origin);
+   assert.deepEqual(blend.actors,['1','1']);
+   await screenshot('blend-'+label);
+   await mounted.evaluate(r=>r.suspend(null));
    await until(c=>c.element('staging-check').dataset.page==='1-2'&&c.element('staging-check').dataset.complete==='true');
    const turnState=await page.evaluate(()=>{
     const root=document.getElementById('staging-check')!;
@@ -1654,8 +1733,22 @@ async function checkStagedChoreography(
    assert.match(leanState.transform,/rotate\(-3deg\)/);
    await screenshot('staging-'+label);
 
-   // Advance to straighten page and confirm upright resting state
-   await mounted.evaluate(r=>r.advance());
+   // A time skip with the same background still blacks out the stage. Keep
+   // the new dialogue and the straighten action out of the black interval.
+   const blackout=await mounted.evaluate(async r=>{
+    r.advance();
+    const root=document.getElementById('staging-check')!;
+    const art=root.querySelector('.adv-art')!;
+    const black=()=>Number(getComputedStyle(art,'::before').opacity);
+    while(black()<1&&!r.bookmark().complete)await new Promise(requestAnimationFrame);
+    r.suspend('all');
+    return {black:black(),words:root.querySelector('.adv-line')!.textContent,elapsed:r.bookmark().elapsed};
+   });
+   assert.equal(blackout.black,1);
+   assert(!blackout.words.includes('那我来端吧'));
+   await screenshot('blackout-'+label);
+   assert.equal(await mounted.evaluate(r=>r.bookmark().elapsed),blackout.elapsed);
+   await mounted.evaluate(r=>r.suspend(null));
    await until(c=>c.element('staging-check').dataset.page==='1-4'&&c.element('staging-check').dataset.complete==='true');
    const upState=await page.evaluate(()=>{
     const root=document.getElementById('staging-check')!;
@@ -1664,6 +1757,8 @@ async function checkStagedChoreography(
    });
    assert.equal(upState.overflow,false,label+' straighten overflow');
    assert.match(upState.transform,/rotate\(0deg\)/);
+   assert.equal(await page.locator('#staging-check .adv-art').evaluate(el=>getComputedStyle(el,'::before').opacity),'0');
+   assert.match(await page.locator('#staging-check .adv-line').innerText(),/那我来端吧/);
   }finally{
    await mounted.evaluate(r=>{
     r.destroy();

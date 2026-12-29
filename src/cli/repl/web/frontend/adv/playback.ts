@@ -1,4 +1,4 @@
-import { choreography } from './motion.ts'
+import { pageTiming } from './motion.ts'
 import { graphemeEnds, pageText } from './line.ts'
 import { portraits } from './portraits.ts'
 import { mouthAt, pageSpeech, phraseTime } from './speech.ts'
@@ -7,7 +7,6 @@ import type { BackgroundState } from '../boundary.ts'
 import type { IdleSession, IdleStage } from './idle.ts'
 import { readStory, type Page } from './story.ts'
 
-const durations = { cut: 0, step: 400, slow: 760, fade: 350 }
 const speeds = { slow: 82, normal: 47, fast: 22, instant: 0 }
 // Also leave this much time for the last visible transition before auto advance.
 const expressionGap = 600
@@ -42,6 +41,7 @@ type Surface = {
   visible(): boolean
   showText(): void
   onPage(position: Position): void
+  onLineVisible?(visible: boolean): void
   onAuto(auto: boolean): void
   onComplete(complete: boolean): void
   onOverflow(more: boolean): void
@@ -150,6 +150,8 @@ function prepareLine(page: Page, previous: Page | undefined, animation: IdleStag
     },
     leave() {
       silence()
+      // Navigation can abandon a covered page before its first reaction.
+      if (first) return
       let restore = false
       for (const actor of actors) {
         if (!pending(actor) && !transitioning(actor)) continue
@@ -174,7 +176,8 @@ function prepareLine(page: Page, previous: Page | undefined, animation: IdleStag
 export function createPlayback(title: string, pages: Page[], ui: Surface) {
   const ids = new Set(pages.map(p => p.id))
   const { words, art, onEnd, onEarlier } = ui
-  let index: number, glyphs: ReturnType<typeof prepareLine>, elapsed: number, cursor: number, duration: number
+  let index: number, glyphs: ReturnType<typeof prepareLine>, elapsed: number, cursor: number
+  let timing: ReturnType<typeof pageTiming>, lineVisible: boolean | undefined
   let paint: (progress: number, restoring: boolean, paused: boolean) => void, complete: boolean | undefined, visibleCount: number
   let frame = 0, last = 0, auto = false, idle = 0, stopped = false, wasPaused = false
   let furthest = 0, restoreScroll: number | undefined
@@ -214,7 +217,14 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
 
   function wake() {
     if (stopped) return
-    if (ui.reduced()) glyphs?.silence()
+    if (ui.reduced() && glyphs) {
+      glyphs.silence()
+      if (elapsed < timing.duration) {
+        elapsed = timing.duration
+        animation?.stopLift()
+        draw()
+      }
+    }
     animation?.wake()
     if (ui.paused()) {
       flushIdleClock()
@@ -256,7 +266,13 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
   }
 
   function draw(dt = 0, restoring = false) {
-    const n = Math.min(glyphs.length, Math.floor(cursor))
+    const {duration, lineStart, reactionStart} = timing
+    const ready = elapsed >= lineStart
+    if (ready !== lineVisible) {
+      lineVisible = ready
+      ui.onLineVisible?.(ready)
+    }
+    const n = ready ? Math.min(glyphs.length, Math.floor(cursor)) : 0
     if (visibleCount !== n) {
       const before = visibleCount
       if (visibleCount < 0) words.replaceChildren(document.createTextNode(''))
@@ -265,13 +281,15 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
       visibleCount = n
       // When the next line no longer fits, reveal the rest for manual scrolling.
       // Never move the reader away from the line they are reading.
-      if (!restoring && n < glyphs.length && words.clientHeight && hasUnreadLines()) {
+      if (ready && !restoring && n < glyphs.length && words.clientHeight && hasUnreadLines()) {
         text.appendData(glyphs.slice(n))
         cursor = visibleCount = glyphs.length
       }
       measure()
     }
-    glyphs.advance(dt, visibleCount)
+    // Keep the preceding expression until the reveal. A dropped frame
+    // crossing the hold contributes only its visible tail to the line clock.
+    if (elapsed >= reactionStart) glyphs.advance(Math.min(dt, elapsed - reactionStart), visibleCount)
     paint(duration ? Math.min(elapsed / duration, 1) : 1, restoring, ui.paused())
     const done = visibleCount === glyphs.length && elapsed >= duration && !animation?.lifting()
     if (complete !== done) {
@@ -284,7 +302,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
   function finish() {
     animation?.stopLift()
     if (!glyphs.started) last = performance.now()
-    elapsed = duration
+    elapsed = timing.duration
     cursor = glyphs.length
     idle = 0
     draw()
@@ -301,7 +319,7 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     const dt = Math.max(0, now - last)
     last = now
     if (!complete) {
-      const delay = Math.min(duration, 220)
+      const delay = timing.blackout ? timing.lineStart : Math.min(timing.actorDuration, 220)
       const writing = Math.min(dt, Math.max(0, elapsed + dt - delay))
       const ms = speeds[ui.speed()]
       elapsed += dt
@@ -323,6 +341,10 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
 
   function display(next: number, mode: DisplayMode = 'play', mark?: Bookmark) {
     if (!Number.isInteger(next) || !pages[next] || stopped) return
+    // Only sequential playback or an explicit replay uses the preceding shot.
+    // Direct mounts, bookmark restores, and history jumps settle on the target.
+    const replaying = next === index && mode === 'restart'
+    const connected = replaying || (index === next - 1 && mode !== 'restore')
     animation?.stopLift()
     if (next === index) {
       cancelFrame()
@@ -340,18 +362,29 @@ export function createPlayback(title: string, pages: Page[], ui: Surface) {
     ui.showText()
     ui.onPage(position())
     ui.onOverflow(false)
-    glyphs = prepareLine(page, pages[index - 1], animation, mode)
-    duration = ui.reduced() || (!index && !page.action) ? 0 :
-      choreography(pages[index-1]??page,page)?.duration ?? durations[page.motion]
+    const previous = page.transition && !connected ? undefined : pages[index - 1]
+    glyphs = prepareLine(page, previous, animation, mode)
+    timing = pageTiming(previous ?? page, page)
     cursor = mark?.cursor ?? (mode === 'reply' || page.silent || ui.speed() === 'instant' ? glyphs.length : 0)
-    elapsed = mark?.elapsed ?? 0
+    elapsed = ui.reduced() || (mark && page.transition && !connected) ? timing.duration : mark?.elapsed ?? 0
     idle = 0
-    paint = prepareStage(art, pages, index, preload, animation)
+    paint = prepareStage(art, pages, index, preload, animation, timing)
     visibleCount = -1
     complete = undefined
     restoreScroll = mark?.scroll ?? 0
-    if (mode === 'settle' || (mode === 'reply' && !page.staging?.moves.length) || mark?.complete) finish()
-    else draw(0, mode === 'restore')
+    if (mode === 'settle' || (mode === 'reply' && !timing.transition && !page.staging?.moves.length) || mark?.complete) {
+      finish()
+    } else {
+      // A replay may already have the target expression on the shared canvas.
+      if (animation && previous && elapsed < timing.reactionStart && replaying) {
+        for (const {id, expression} of previous.actors) {
+          const end = expression?.after.at(-1)
+          animation.expression(id, end?.target ?? expression?.initial ?? null,
+            end ? end.eye : expression?.initial_eye ?? null, true)
+        }
+      }
+      draw(0, mode === 'restore')
+    }
     last = performance.now()
     wasPaused = ui.paused()
     wake()

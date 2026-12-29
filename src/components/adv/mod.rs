@@ -8,7 +8,7 @@ pub use boundary::{
     Action, Binding, Cache, Camera, Catalog, Checked, CheckedTrack, Cue, Decision, Directed,
     Direction, DirectionExpression, DirectionFrame, DirectionSlot, Director, IdleFrame,
     IdlePortrait, IdleTimelines, Installation, Job, Painting, Policy, Portraits, Protocol,
-    Rejection, Repair, Scope, Settings, Timeline, line_dialogue,
+    Rejection, Repair, Scope, Settings, Timeline, Transition, line_dialogue,
 };
 pub(crate) use boundary::{CacheSnapshot, ImageLease, ImageReference};
 use nekos_inference::types::{CallInput, CallOptions, StructuredRequest};

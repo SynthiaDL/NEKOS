@@ -14,7 +14,7 @@ fn first_page(
     let track = Track {
         data: serde_json::from_value(json!({
             "status":"selected","start":start,"pages":1,"input_pages":0,
-            "changes":[{"page":1,"background":target}]
+            "changes":[{"page":1,"narrative":"continuous","background":target}]
         }))
         .unwrap(),
         extension: Some(serde_json::from_value(locations).unwrap()),

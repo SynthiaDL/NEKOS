@@ -2237,11 +2237,19 @@ fn adv_projects_only_current_pages_viewpoint_start_and_space_catalog() {
     let images = catalog.as_array().unwrap();
     assert!(!images.is_empty());
     for image in images {
-        assert_eq!(image.as_object().unwrap().len(), 4);
-        for key in ["id", "title", "condition", "space"] {
+        assert_eq!(image.as_object().unwrap().len(), 6);
+        for key in ["id", "title", "condition", "space", "site", "base"] {
             assert!(image[key].is_string());
         }
     }
+    let dawn = images
+        .iter()
+        .find(|image| image["id"] == "living-dawn")
+        .unwrap();
+    assert_eq!(dawn["site"], "living");
+    assert_eq!(dawn["base"], "living-morning");
+    assert!(dawn.get("view").is_none());
+    assert!(!req.schema.to_string().contains("living-morning"));
     assert_eq!(
         input,
         serde_json::json!({"start":"unlisted","viewpoint":"嘉祥","input_pages":1,"pages":["玩家原话","红豆：CANDIDATE_NARRATIVE"]})
@@ -2292,6 +2300,10 @@ fn adv_projects_only_current_pages_viewpoint_start_and_space_catalog() {
     assert!(dir.schema["properties"]["shots"].is_object());
     assert!(req.schema["properties"].get("moves").is_none());
     assert!(!req.input.text().contains("playerNear"));
+    for field in ["catalog", "transitions", "narrative"] {
+        assert!(payload.get(field).is_none(), "{field}");
+        assert!(dir.schema["properties"].get(field).is_none(), "{field}");
+    }
     assert_eq!(
         payload["expressions"]["eyes"],
         serde_json::json!({

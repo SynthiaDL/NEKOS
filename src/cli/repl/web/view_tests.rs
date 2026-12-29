@@ -280,6 +280,9 @@ async fn published_page_handles_bounds_and_opening() {
     assert_eq!(first_json["openingTime"], "2025-12-31T23:00:00Z");
     assert_eq!(first_json["openingBackground"], "/adv/living-morning.png");
     assert_eq!(first_json["turns"].as_array().unwrap().len(), 1);
+    let turn = &first_json["turns"][0];
+    assert_eq!(turn.get("backgrounds"), Some(&Value::Null));
+    assert_eq!(turn.get("transitions"), Some(&Value::Null));
 }
 
 #[tokio::test]
@@ -312,15 +315,23 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
             &json!({"elapsed_minutes": 1, "narrative": format!("body-{seq}")}),
         )
         .unwrap();
+        let changes = match seq {
+            1 => json!([{"page":2,"background":"living-dawn","narrative":"continuous"}]),
+            2 => json!([
+                {"page":1,"background":"living-morning","narrative":"light"},
+                {"page":2,"background":"living-morning","narrative":"skip"}
+            ]),
+            _ => json!([]),
+        };
         let background = Document::encode(
             "nekos.adv.backgrounds",
-            1,
+            2,
             &json!({
                 "status": "selected",
-                "start": "living-morning",
+                "start": if seq == 2 { "living-dawn" } else { "living-morning" },
                 "input_pages": 1,
                 "pages": 2,
-                "changes": []
+                "changes": changes
             }),
         )
         .unwrap();
@@ -427,7 +438,7 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
     let model_bytes: Arc<[u8]> = Arc::from(b"fake-gzip-psb".as_slice());
     let driver_bytes: Arc<[u8]> = Arc::from(b"export const driver = 1;".as_slice());
 
-    let published = Published {
+    let mut published = Published {
         opening_time: snapshot.opening_time,
         story: Some(snapshot.story),
         adv: snapshot.adv,
@@ -582,6 +593,14 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
     let first = published.page(1);
     let first_json: Value =
         serde_json::from_slice(&to_bytes(first.into_body(), 65_536).await.unwrap()).unwrap();
+    assert_eq!(
+        first_json["turns"][0]["backgrounds"],
+        json!(["/adv/living-morning.png", "/adv/living-dawn.png"])
+    );
+    assert_eq!(
+        first_json["turns"][0]["transitions"],
+        json!([null, "gradual"])
+    );
     let shot = &first_json["turns"][0]["direction"][1]["actors"];
     assert_eq!(
         shot[0]["expression"],
@@ -618,6 +637,11 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
     assert_eq!(latest_json["before"], json!(1));
     assert_eq!(latest_json["turns"].as_array().unwrap().len(), 15);
     assert_eq!(latest_json["assets"]["portraits"], true);
+    assert_eq!(
+        latest_json["turns"][0]["transitions"],
+        json!(["light", "skip"])
+    );
+    assert_eq!(latest_json["turns"][1]["transitions"], json!([null, null]));
     let actors = &latest_json["turns"][0]["direction"][0]["actors"];
     assert_eq!(
         actors[0]["expression"],
@@ -636,4 +660,12 @@ async fn paired_assets_include_unseen_actors_and_negotiate_gzip() {
             .iter()
             .any(|url| url == "/adv/living-morning.png")
     );
+
+    published.portraits = None;
+    let body = to_bytes(published.page(16).into_body(), 65_536)
+        .await
+        .unwrap();
+    let empty: Value = serde_json::from_slice(&body).unwrap();
+    assert!(empty["turns"][0]["direction"].is_null());
+    assert_eq!(empty["turns"][0]["transitions"], json!(["light", "skip"]));
 }

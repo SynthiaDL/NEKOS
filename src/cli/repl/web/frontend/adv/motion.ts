@@ -152,6 +152,24 @@ function depth(state: PoseState, id: string) {
 }
 const isEnter = (op: Move['op']) => op === 'enter' || op === 'enter_toward'
 
+const durations = { cut: 0, step: ACTION_MS, slow: 760, fade: 350 }
+const fades = {
+  door: { out: 320, hold: 0, in: 400 },
+  travel: { out: 490, hold: 80, in: 630 },
+  skip: { out: 740, hold: 320, in: 940 }
+}
+
+function curtainAt(transition: Page['transition'], start: number) {
+  if (transition !== 'door' && transition !== 'travel' && transition !== 'skip') return
+  const fade = fades[transition]
+  const swap = start + fade.out
+  const reveal = swap + fade.hold
+  return {
+    swap, reveal, end: reveal + fade.in,
+    opacity: (ms: number) => ms < swap ? windowAt(ms, start, fade.out) : 1 - windowAt(ms, reveal, fade.in)
+  }
+}
+
 export function choreography(previous: Page, page: Page) {
   const stage = page.staging
   if (!stage) return
@@ -195,9 +213,6 @@ export function choreography(previous: Page, page: Page) {
     (a) => reframed(a.id) || (position(prior, a.id) === undefined && !enters.some((m) => m.who === a.id))
   )
   const replace = page.actors.some((a) => prior.actors.some((b) => b.id === a.id && b.src !== a.src))
-  const outEnd = pre + (oldFade ? FADE_MS : 0)
-  const inEnd = outEnd + (newFade ? FADE_MS : 0)
-  const bodyStart = inEnd
   const moving = page.actors.filter(
     (a) => !reframed(a.id) && position(prior, a.id) !== undefined && position(prior, a.id) !== a.x
   )
@@ -232,7 +247,13 @@ export function choreography(previous: Page, page: Page) {
   const exitWalk = (m: Move) => enterWalkMs(m, position(prior, m.who)!, priorLens)
   const exitTotal = (m: Move) => (start.nearPlayer.includes(m.who) ? CLOSE_EXIT_WALK_DELAY_MS : 0) + exitWalk(m)
   const exitTime = exits.length ? Math.max(...exits.map((m, idx) => idx * STAGGER_MS + exitTotal(m))) : 0
+  // Finish the old shot's explicit blocking before darkening it. A fully
+  // covered regroup needs no second pair of portrait fades.
+  const curtain = previous !== page ? curtainAt(page.transition, pre + exitTime) : undefined
+  const outEnd = curtain?.swap ?? pre + (oldFade ? FADE_MS : 0)
+  const bodyStart = curtain?.end ?? outEnd + (newFade ? FADE_MS : 0)
   const enterStart = (m: Move) => {
+    if (curtain) return curtain.end
     const side = edge(m, position(page, m.who)!)
     const exitWait = exits.some((x) => edge(x, position(prior, x.who)!) === side)
       ? exitTime
@@ -291,19 +312,21 @@ export function choreography(previous: Page, page: Page) {
   const gestureStart = Math.max(pathsEnd, moveStart + moveTime)
   const duration = Math.max(
     gestureStart + gestureTotalMs,
-    replace ? FADE_MS : 0,
-    page.action ? ACTION_MS : 0
+    replace && !curtain ? FADE_MS : 0,
+    page.action ? (curtain?.end ?? 0) + ACTION_MS : 0
   )
+  const playerStep = events.some((m) => m.who === '玩家' && (m.op === 'toward' || m.op === 'back'))
   function view(ms: number) {
     if (first || ms >= duration) {
       return { pan: state.pan, zoom: state.playerNear ? 1 : 0 }
     }
-    const panProgress = windowAt(
+    const panProgress = curtain && !turn ? Number(ms >= curtain.swap) : windowAt(
       ms,
       moveStart + (turn && enters.length ? TURN_ENTER_VIEW_DELAY_MS : 0),
       turnViewMs
     )
-    const zoomProgress = windowAt(ms, moveStart, state.playerNear ? TOWARD_MS : BACK_MS)
+    const zoomProgress = curtain && !playerStep ? Number(ms >= curtain.swap) :
+      windowAt(ms, moveStart, state.playerNear ? TOWARD_MS : BACK_MS)
     return {
       pan: mix(start.pan, state.pan, panProgress),
       zoom: mix(start.playerNear ? 1 : 0, state.playerNear ? 1 : 0, zoomProgress)
@@ -356,8 +379,10 @@ export function choreography(previous: Page, page: Page) {
       const steps = Math.max(2, Math.round(walkDur / 520))
       dip = walkBob(t, steps, 0.85)
       pass = t === 0 ? 0 : crossingPass(exit, x, path, priorLens, prior.actors)
-    } else if (from === undefined || to === undefined || reframed(id)) {
-      opacity = old ? 1 - windowAt(ms, pre, FADE_MS) : windowAt(ms, outEnd, FADE_MS)
+    } else if (from === undefined || to === undefined || (reframed(id) && !(curtain && (swap || partner)))) {
+      opacity = curtain
+        ? Number(old ? ms < curtain.swap : ms >= curtain.swap)
+        : old ? 1 - windowAt(ms, pre, FADE_MS) : windowAt(ms, outEnd, FADE_MS)
     } else if (swap) {
       const rear = swap.to === id
       const dx = Math.abs(x1 - x0)
@@ -399,6 +424,7 @@ export function choreography(previous: Page, page: Page) {
     }
     const z0 = depth(start, id),
       z1 = depth(state, id)
+    const actorStep = events.some((m) => m.who === id && (m.op === 'toward' || m.op === 'back'))
     const zt =
       first || ms >= duration
         ? 1
@@ -410,8 +436,9 @@ export function choreography(previous: Page, page: Page) {
             )
           : exit
             ? windowAt(ms, pre + exits.indexOf(exit) * STAGGER_MS, EXIT_DEPTH_MS)
-            : windowAt(ms, moveStart, z0.scale > z1.scale ? BACK_MS : TOWARD_MS)
-    const actorStep = events.some((m) => m.who === id && (m.op === 'toward' || m.op === 'back'))
+            : curtain && !actorStep && !playerStep
+              ? Number(ms >= curtain.swap)
+              : windowAt(ms, moveStart, z0.scale > z1.scale ? BACK_MS : TOWARD_MS)
     if (actorStep) dip += walkBob(zt, 2, 0.75)
     const scale = mix(z0.scale, z1.scale, zt) * (swap ? 1 + 0.07 * pass : 1)
     const rank = zt === 0 ? z0.rank : zt === 1 ? z1.rank : Math.max(z0.rank, z1.rank)
@@ -422,7 +449,8 @@ export function choreography(previous: Page, page: Page) {
       (m) => m.who === id && ['lean', 'bow', 'lean_hold', 'straighten'].includes(m.op)
     )
     const gDur = gesture ? gestureMs(gesture.op) : GESTURE_HOLD_MS
-    const g = first || ms >= duration ? 1 : clamp((ms - gestureStart) / gDur)
+    const g = first || ms >= duration ? 1 : curtain && !gesture ? Number(ms >= curtain.swap) :
+      clamp((ms - gestureStart) / gDur)
     const bow = gesture?.op === 'bow'
     const lean =
       gesture?.op === 'lean'
@@ -449,8 +477,46 @@ export function choreography(previous: Page, page: Page) {
       dip += (bow ? 3.8 : 2.1) * lean
     }
     const pitch = lean * (bow ? 18 : 13)
-    const blend = windowAt(ms, 0, FADE_MS)
+    const blend = curtain ? Number(ms >= curtain.swap) : windowAt(ms, 0, FADE_MS)
     return { x, old, opacity, tilt, dip, scale, layer, side, path, pose, pitch, blend, ...view(ms) }
   }
-  return { duration, view, sample, first }
+  return { duration, view, sample, first, curtain }
+}
+
+// The stage and the typewriter share one elapsed time, but every track has
+// its own end. In particular a long change in light must not stretch a step.
+export function pageTiming(previous: Page, page: Page) {
+  const transition = previous === page ? undefined : page.transition
+  const plan = choreography(previous, page)
+  const legacy = previous === page && !page.action ? 0 : durations[page.motion]
+  const curtain = plan ? plan.curtain : curtainAt(transition, page.cue === 'exit' ? legacy : 0)
+  const actionStart = curtain?.end ?? 0
+  const cross = transition === 'gradual' ? 1600 : transition === 'light' ? 200 : 0
+  const actorDuration = plan?.duration ?? (curtain
+    ? actionStart + (page.cue === 'enter' || page.action ? legacy : 0)
+    : legacy)
+  const duration = Math.max(cross, actorDuration)
+  const reactionStart = curtain?.reveal ?? 0
+  const continuousLine = transition !== 'skip' && (!page.speaker || page.origin === 'input')
+  const lineStart = continuousLine ? 0 : reactionStart
+  function sample(fraction: number) {
+    const elapsed = duration * clamp(fraction)
+    const ms = Math.min(elapsed, actorDuration)
+    const target = !curtain || elapsed >= curtain.swap
+    const black = curtain?.opacity(elapsed) ?? 0
+    const blend = cross ? smooth(elapsed / cross) :
+      !transition && page.motion === 'fade' ? fraction : Number(target)
+    const liftMs = elapsed - actionStart
+    const liftProgress = !plan && !transition ? fraction : clamp(liftMs / ACTION_MS)
+    // Old directed pages describe an entrance or exit as a single cue.
+    // All other legacy changes land at the covered cut.
+    let progress = actorDuration ? ms / actorDuration : duration ? 1 : fraction
+    if (!plan && curtain) {
+      if (legacy && page.cue === 'exit') progress = clamp(elapsed / legacy)
+      else if (legacy && page.cue === 'enter') progress = clamp((elapsed - actionStart) / legacy)
+      else progress = Number(target)
+    }
+    return {ms, progress, liftMs, liftProgress, black, target, blend}
+  }
+  return {previous, plan, duration, actorDuration, transition, blackout: !!curtain, lineStart, reactionStart, sample}
 }

@@ -37,8 +37,10 @@ function load(el: HTMLImageElement, src: string, file?: Promise<Blob>) {
     if (loaded) delete el.dataset.failed
     else el.dataset.failed = 'yes'
     const previous = el.previousElementSibling
+    // A failed decode during a fade to black must not cut the old shot
+    // short. The stage owns that shot until the destination is fully due.
     if (el.classList.contains('adv-bg') && previous?.classList.contains('adv-out') &&
-        (!loaded || el.style.opacity === '1')) previous.remove()
+        el.style.opacity === '1') previous.remove()
   }
   function decode(url: string) {
     el.src = url
@@ -59,13 +61,15 @@ function load(el: HTMLImageElement, src: string, file?: Promise<Blob>) {
   decoding.set(el, result.then(() => settle(true), () => settle(false)))
 }
 
+export const isPrivateSource = (src: string) => /^(?:https?:\/\/[^/]+)?\/api\/adv\//.test(src)
+
 export function imageNode(src: string) {
   const el = new Image()
   el.alt = ''
   el.draggable = false
   el.hidden = true
   el.dataset.source = src
-  if (/^(?:https?:\/\/[^/]+)?\/api\/adv\//.test(src)) el.dataset.private = 'yes'
+  if (isPrivateSource(src)) el.dataset.private = 'yes'
   return el
 }
 

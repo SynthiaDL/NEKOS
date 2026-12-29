@@ -149,22 +149,56 @@ test('从指定页切换、同页正文不变、跨轮继承，分叉从各自�
   const catalog = ['a','b','c']
   const original = ['提到远方','走进室内','还在里面','回到门外']
   const t = bindBackgrounds(catalog, 'a', original, [
-    {page:2, background:'b'}, {page:4, background:'a'}
+    {page:2, background:'b', transition:'door'}, {page:4, background:'a', transition:'travel'}
   ])
   assert.deepEqual(t.frames.map(f=>f.background), ['a','b','b','a'])
+  assert.deepEqual(t.frames.map(f=>f.transition), [null,'door',null,'travel'])
   assert.deepEqual(t.frames.map(f=>f.data), original)
   assert.deepEqual(t.required, ['a','b'])
   assert.equal(bindBackgrounds(catalog, t.end, ['续'], []).end,'a')
   assert.equal(bindBackgrounds(catalog, t.frames[2].background, ['分叉'], []).end,'b')
-  assert.deepEqual(bindBackgrounds(catalog,'a',['走入'],[{page:1,background:'b'}]).required,['b'])
+  assert.deepEqual(bindBackgrounds(catalog,'a',['走入'],[{page:1,background:'b',transition:'door'}]).required,['b'])
+  const overnight = bindBackgrounds(catalog, 'a', ['隔天','继续'], [{page:1,background:'a',transition:'skip'}])
+  assert.deepEqual(overnight.frames.map(f=>[f.background,f.transition]), [['a','skip'],['a',null]])
 })
 
 test('拒绝未知背景、无效或重复切换和倒序', () => {
   const apply = (changes: BackgroundChange[]) => bindBackgrounds(['a','b','c'],'a',['x','y'],changes)
-  for (const page of [0,-1,1.5,3]) assert.throws(()=>apply([{page,background:'b'}]), /页码/)
-  for (const page of [1,2]) assert.throws(()=>apply([{page:2,background:'b'},{page,background:'c'}]), /页码/)
-  for (const background of ['a','d']) assert.throws(()=>apply([{page:2,background}]), /目标背景/)
+  const cut = (page:number, background:string): BackgroundChange => ({page,background,transition:'cut'})
+  for (const page of [0,-1,1.5,3]) assert.throws(()=>apply([cut(page,'b')]), /页码/)
+  for (const page of [1,2]) assert.throws(()=>apply([cut(2,'b'),cut(page,'c')]), /页码/)
+  for (const background of ['a','d']) assert.throws(()=>apply([cut(2,background)]), /目标背景/)
+  assert.throws(()=>apply([{...cut(2,'b'),transition:'fade'} as unknown as BackgroundChange]), /转场/)
   assert.throws(()=>bindBackgrounds(['b'],'c',['x'],[]),/起始/)
+})
+
+test('手写演示保留旧的动作字段，新增转场不依赖人物分镜，跳时可留在同一背景', () => {
+  const old = {id:'first',turn:1,player:'',speaker:null,silent:false,text:'天色将晚。',motion:'fade',background:'a.png',actors:[]}
+  const read = (next:unknown) =>
+    readStory({title:'预览',pages:[old,next]}, 'https://localhost/').pages
+  const next = {...old,id:'next',background:'b.png',motion:'cut'}
+  assert.equal(read(next)[0].motion,'fade')
+  for (const transition of ['gradual','light','cut','door','travel','skip']) {
+    const [first,second] = read({...next,transition})
+    assert.equal(first.transition,undefined)
+    assert.equal(second.transition,transition)
+    assert.equal(second.motion,'cut')
+  }
+  assert.equal(read({...next,transition:'skip',background:'./a.png'})[1].transition,'skip')
+  assert.throws(()=>read({...next,transition:'light',background:'./a.png'}), /transition/)
+  assert.throws(()=>read({...next,transition:'fade'}), /transition/)
+})
+
+test('巡览按相邻机位底图和地点换景，差分互切时沿用同一机位', () => {
+  const background = (id:string, place:string, reference:string|null = null) =>
+    ({id, place, reference, title:id, condition:'日间', caption:'空镜'})
+  const backgrounds = [
+    background('dawn','shop','seats'), background('night','shop','seats'),
+    background('seats','shop'), background('counter','shop'), background('stove','kitchen')
+  ]
+  const {pages} = tour({scenes:{demo:'dawn'},backgrounds},'demo')
+  assert.deepEqual(pages.map(p=>p.transition), [null,'gradual','gradual','cut','travel'])
+  assert(pages.every(p=>p.motion === 'cut'))
 })
 
 test('背景清单、预览与历史地址使用相同的内置编号边界', async () => {

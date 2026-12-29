@@ -10,7 +10,7 @@ use std::{fs, io::Cursor, path::Path, sync::Arc, time::Duration};
 
 fn variation(id: &str, reference: &str) -> Value {
     json!({
-        "changes":[{"page":1, "background":id}],
+        "changes":[{"page":1, "background":id, "narrative":"continuous"}],
         "additions":[{"id":id, "title":"晚景", "mode":"variation",
                       "reference":reference, "space":null, "condition":"夜晚"}],
         "predictions":[]
@@ -131,14 +131,11 @@ async fn legacy_background_becomes_an_independent_base_only_after_offline_upgrad
     let child = runtime.run_turn(&id, "", "after-upgrade").await.unwrap();
     let snapshot = runtime.session_snapshot(&id).await.unwrap();
     assert!(snapshot.adv.arrived(asset));
-    let child_id = snapshot
-        .adv
-        .get(&child.turn_id)
-        .unwrap()
-        .jobs()
-        .next()
-        .unwrap()
-        .id();
+    let old = snapshot.adv.get(&turn.turn_id).unwrap();
+    let variation = snapshot.adv.get(&child.turn_id).unwrap();
+    assert_eq!(json!(old.transitions()), json!(["cut"]));
+    assert_eq!(json!(variation.transitions()), json!(["gradual"]));
+    let child_id = variation.jobs().next().unwrap().id();
     assert!(
         read_authorized(runtime.image_access(), &snapshot.adv, child_id)
             .await
@@ -158,7 +155,7 @@ async fn reference_follows_original_camera_pixels_and_branch_history() {
     };
     let evidence = spec.evidence_dir.as_ref().unwrap();
     let angle = json!({
-        "changes":[{"page":1,"background":"local-reverse"}],
+        "changes":[{"page":1,"background":"local-reverse","narrative":"continuous"}],
         "additions":[{"id":"local-reverse","title":"反向","mode":"new_angle",
             "reference":"local-night","space":"从桌边面向大门","condition":"白天"}],
         "predictions":[]
@@ -187,10 +184,16 @@ async fn reference_follows_original_camera_pixels_and_branch_history() {
     // A built-in variation points to a different PNG. A later change of
     // camera must not use the generated variation as its source, either.
     let mut fork = None;
-    for (key, expected, shade, mode) in [
-        ("night", "living-morning", 21, "variation"),
-        ("reverse", "living-morning", 21, "new_angle"),
-        ("reverse-night", "local-reverse", 105, "variation"),
+    for (key, expected, shade, mode, transition) in [
+        ("night", "living-morning", 21, "variation", "gradual"),
+        ("reverse", "living-morning", 21, "new_angle", "cut"),
+        (
+            "reverse-night",
+            "local-reverse",
+            105,
+            "variation",
+            "gradual",
+        ),
     ] {
         if key == "reverse" {
             fs::write(
@@ -202,6 +205,7 @@ async fn reference_follows_original_camera_pixels_and_branch_history() {
         let turn = runtime.run_turn(&id, "秘密剧情", key).await.unwrap();
         let snapshot = runtime.session_snapshot(&id).await.unwrap();
         let track = snapshot.adv.get(&turn.turn_id).unwrap();
+        assert_eq!(json!(track.transitions()), json!([transition, null]));
         let asset = track.jobs().next().unwrap().id();
         assert_eq!(
             track.details()["locations"]["additions"][0]["visual"]["reference"],

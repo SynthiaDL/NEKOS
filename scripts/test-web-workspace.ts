@@ -67,7 +67,7 @@ export async function checkWorkspaceChange(source:Page, url:string) {
         case '/api/history': {
           const frame={camera:'normal',cue:'cut',action:null,staging:null,actors:[{id:host,x:50,focus:true,expression:null}]}
           const turns=Array.from({length:count},(_,i)=>({
-            turn:i+1,time,input:'',backgrounds:['/adv/living-morning.png'],direction:host==='lemon'?null:[frame],
+            turn:i+1,time,input:'',backgrounds:['/adv/living-morning.png'],transitions:[null],direction:host==='lemon'?null:[frame],
             body:i===0?passage:
               i===1?'['+title()+'的灯亮了。]':'[来客推门走了进来。]',
           }))

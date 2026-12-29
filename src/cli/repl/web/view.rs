@@ -10,7 +10,7 @@ use super::{
     Arc, Code, Command, Executor, IntoResponse, Json, Response, Result, StructuredClient, Uuid,
     Value, error, header, json,
 };
-use nekos::components::context::StoryContext;
+use nekos::components::{adv::CheckedTrack, context::StoryContext};
 use std::io::Write as _;
 
 #[derive(Clone, Copy)]
@@ -373,11 +373,13 @@ impl Published {
         let turns: Vec<_> = rows
             .iter()
             .map(|row| {
+                let track = self.adv.get(&row.turn.id);
                 json!({
                     "turn":row.turn.turn_sequence, "input":row.turn.user_input,
                     "time":row.turn.end_time, "body":row.narrative,
-                    "backgrounds":self.adv.get(&row.turn.id).and_then(nekos::components::adv::CheckedTrack::backgrounds),
-                    "direction":self.portraits.as_ref().and_then(|_|self.adv.get(&row.turn.id)?.frames())
+                    "backgrounds":track.and_then(CheckedTrack::backgrounds),
+                    "transitions":track.and_then(CheckedTrack::transitions),
+                    "direction":self.portraits.as_ref().and(track).and_then(CheckedTrack::frames)
                 })
             })
             .collect();

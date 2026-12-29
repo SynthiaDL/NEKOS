@@ -44,6 +44,8 @@ NEKOS_CONFIG=runtime.toml cargo run -p nekos-tools --bin adv_probe -- --fixture 
 node scripts/adv-preview.ts --story <output-dir>/story.json
 ```
 
+判景结果使用当前请求导出的结构，每次变化都要注明相邻画面的叙事关系。回放摘要列出主机据此确认的逐页转场。即使关闭分镜，导出的故事也能演示转场。首张缺少前镜，或任一端是未随故事导出的自定义图片时，预览直接显示目标页。旧判景输出缺少叙事关系时不能直接作为当前结果重放。
+
 **夹具 JSON 格式**：`{ "title"?, "scene", "viewpoint"?, "turns": [{ "turn", "input", "narrative" }] }`。校验 `scene` 非空且已绑定背景目录、`turn >= 1` 严格递增；省略 `viewpoint` 时默认取 `runtime.player_character()`。
 
 对于带完整美术设定和空间说明的背景包，[离线出图清单工具](../../scripts/adv_art.py)仍可用于按背景清单与缺图请求列表离线整理待补图片简报（不读剧本文字，不调用模型）。

@@ -14,13 +14,13 @@ fn sparse_changes_require_increasing_in_range_pages_and_real_transitions() {
     };
     let schema = boundary::schema().unwrap();
     for changes in [
-        json!([{"page":0,"background":"shop-day"}]),
-        json!([{"page":4,"background":"shop-day"}]),
-        json!([{"page":1,"background":"../secret"}]),
-        json!([{"page":1,"background":"living-dawn"}]),
-        json!([{"page":2,"background":"shop-day"},{"page":2,"background":"unlisted"}]),
-        json!([{"page":2,"background":"shop-day"},{"page":1,"background":"unlisted"}]),
-        json!([{"page":2,"background":"shop-day","url":"extra"}]),
+        json!([{"page":0,"narrative":"continuous","background":"shop-day"}]),
+        json!([{"page":4,"narrative":"continuous","background":"shop-day"}]),
+        json!([{"page":1,"narrative":"continuous","background":"../secret"}]),
+        json!([{"page":1,"narrative":"continuous","background":"living-dawn"}]),
+        json!([{"page":2,"narrative":"continuous","background":"shop-day"},{"page":2,"narrative":"continuous","background":"unlisted"}]),
+        json!([{"page":2,"narrative":"continuous","background":"shop-day"},{"page":1,"narrative":"continuous","background":"unlisted"}]),
+        json!([{"page":2,"narrative":"continuous","background":"shop-day","url":"extra"}]),
     ] {
         assert!(
             selection()
@@ -29,12 +29,16 @@ fn sparse_changes_require_increasing_in_range_pages_and_real_transitions() {
         );
     }
     let answer = json!({"changes":[
-        {"page":1,"background":"shop-day"},
-        {"page":2,"background":"unlisted"},
-        {"page":3,"background":"living-dawn"}
+        {"page":1,"narrative":"continuous","background":"shop-day"},
+        {"page":2,"narrative":"continuous","background":"unlisted"},
+        {"page":3,"narrative":"continuous","background":"living-dawn"}
     ]});
     let (track, warning) = selection().accept(answer, &schema).unwrap();
     assert!(warning.is_none());
+    assert_eq!(
+        track.transitions().unwrap(),
+        [Some(Transition::Cut), None, None]
+    );
     assert_eq!(
         track.backgrounds().unwrap(),
         [
@@ -43,6 +47,167 @@ fn sparse_changes_require_increasing_in_range_pages_and_real_transitions() {
             Some("/adv/living-dawn.png")
         ]
     );
+}
+
+#[test]
+fn narrative_and_camera_jointly_determine_the_arrival_page_on_both_protocols() {
+    use Transition::*;
+    let timeline = Timeline::new(crate::catalog_fixture::catalog());
+    let paint = test_painting(false);
+    for (painting, schema) in [
+        (None, boundary::schema().unwrap()),
+        (Some(&paint), boundary::expanded_schema().unwrap()),
+    ] {
+        let accept = |start, changes| {
+            let mut response = json!({"changes":changes});
+            if painting.is_some() {
+                response["additions"] = json!([]);
+                response["predictions"] = json!([]);
+            }
+            Selection {
+                timeline: &timeline,
+                painting,
+                viewpoint: "甲",
+                start,
+                input_pages: 1,
+                page_count: 7,
+            }
+            .accept(response, &schema)
+        };
+        let changes = json!([
+            {"page":1,"background":"living-morning","narrative":"continuous"},
+            {"page":2,"background":"living-dawn","narrative":"light"},
+            {"page":3,"background":"living-morning","narrative":"skip"},
+            {"page":4,"background":"living-morning","narrative":"skip"},
+            {"page":6,"background":"shop-day","narrative":"door"},
+            {"page":7,"background":"living-morning","narrative":"travel"}
+        ]);
+        let (track, warning) = accept("living-dawn", changes).unwrap();
+        assert!(warning.is_none());
+        assert!(track.frames().is_none());
+        assert_eq!(
+            track.transitions().unwrap(),
+            [
+                Some(Gradual),
+                Some(Light),
+                Some(Skip),
+                Some(Skip),
+                None,
+                Some(Door),
+                Some(Travel)
+            ]
+        );
+        let frames = track.backgrounds().unwrap();
+        assert_eq!(frames[2..5], [Some("/adv/living-morning.png"); 3]);
+        assert_eq!(
+            track.details()["transitions"],
+            json!(["gradual", "light", "skip", "skip", null, "door", "travel"])
+        );
+        assert!(
+            track
+                .summary()
+                .contains("第 4 页 → living-morning（跳时慢淡黑）")
+        );
+        assert!(json!(track).get("transitions").is_none());
+
+        for (start, target, narrative, reason) in [
+            ("living-dawn", "living-morning", "door", "不同地点"),
+            ("living-dawn", "living-morning", "travel", "不同地点"),
+            ("living-dawn", "shop-day", "light", "同机位"),
+            ("living-dawn", "living-dawn", "light", "重复"),
+            ("living-dawn", "unlisted", "skip", "unlisted"),
+            ("unlisted", "unlisted", "skip", "unlisted"),
+            ("unlisted", "shop-day", "travel", "unlisted"),
+            ("living-dawn", "unknown", "skip", "未知目标背景"),
+            ("living-dawn", "shop-day", "cut", "schema"),
+        ] {
+            let error = accept(
+                start,
+                json!([{"page":1,"background":target,"narrative":narrative}]),
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains(reason), "{error}");
+        }
+        let old = accept(
+            "living-dawn",
+            json!([{"page":1,"background":"living-morning"}]),
+        )
+        .unwrap_err();
+        assert!(old.to_string().contains("schema"), "{old}");
+        let conflict = accept(
+            "living-dawn",
+            json!([
+                {"page":1,"background":"living-dawn","narrative":"skip"},
+                {"page":1,"background":"shop-day","narrative":"door"}
+            ]),
+        )
+        .unwrap_err();
+        assert!(conflict.to_string().contains("换景页码"), "{conflict}");
+    }
+}
+
+#[test]
+fn a_predicted_variation_is_classified_by_the_previous_picture_only_when_shown() {
+    let mut timeline = Timeline::new(crate::catalog_fixture::catalog());
+    let paint = test_painting(true);
+    let schema = boundary::expanded_schema().unwrap();
+    let select = |timeline: &Timeline, start, answer| {
+        Selection {
+            timeline,
+            painting: Some(&paint),
+            viewpoint: "甲",
+            start,
+            input_pages: 0,
+            page_count: 1,
+        }
+        .accept(answer, &schema)
+    };
+    let forecast = json!({
+        "changes":[],"predictions":["local-reverse","local-night"],
+        "additions":[
+            {"id":"local-reverse","mode":"new_angle","title":"反打","condition":"白天",
+             "reference":"living-dawn","space":"朝门"},
+            {"id":"local-night","mode":"variation","title":"夜色","condition":"夜晚",
+             "reference":"living-dawn","space":null}
+        ]
+    });
+    let (first, _) = select(&timeline, "living-morning", forecast).unwrap();
+    assert_eq!(first.transitions().unwrap(), [None]);
+    let night = first.jobs().find(|j| j.title() == "夜色").unwrap().id();
+    timeline.insert("a".into(), first);
+    assert!(!timeline.arrived(night));
+    let arrive = |background: &str, narrative: &str| {
+        json!({
+            "changes":[{"page":1,"background":background,"narrative":narrative}],
+            "predictions":[],"additions":[]
+        })
+    };
+    for (start, narrative, expected) in [
+        ("living-dawn", "continuous", Transition::Gradual),
+        ("local-reverse", "continuous", Transition::Cut),
+        ("shop-day", "door", Transition::Door),
+        ("shop-day", "travel", Transition::Travel),
+        ("shop-day", "skip", Transition::Skip),
+        ("local-night", "skip", Transition::Skip),
+    ] {
+        let mut branch = timeline.clone();
+        let (source, _) = select(&branch, "living-morning", arrive(start, "continuous")).unwrap();
+        branch.insert("b".into(), source);
+        let (track, warning) = select(&branch, start, arrive("local-night", narrative)).unwrap();
+        assert!(warning.is_none());
+        assert_eq!(track.transitions().unwrap(), [Some(expected)]);
+        assert_eq!(track.jobs().count(), 1);
+        assert_eq!(track.jobs().next().unwrap().id(), night);
+        branch.insert("c".into(), track);
+        assert!(branch.arrived(night));
+        assert!(!timeline.arrived(night));
+    }
+    let mut invalid = arrive("local-night", "light");
+    invalid["predictions"] = json!(["local-missing"]);
+    let error = select(&timeline, "local-reverse", invalid).unwrap_err();
+    assert!(error.to_string().contains("同机位"), "{error}");
+    let error = select(&timeline, "local-reverse", arrive("local-night", "travel")).unwrap_err();
+    assert!(error.to_string().contains("不同地点"), "{error}");
 }
 
 #[test]
@@ -127,7 +292,7 @@ fn discovery_enforces_privacy_prediction_and_identity_before_commit() {
         .accept(answer, &boundary::expanded_schema().unwrap())
     };
     let valid = json!({"id":"local-park","title":"公园","mode":"new_place","reference":null,"space":"树下的石板路","condition":"清晨"});
-    let visit = |place| json!({"changes":[{"page":1,"background":"local-park"}],"predictions":[],"additions":[place]});
+    let visit = |place| json!({"changes":[{"page":1,"narrative":"continuous","background":"local-park"}],"predictions":[],"additions":[place]});
     assert!(accept(visit(valid.clone())).is_ok());
     let mut angle = valid.clone();
     angle["mode"] = json!("new_angle");
@@ -175,8 +340,8 @@ fn discovery_enforces_privacy_prediction_and_identity_before_commit() {
     assert_eq!(track.details()["locations"]["additions"], json!([]));
     for bad in [
         json!({"changes":[],"predictions":[],"additions":[valid]}),
-        json!({"changes":[{"page":1,"background":"local-other"}],"predictions":[],"additions":[]}),
-        json!({"changes":[{"page":1,"background":"local-park"}],"predictions":[],"additions":[valid,valid]}),
+        json!({"changes":[{"page":1,"narrative":"continuous","background":"local-other"}],"predictions":[],"additions":[]}),
+        json!({"changes":[{"page":1,"narrative":"continuous","background":"local-park"}],"predictions":[],"additions":[valid,valid]}),
     ] {
         assert!(accept(bad).is_err());
     }
@@ -215,7 +380,7 @@ fn builtin_forecasts_need_no_job_and_cannot_erase_the_selected_route() {
         })
     };
     let mixed = json!({
-        "changes":[{"page":2,"background":"local-garden"}],
+        "changes":[{"page":2,"narrative":"continuous","background":"local-garden"}],
         "additions":[place("local-garden"),place("local-park")],
         "predictions":["shop-day","local-park"]
     });
@@ -282,7 +447,7 @@ fn rejected_forecasts_grant_no_access_and_cannot_hide_broken_arrivals() {
         })
     };
     let answer = json!({
-        "changes":[{"page":2,"background":"local-park"},{"page":3,"background":"shop-day"}],
+        "changes":[{"page":2,"narrative":"continuous","background":"local-park"},{"page":3,"narrative":"continuous","background":"shop-day"}],
         "additions":[place("local-park"),place("local-pier")],
         "predictions":["local-pier"]
     });
@@ -321,7 +486,7 @@ fn rejected_forecasts_grant_no_access_and_cannot_hide_broken_arrivals() {
     assert_eq!(timeline.registry_len(), 1);
     assert_eq!(timeline.image_ids(true).collect::<Vec<_>>(), [only_arrival]);
     let missing = json!({
-        "changes":[{"page":1,"background":"local-pier"}],
+        "changes":[{"page":1,"narrative":"continuous","background":"local-pier"}],
         "additions":[],"predictions":["local-unknown"]
     });
     assert!(
@@ -363,7 +528,7 @@ fn only_predictions_can_be_shed_to_meet_the_arrival_budget() {
     let mut changes = (1..count)
         .map(|i| {
             json!({
-                "page":i,"background":format!("local-{i}")
+                "page":i,"narrative":"continuous","background":format!("local-{i}")
             })
         })
         .collect::<Vec<_>>();
@@ -373,7 +538,7 @@ fn only_predictions_can_be_shed_to_meet_the_arrival_budget() {
     assert!(warning.unwrap().contains("预算"));
     assert_eq!(track.jobs().count(), count - 1);
     assert!(track.jobs().all(|job| !job.predicted()));
-    changes.push(json!({"page":count,"background":last}));
+    changes.push(json!({"page":count,"narrative":"continuous","background":last}));
     let arrival = json!({"changes":changes,"additions":places,"predictions":[last]});
     assert!(
         selection
@@ -403,7 +568,7 @@ fn reference_chain_respects_current_player_and_keeps_local_camera_identity() {
             page_count: 1,
         }
         .accept(
-            json!({"changes":[{"page":1, "background":place["id"]}],
+            json!({"changes":[{"page":1, "narrative":"continuous","background":place["id"]}],
             "predictions":[],"additions":[place]}),
             &schema,
         )
@@ -626,12 +791,9 @@ fn repair_check_validates_budget_and_instruction() {
     use std::num::NonZeroUsize;
 
     for attempts in [1, 2, 3] {
-        let checked = Repair::new(
-            NonZeroUsize::new(attempts).unwrap(),
-            "修正非法字段".into(),
-        )
-        .check()
-        .unwrap();
+        let checked = Repair::new(NonZeroUsize::new(attempts).unwrap(), "修正非法字段".into())
+            .check()
+            .unwrap();
         assert_eq!(checked.attempts(), attempts);
         assert_eq!(checked.instruction(), "修正非法字段");
     }

@@ -9,7 +9,7 @@ import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
 import { readPortraitManifest } from './adv-portraits.ts'
 import { readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
 import { bundle } from './build-web.ts'
-import { bindBackgrounds, requirePng } from './adv-backgrounds.ts'
+import { bindBackgrounds, requirePng, type BackgroundChange } from './adv-backgrounds.ts'
 import { catalogId } from '../src/cli/repl/web/frontend/adv/background.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -48,14 +48,20 @@ export function tour(bundle: Tour, scene: string) {
   }
   // The preview walks through the catalog. It never advances a game save.
   const ordered = [entries.get(first)!, ...bundle.backgrounds.filter(b => b.id !== first)]
-  const changes = ordered.slice(1).map(({ id }, i) => ({ page: i + 2, background: id }))
+  const changes = ordered.slice(1).map(({ id, place, reference }, i): BackgroundChange => {
+    const from = ordered[i]
+    // A catalog tour has no story suggesting a time skip or an adjacent doorway.
+    const transition = from.place !== place ? 'travel' :
+      (from.reference ?? from.id) === (reference ?? id) ? 'gradual' : 'cut'
+    return { page: i + 2, background: id, transition }
+  })
   const { frames } = bindBackgrounds(entries.keys(), first, ordered, changes)
   return {
     title: 'La Soleil · '+ (scene === 'la-soleil-sunday' ? '周日清晨' : '周五早晨') + ' · 背景预览',
-    pages: frames.map(({ data: {id, title, condition, caption}, background, changed }) => ({
+    pages: frames.map(({ data: {id, title, condition, caption}, background, transition }) => ({
       id, turn: 1, player: '', speaker: title + ' · ' + condition,
       text: caption, silent: false, background: './assets/' + background + '.png',
-      actors: [], motion: changed ? 'fade' : 'cut'
+      actors: [], motion: 'cut', transition
     }))
   }
 }

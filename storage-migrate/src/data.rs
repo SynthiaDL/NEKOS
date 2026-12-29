@@ -128,9 +128,15 @@ fn document_payload<'a>(
         }
         "nekos.adv.backgrounds" => {
             ensure!(turn.is_some(), "ADV backgrounds require a committed turn");
-            ensure!(version == 1, "unsupported ADV background version {version}");
+            ensure!(
+                matches!(version, 1 | 2),
+                "unsupported ADV background version {version}"
+            );
+            if version == 1 {
+                migrate_backgrounds_v1_to_v2(&mut value)?;
+            }
             inspect_backgrounds(&value, false)?;
-            1
+            2
         }
         "nekos.adv.direction" => {
             ensure!(
@@ -161,14 +167,17 @@ fn document_payload<'a>(
         }
         "nekos.adv.scenery" => {
             ensure!(
-                turn.is_some() && matches!(version, 1 | 2),
+                turn.is_some() && matches!(version, 1..=3),
                 "unsupported ADV scenery location/version"
             );
             if version == 1 {
                 migrate_scenery_v1_to_v2(&mut value)?;
             }
+            if version <= 2 {
+                migrate_scenery_v2_to_v3(&mut value)?;
+            }
             inspect_scenery(&value)?;
-            2
+            3
         }
         "nekos.options" => {
             ensure!(version == 1, "unsupported options version {version}");
@@ -1018,6 +1027,36 @@ fn migrate_scenery_v1_to_v2(value: &mut Value) -> Result<()> {
     Ok(())
 }
 
+// Older records only describe the images. Preserve their sequence without
+// inferring elapsed time, light switches or travel from dialogue.
+fn migrate_backgrounds_v1_to_v2(route: &mut Value) -> Result<()> {
+    if route["status"] == "unavailable" {
+        return Ok(());
+    }
+    for change in route
+        .get_mut("changes")
+        .and_then(Value::as_array_mut)
+        .context("invalid legacy ADV changes")?
+    {
+        let fields = change
+            .as_object_mut()
+            .context("invalid legacy ADV change")?;
+        ensure!(
+            !fields.contains_key("narrative"),
+            "unexpected legacy ADV narrative"
+        );
+        fields.insert("narrative".into(), json!("continuous"));
+    }
+    Ok(())
+}
+
+fn migrate_scenery_v2_to_v3(value: &mut Value) -> Result<()> {
+    let route = value
+        .get_mut("route")
+        .context("missing ADV scenery route")?;
+    migrate_backgrounds_v1_to_v2(route)
+}
+
 fn inspect_scenery(value: &Value) -> Result<()> {
     let route = &value["route"];
     ensure!(
@@ -1129,7 +1168,7 @@ fn inspect_backgrounds(value: &Value, expanded: bool) -> Result<()> {
     let mut previous = 0;
     for change in value["changes"].as_array().context("invalid ADV changes")? {
         ensure!(
-            change.as_object().is_some_and(|obj| obj.len() == 2),
+            change.as_object().is_some_and(|obj| obj.len() == 3),
             "invalid ADV change"
         );
         let page = change["page"].as_u64().context("missing ADV page")?;
@@ -1137,7 +1176,20 @@ fn inspect_backgrounds(value: &Value, expanded: bool) -> Result<()> {
         let id = change["background"]
             .as_str()
             .context("missing ADV background")?;
-        ensure!(target(id) && id != current, "invalid ADV background change");
+        ensure!(target(id), "invalid ADV background");
+        let narrative = change["narrative"].as_str();
+        ensure!(
+            matches!(
+                narrative,
+                Some("continuous" | "light" | "door" | "travel" | "skip")
+            ),
+            "invalid ADV narrative"
+        );
+        ensure!(
+            (id != current || narrative == Some("skip"))
+                && (narrative == Some("continuous") || (current != "unlisted" && id != "unlisted")),
+            "invalid ADV background change"
+        );
         current = id;
         previous = page;
     }
@@ -1519,11 +1571,9 @@ fn plan(db: &Connection, invalidate: bool, renames: &crate::ExpressionRenames) -
                 let current = match kind.as_str() {
                     "nekos.narrative" if (1..=2).contains(&version) => 2,
                     "nekos.adv.direction" if matches!(version, 1..=6) => 6,
-                    "nekos.adv.scenery" if matches!(version, 1 | 2) => 2,
-                    "nekos.response.writer"
-                    | "nekos.options"
-                    | "nekos.expression-tasks"
-                    | "nekos.adv.backgrounds"
+                    "nekos.adv.scenery" if matches!(version, 1..=3) => 3,
+                    "nekos.adv.backgrounds" if matches!(version, 1 | 2) => 2,
+                    "nekos.response.writer" | "nekos.options" | "nekos.expression-tasks"
                         if version == 1 =>
                     {
                         1

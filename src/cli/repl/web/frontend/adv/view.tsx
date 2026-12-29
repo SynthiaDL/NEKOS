@@ -61,6 +61,7 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
   const host = options.interaction
   const [pos, setPos] = createSignal<Position>({index, page: pages[index], total: pages.length, boundary: true})
   const [complete, setComplete] = createSignal(false)
+  const [lineVisible, setLineVisible] = createSignal(true)
   const [auto, setAuto] = createSignal(false)
   const [more, setMore] = createSignal(false)
   const lastRead = options.bookmark?.furthest
@@ -308,7 +309,7 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
         <button class="adv-advance" aria-label="完成当前页或翻页" aria-keyshortcuts="Space ArrowRight"/>
         <div class="adv-box adv-band">
           <div class="adv-heading">
-            <div hidden={line().silent} class={['adv-who', {
+            <div hidden={line().silent} style={{visibility: pending() || lineVisible() ? 'visible' : 'hidden'}} class={['adv-who', {
               'is-player': line().origin === 'input', 'is-narration': !line().speaker && line().origin !== 'input'
             }]}>
               <Show when={line().origin === 'input'}><span>{playerAction() ? '你的动作' : '你'}</span></Show>
@@ -412,7 +413,7 @@ export function mountAdv(root: HTMLElement, story: unknown, options: Options = {
       setMore(value)
       if (value) restoreFocus(focused)
     },
-    onAuto: setAuto, canEnd: () => !host?.locked(), onEnd: options.onEnd, onEarlier: options.onEarlier
+    onLineVisible: setLineVisible, onAuto: setAuto, canEnd: () => !host?.locked(), onEnd: options.onEnd, onEarlier: options.onEarlier
   })
   let artVisible = false
   const observer = new ResizeObserver(entries => {

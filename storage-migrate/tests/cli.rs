@@ -830,8 +830,10 @@ fn scenery_upgrade_preserves_routes_predictions_assets_and_tombstones() {
     });
     db.execute_batch(
         "INSERT INTO turns(id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time,usage_json)
-         VALUES ('root','s',NULL,'r',1,'i','time','[]'),('child','s','root','c',2,'i','time','[]');
-         INSERT INTO commit_documents VALUES ('child','nekos.adv.scenery',1,NULL);",
+         VALUES ('root','s',NULL,'r',1,'i','time','[]'),('child','s','root','c',2,'i','time','[]'),
+                ('next','s','child','n',3,'i','time','[]');
+         INSERT INTO commit_documents VALUES ('child','nekos.adv.scenery',1,NULL),
+            ('next','nekos.adv.backgrounds',1,NULL);",
     ).unwrap();
     db.execute(
         "INSERT INTO commit_documents VALUES('root','nekos.adv.scenery',1,?1)",
@@ -842,15 +844,15 @@ fn scenery_upgrade_preserves_routes_predictions_assets_and_tombstones() {
     let before = std::fs::read(&path).unwrap();
     let audit = nekos_storage_migrate::audit(&path).unwrap();
     assert!(audit.issues.is_empty(), "{:?}", audit.issues);
-    assert_eq!(audit.legacy_records, 2);
+    assert_eq!(audit.legacy_records, 3);
     assert_eq!(std::fs::read(&path).unwrap(), before);
     apply(&path).unwrap();
     let db = Connection::open(&path).unwrap();
-    let read = |turn: &str| {
+    let read = |turn: &str, kind: &str, version: u32| {
         db.query_row(
             "SELECT payload_json FROM commit_documents
-             WHERE turn_id=?1 AND kind='nekos.adv.scenery' AND version=2",
-            [turn],
+             WHERE turn_id=?1 AND kind=?2 AND version=?3",
+            (turn, kind, version),
             |row| row.get::<_, Option<String>>(0),
         )
         .unwrap()
@@ -860,8 +862,10 @@ fn scenery_upgrade_preserves_routes_predictions_assets_and_tombstones() {
         place["visual"]["mode"] = json!("new_place");
         place["visual"]["reference"] = Value::Null;
     }
-    assert_eq!(read("root"), Some(record));
-    assert_eq!(read("child"), None);
+    record["route"]["changes"][0]["narrative"] = json!("continuous");
+    assert_eq!(read("root", "nekos.adv.scenery", 3), Some(record));
+    assert_eq!(read("child", "nekos.adv.scenery", 3), None);
+    assert_eq!(read("next", "nekos.adv.backgrounds", 2), None);
     drop(db);
     let upgraded = std::fs::read(&path).unwrap();
     let audit = nekos_storage_migrate::audit(&path).unwrap();

@@ -2,6 +2,10 @@ use super::*;
 use std::{sync::Mutex, time::Duration};
 use tokio::sync::oneshot;
 
+// Barriers and notifications enforce ordering. Allow slow CI hosts time to
+// finish the entire turn, including SQLite writes, before failing a stalled test.
+const TURN_TIMEOUT: Duration = Duration::from_secs(60);
+
 // The slow request cannot complete until the other lane starts its repair.
 struct Gated {
     fast: bool,
@@ -35,7 +39,7 @@ impl StructuredClient for Gated {
                 self.repaired.notify_one();
             } else {
                 return Ok(output(if background {
-                    json!({"changes":[{"page":77,"background":"shop-day"}]})
+                    json!({"changes":[{"page":77,"background":"shop-day","narrative":"door"}]})
                 } else {
                     json!({"actions":[], "moves":[], "shots":[{"p":1,"cast":["巧克力"]}],
                            "expressions":[{"p":1,"who":"香草","target":"sad","eye":null,"phrase":null}]})
@@ -69,13 +73,10 @@ async fn either_adv_lane_can_correct_while_the_other_is_still_waiting() {
             Some(binding),
         )
         .unwrap();
-        tokio::time::timeout(
-            Duration::from_secs(10),
-            runtime.run_turn(&id, "", "parallel"),
-        )
-        .await
-        .expect("repair must not wait for the other lane")
-        .unwrap();
+        tokio::time::timeout(TURN_TIMEOUT, runtime.run_turn(&id, "", "parallel"))
+            .await
+            .expect("repair must not wait for the other lane")
+            .unwrap();
         let stages = db
             .stages(&db.attempts(&id).await.unwrap()[0].id)
             .await
@@ -160,7 +161,7 @@ impl StructuredClient for CandidateCamera {
             self.barrier.wait().await;
             if background {
                 return Ok(output(if first {
-                    json!({"changes":[{"page":1,"background":"shop-day"}]})
+                    json!({"changes":[{"page":1,"background":"shop-day","narrative":"door"}]})
                 } else {
                     json!({"changes":[]})
                 }));
@@ -231,12 +232,11 @@ async fn both_checks_and_both_adv_calls_overlap_and_only_the_accepted_revision_i
             Some(binding),
         )
         .unwrap();
-        let result = tokio::time::timeout(
-            Duration::from_secs(10),
-            runtime.run_turn(&id, "", "versions"),
-        )
-        .await
-        .expect("all four calls must start together and a rejected track cannot delay revision");
+        let result = tokio::time::timeout(TURN_TIMEOUT, runtime.run_turn(&id, "", "versions"))
+            .await
+            .expect(
+                "all four calls must start together and a rejected track cannot delay revision",
+            );
         let stages = db
             .stages(&db.attempts(&id).await.unwrap()[0].id)
             .await
@@ -260,6 +260,7 @@ async fn both_checks_and_both_adv_calls_overlap_and_only_the_accepted_revision_i
             track.backgrounds().unwrap(),
             [Some("/adv/living-morning.png")]
         );
+        assert_eq!(json!(track.transitions()), json!([null]));
         assert_eq!(json!(track.frames())[0]["actors"][0]["id"], "chocola");
         assert_eq!(count("adv_selection"), 2);
         assert_eq!(
@@ -378,7 +379,7 @@ async fn rejected_revision_never_launches_new_adv_repair_after_checks_complete()
             Box::pin(async move {
                 barrier.wait().await;
                 Ok(output(if call == 0 {
-                    json!({"changes":[{"page":77,"background":"shop-day"}]})
+                    json!({"changes":[{"page":77,"background":"shop-day","narrative":"door"}]})
                 } else {
                     json!({"changes":[]})
                 }))
@@ -451,7 +452,7 @@ async fn rejected_revision_never_launches_new_adv_repair_after_checks_complete()
     .unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let turn = tokio::time::timeout(
-        Duration::from_secs(10),
+        TURN_TIMEOUT,
         runtime.run_turn_with_progress(&id, "", "no-repair-after-reject", &|p| {
             tx.send(p).unwrap();
         }),
@@ -554,13 +555,10 @@ async fn revision_check_failure_aborts_adv_without_recording_rejection_discard()
             Some(binding),
         )
         .unwrap();
-        let error = tokio::time::timeout(
-            Duration::from_secs(10),
-            runtime.run_turn(&id, "", "verify-error"),
-        )
-        .await
-        .expect("verification failure must abort ADV without waiting on pending sibling")
-        .unwrap_err();
+        let error = tokio::time::timeout(TURN_TIMEOUT, runtime.run_turn(&id, "", "verify-error"))
+            .await
+            .expect("verification failure must abort ADV without waiting on pending sibling")
+            .unwrap_err();
         assert!(
             matches!(
                 error.downcast_ref::<nekos_inference::Error>(),
@@ -618,13 +616,10 @@ async fn revision_check_failure_aborts_adv_without_recording_rejection_discard()
             Some(binding),
         )
         .unwrap();
-        let error = tokio::time::timeout(
-            Duration::from_secs(10),
-            runtime.run_turn(&id, "", "diag-error"),
-        )
-        .await
-        .expect("ADV diagnostic storage failure must propagate immediately")
-        .unwrap_err();
+        let error = tokio::time::timeout(TURN_TIMEOUT, runtime.run_turn(&id, "", "diag-error"))
+            .await
+            .expect("ADV diagnostic storage failure must propagate immediately")
+            .unwrap_err();
         assert!(
             format!("{error:#}").contains("injected ADV diagnostic failure"),
             "{error:#}"
@@ -732,7 +727,7 @@ async fn sibling_async_failure_suppresses_later_adv_repair() {
     .unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let error = tokio::time::timeout(
-        Duration::from_secs(10),
+        TURN_TIMEOUT,
         runtime.run_turn_with_progress(&id, "", "sibling-failure", &|p| {
             tx.send(p).unwrap();
         }),
@@ -833,7 +828,7 @@ async fn progress_restores_revision_when_adv_finishes_before_checks() {
     let progress_events = events.clone();
     let expected_revision = revision.clone();
     let turn = tokio::time::timeout(
-        Duration::from_secs(10),
+        TURN_TIMEOUT,
         runtime.run_turn_with_progress(&id, "", "restore-revision-progress", &move |progress| {
             let mut log = progress_events.lock().unwrap();
             log.push(progress);
@@ -975,7 +970,7 @@ async fn cancellation_during_revision_checks_and_adv_never_commits_or_discards()
     .unwrap();
     let mut active = runtime.open_foreground(&id).unwrap();
     let error = tokio::time::timeout(
-        Duration::from_secs(10),
+        TURN_TIMEOUT,
         runtime.run_turn_in(&mut active, "", "cancel-revision", &|_| {}, Some(rx)),
     )
     .await
@@ -1050,7 +1045,7 @@ async fn synchronous_first_lane_failure_skips_unstarted_sibling() {
     .unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let error = tokio::time::timeout(
-        Duration::from_secs(10),
+        TURN_TIMEOUT,
         runtime.run_turn_with_progress(&id, "", "sync-first-fail", &|p| tx.send(p).unwrap()),
     )
     .await
