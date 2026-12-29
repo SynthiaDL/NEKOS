@@ -714,7 +714,11 @@ test('接管后保留其他版本的评看草稿，保存时继续输入可以�
     try {await note.fill('保存期间继续写下的意见')} finally {resume.resolve()}
     await page.getByText('已保存上一稿，后续修改还未保存。').waitFor()
     assert.equal(await note.inputValue(),'保存期间继续写下的意见')
-    assert.equal(await btn('保存标注').evaluate(el=>getComputedStyle(el).color),'rgb(255, 255, 255)')
+    const saveColor=await btn('保存标注').evaluate(async el=>{
+      await Promise.all(el.getAnimations().map(animation=>animation.finished))
+      return getComputedStyle(el).color
+    })
+    assert.equal(saveColor,'rgb(255, 255, 255)')
     await screenshot(page,'review-draft')
     await btn('保存标注').click()
     await page.getByText('已保存这版的实际观感').waitFor()
