@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { bundle } from './build-web.ts'
 
 export async function uiPreview() {
-  const files = new URL('../src/cli/repl/web/frontend/', import.meta.url)
+  const files = new URL('../web/', import.meta.url)
   const output = await bundle('gallery', {dev: true})
   const page = await readFile(new URL('preview/index.html', files))
   const assets = new Map<string, PreviewAsset>([

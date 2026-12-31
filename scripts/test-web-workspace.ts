@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import type {Page} from 'playwright-core'
 import layout from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
 import { readPortraitManifest } from './adv-portraits.ts'
-import type {Snapshot} from '../src/cli/repl/web/frontend/boundary.ts'
+import type {Snapshot} from '../web/protocol/boundary.ts'
 
 export async function checkWorkspaceChange(source:Page, url:string) {
   const context=await source.context().browser()!.newContext({
@@ -37,7 +37,12 @@ export async function checkWorkspaceChange(source:Page, url:string) {
   const ready=async(tab:Page)=>{
     await tab.locator('#link[data-ok=true]').waitFor()
     await tab.locator('#pages').getByText(title()+'的灯亮了。',{exact:false}).waitFor({state:'attached'})
+    await tab.locator('#menu').click()
+    await tab.locator('#home [data-page=guide]').click()
+    await tab.locator('#content-notice').waitFor()
     assert.equal(await tab.locator('#content-notice').textContent(),title())
+    await tab.locator('#panel [data-action=close]').click()
+    await tab.locator('#panel').evaluate(el=>!(el as HTMLDialogElement).open)
   }
   try {
     await context.route('**/content.json',route=>{
@@ -123,7 +128,9 @@ export async function checkWorkspaceChange(source:Page, url:string) {
     await sync(page)
     await page.locator('#identity').getByText('丙').waitFor()
     assert.equal(await draft.inputValue(),'留在原档的草稿')
+    await page.locator('#composer [data-page=ideas]').click()
     assert.equal(await page.locator('#hint').inputValue(),'')
+    await page.locator('#panel [data-action=close]').click()
     // Keep the long page and its scroll offset while a different tab appends.
     const mode=page.locator('#mode')
     await mode.click()

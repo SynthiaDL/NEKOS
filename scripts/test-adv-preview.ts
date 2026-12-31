@@ -5,9 +5,9 @@ import { bindBackgrounds, type BackgroundChange } from './adv-backgrounds.ts'
 import { preview, tour } from './adv-preview.ts'
 import { bundle as buildWeb } from './build-web.ts'
 import { checkPortraitCatalog } from './adv-portraits.ts'
-import { installPortraits, portraitPack } from '../src/cli/repl/web/frontend/adv/portraits.ts'
-import { historyPage } from '../src/cli/repl/web/frontend/boundary.ts'
-import { readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
+import { installPortraits, portraitPack } from '../web/adv/portraits.ts'
+import { historyPage } from '../web/protocol/boundary.ts'
+import { readStory } from '../web/adv/story.ts'
 
 function portraitFixture() {
   const lens = { anchorY:40, crop:450, maxHeightCqw:120, headroom:'standard' }

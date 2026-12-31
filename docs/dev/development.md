@@ -16,7 +16,7 @@
 | 当前业务文档编解码与领域投影 | 所属组件持久化边界 | 将领域解码、默认世界或业务迁移散入 SQL 层 |
 | 历史持久数据转换与旧库升级 | 独立 `storage-migrate` 包 | 在主程序正常读取或反序列化中隐式迁移 |
 | 原子提交、分支链、并发冲突、通用文档与数据库布局 | Storage / Contracts / Schema | 为新业务结果增加专用 SQL 接口或领域依赖 |
-| 参数解析、客户端装配、命令解析与终端展示 | CLI（`cli/`）与 `config/` | 让业务组件依赖命令行参数或终端 I/O |
+| 参数解析、客户端装配、命令解析、终端展示与 Web 服务 | 应用二进制（`src/bin/nekos/`）、前端（`web/`）与 `config/` | 让业务组件依赖命令行参数、终端 I/O 或 Web 传输 |
 
 组件完整拥有自身的业务模型、领域规则、配置与执行实现；跨组件协作通过拥有者公开的操作、结果或只读视图进行。Workflow 只组合公开契约，不访问组件内部状态布局。共用的回合上下文与错误契约在 `components/` 内按作用域共享，不重新引入顶层杂项 `domain`。共用抽象只服务于已出现的重复或明确新需求，不提前引入通用 DSL 或插件框架。
 
@@ -96,7 +96,7 @@
 
 ### TypeScript 源码规范
 
-Web 前端、Node.js 脚本、开发工具及其测试统一使用 TypeScript。仓库自有源码禁止新增 `.js`、`.jsx`、`.mjs` 和 `.cjs` 文件。第三方依赖、构建产物和本地实验目录不在检查范围内。浏览器直接加载的 [Service Worker](../../src/cli/repl/web/frontend/sw.js) 是唯一保留的 JavaScript 源文件，例外仅适用于该路径。若以后将它接入 TypeScript 构建，应保持对外的 `/sw.js` 地址并移除该例外。
+Web 前端、Node.js 脚本、开发工具及其测试统一使用 TypeScript。仓库自有源码禁止新增 `.js`、`.jsx`、`.mjs` 和 `.cjs` 文件。第三方依赖、构建产物和本地实验目录不在检查范围内。浏览器直接加载的 [Service Worker](../../web/sw.js) 是唯一保留的 JavaScript 源文件，例外仅适用于该路径。若以后将它接入 TypeScript 构建，应保持对外的 `/sw.js` 地址并移除该例外。
 
 每个 TypeScript 源文件都要纳入[浏览器配置](../../tsconfig.json)或 [Node 配置](../../tsconfig.node.json)的严格类型检查。Node 直接执行的脚本还要满足 `erasableSyntaxOnly`。新建目录时核对编译范围，避免独立入口或测试被漏掉。
 

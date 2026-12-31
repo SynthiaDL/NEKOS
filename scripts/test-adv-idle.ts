@@ -3,11 +3,11 @@ import { gzipSync } from 'node:zlib'
 import test, { type TestContext } from 'node:test'
 import manifestFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with { type: 'json' }
 import { readPortraitManifest } from './adv-portraits.ts'
-import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
-import { liftHeight } from '../src/cli/repl/web/frontend/adv/lift.ts'
-import { isLift } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
-import { createIdleSession, readFrame, type DeviceFactory, type IdleFrame } from '../src/cli/repl/web/frontend/adv/idle.ts'
-import { createDevice, prepareDriver, type BodyPose, type Device } from '../src/cli/repl/web/frontend/adv/emote.ts'
+import { installPortraits } from '../web/adv/portraits.ts'
+import { liftHeight } from '../web/adv/lift.ts'
+import { isLift } from '../web/adv/idle-format.ts'
+import { createIdleSession, readFrame, type DeviceFactory, type IdleFrame } from '../web/adv/idle.ts'
+import { createDevice, prepareDriver, type BodyPose, type Device } from '../web/adv/emote.ts'
 
 const { portraits: layoutFixture, binding: layoutBinding } = readPortraitManifest(manifestFixture)
 

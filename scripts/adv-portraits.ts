@@ -1,8 +1,8 @@
 // Build boundary shared by Cargo, the Web client and standalone previews.
 // Keep the schema compiler out of the browser bundle.
 import { Ajv, type AnySchema } from 'ajv'
-import type { PortraitCatalog } from '../src/cli/repl/web/frontend/adv/portraits.ts'
-import { isCurveLift, isLift, isTimelineName, SPECIAL_EYE_SLOTS, type Lift } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
+import type { PortraitCatalog } from '../web/adv/portraits.ts'
+import { isCurveLift, isLift, isTimelineName, SPECIAL_EYE_SLOTS, type Lift } from '../web/adv/idle-format.ts'
 
 function object(properties: Record<string, AnySchema>, required = Object.keys(properties)) {
   return { type: 'object', properties, required, additionalProperties: false }

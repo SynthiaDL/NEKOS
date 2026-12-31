@@ -1,0 +1,170 @@
+.composer {
+  flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2);
+  padding: 10px var(--writing) calc(14px + var(--bottom));
+  border-top: 1px solid var(--line); background: var(--card);
+}
+.toolbar, .review, .row { display: flex; align-items: center; min-width: 0 }
+.toolbar { gap: 7px }
+.composer:not([data-mode=stage]) .toolbar button {
+  flex: none; min-height: 40px; padding: 6px 13px; border-radius: 10px;
+  font-size: 15px; white-space: nowrap;
+}
+.author {
+  order: 1; margin-left: auto; font-weight: 400;
+  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.resume { order: 3; margin-left: 6px }
+.shortcut {
+  order: 2; border-left: 1px solid var(--line); margin-left: 6px; padding-left: 13px;
+  white-space: nowrap; font-size: 13px;
+}
+.composer:not([data-mode=text]) .shortcut, .composer[data-has-jump] .shortcut { display: none }
+.review { gap: 6px; flex: none; color: var(--adv-gold); font-size: var(--adv-ui) }
+.review span { white-space: nowrap }
+.row { gap: 10px; align-items: end }
+.composer .draft { flex: 1; min-height: 46px; padding: 8px 13px }
+.composer[data-mode] .send {
+  display: inline-grid; place-items: center; width: 46px; height: 46px;
+  padding: 0; font-size: 21px;
+}
+.send svg { width: 22px; height: 22px }
+.composer .send:disabled {
+  opacity: 1; color: light-dark(#516b61, #bcd1c7); background: light-dark(#e0ebe4, #354d45);
+}
+@media (pointer: coarse), (max-width: 760px), (max-height: 540px) {
+  .shortcut { display: none }
+}
+@media (max-width: 700px), (max-height: 540px) {
+  .composer { gap: 6px; padding-block: 7px calc(var(--space-2) + var(--bottom)) }
+  .toolbar, .review { gap: 5px }
+  .composer:not([data-mode=stage]) .toolbar button { font-size: 14px; padding-inline: 10px }
+}
+@media (max-width: 540px) {
+  .toolbar { gap: var(--space-1) }
+  .composer .toolbar button { min-width: 44px }
+  .composer:not([data-mode=stage]) .toolbar button { padding-inline: var(--space-2) }
+}
+@media (max-width: 390px) {
+  .composer:not([data-mode=stage]) .toolbar button { padding-inline: 6px }
+  .composer:not([data-mode=stage]):is([data-has-retry], [data-has-jump]) .author { display: none }
+  .review { font-size: 13px }
+}
+@media (max-height: 540px) {
+  .composer:not([data-mode=stage]) .toolbar button { padding-inline: var(--space-2) }
+  /* Fit full lines when the on-screen keyboard reduces available height. */
+  .composer .draft { min-height: 40px; line-height: 38px; padding-block: 0; max-height: calc(2lh + 2px) }
+  .composer[data-mode] .send { width: 40px; height: 40px; min-height: 40px }
+}
+@media (max-height: 540px) and (min-width: 540px) {
+  .composer { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 10px }
+  .composer[data-mode=text] .author { display: none }
+  .composer[data-mode=empty] .author { max-width: 6em }
+  .row { gap: 6px }
+}
+@media (max-width: 360px) {
+  .composer[data-has-jump][data-has-retry] .toolbar { gap: 2px }
+  .composer[data-has-jump][data-has-retry] .toolbar button { padding-inline: var(--space-1); font-size: 13px }
+}
+@media (max-height: 300px) {
+  .composer { padding-block: var(--space-1) calc(var(--space-1) + var(--bottom)); gap: var(--space-1) var(--space-2) }
+  .composer:not([data-mode=stage]) .toolbar button { min-height: 36px; padding-block: var(--space-1) }
+  .composer .draft { max-height: calc(1lh + 2px) }
+}
+
+/* Stage mode shares the ADV stage layout and scrim variables without adv.css hooks. */
+.composer[data-mode=stage] {
+  position: absolute; inset: auto 0 0; z-index: 1; isolation: isolate;
+  display: grid; grid-template-rows: var(--adv-row) var(--adv-copy);
+  grid-template-columns: minmax(0, 1fr);
+  height: var(--adv-height); gap: var(--adv-gap) 1em; align-items: stretch;
+  padding: 0 var(--adv-inset) var(--adv-foot); background: none; border: 0;
+  color: var(--adv-white); text-shadow: var(--adv-shadow);
+  font: var(--adv-font)/var(--adv-leading) var(--ui);
+}
+.composer[data-mode=stage]::before {
+  content: ""; position: absolute; inset: -68% 0 0; z-index: -1; pointer-events: none;
+  background: var(--adv-scrim);
+}
+.composer[data-mode=stage] .toolbar { font-size: var(--adv-font); gap: .35em }
+.composer[data-mode=stage] .toolbar::after {
+  order: -1; content: ""; height: 1px; flex: 1;
+  background: linear-gradient(90deg, #ffdf9f80, #ffdf9f08);
+}
+.composer[data-mode=stage] .author {
+  order: -2; margin: 0 .5em 0 0;
+  display: inline-flex; min-width: 0; max-width: 40%; align-items: center; gap: .5em;
+  color: var(--adv-gold); font: 650 clamp(17px, .98em, 30px)/1.4 var(--ui);
+  letter-spacing: .07em; white-space: nowrap;
+}
+.composer[data-mode=stage] .author strong {
+  overflow: hidden; text-overflow: ellipsis; font-weight: inherit;
+}
+.composer[data-mode=stage] .toolbar button {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: .36em;
+  height: var(--adv-row); min-height: 0; padding: 0 var(--adv-pad); border: 0;
+  font: 500 var(--adv-ui)/1.5 var(--ui); text-shadow: var(--adv-shadow);
+  white-space: nowrap; color: var(--adv-white); background: transparent; border-radius: 24px;
+}
+.composer[data-mode=stage] .toolbar .resume {
+  padding-inline: 1.25em; font-weight: 600; color: var(--adv-gold);
+  box-shadow: inset 0 0 0 1px #ffdf9f99; background: #392f3980;
+}
+.composer[data-mode=stage] .toolbar :focus-visible {
+  outline: 2px solid var(--adv-gold); outline-offset: -2px;
+}
+@media (hover: hover) {
+  .composer[data-mode=stage] .toolbar button:enabled:hover {
+    color: var(--adv-gold); background: #ffebbe24;
+  }
+}
+.composer[data-mode=stage] .toolbar svg { width: 1.15em }
+.composer[data-mode=stage] .row { align-items: center; height: 100%; gap: 1em }
+.composer[data-mode=stage] .draft {
+  resize: none; field-sizing: fixed; min-height: 0; height: 100%; max-height: none; padding: 0 .55em;
+  border: 0; border-radius: 5px; font: inherit; letter-spacing: .03em; color: var(--adv-white);
+  background: #130f1b40; text-shadow: var(--adv-shadow); caret-color: var(--adv-gold);
+  box-shadow: inset 0 -1px #ffdfa060; scrollbar-width: thin;
+}
+.composer[data-mode=stage] .draft:focus { outline: none; box-shadow: inset 0 -2px var(--adv-gold) }
+.composer[data-mode=stage] .draft::placeholder {
+  color: #c8c2c4; text-shadow: none; letter-spacing: normal;
+  font-size: clamp(16px, .84em, var(--size));
+  line-height: calc(var(--adv-copy) / var(--adv-lines));
+}
+.composer[data-mode=stage] .send {
+  display: flex; gap: .35em; width: auto; min-height: 0; height: var(--adv-row);
+  padding: 0 1.25em; border-radius: 24px; font: 600 var(--adv-ui) var(--ui);
+}
+.composer[data-mode=stage] .send:disabled { color: #e7dfd6; background: #ffffff1f; box-shadow: inset 0 0 0 1px #fff3 }
+.composer[data-mode=stage] .send svg { width: 1.2em }
+@media (max-width: 853px), (max-height: 539px) {
+  .composer[data-mode=stage] .toolbar .resume { padding-inline: 1em }
+}
+@media (max-width: 760px) {
+  .composer[data-mode=stage] .toolbar { gap: 2px }
+  .composer[data-mode=stage] .toolbar button svg { display: none }
+  .composer[data-mode=stage] .resume { margin-left: 0 }
+  .composer[data-mode=stage] .send { padding-inline: .8em }
+  .composer[data-mode=stage] .row { gap: var(--space-2) }
+}
+@media (max-width: 620px) {
+  .review {
+    position: absolute; bottom: calc(100% + var(--space-1)); left: var(--adv-inset); padding-left: var(--space-3);
+    background: var(--adv-glass); border-radius: 22px;
+  }
+  .composer[data-mode=stage] .send svg { display: none }
+}
+@media (max-width: 600px) {
+  .composer[data-mode=stage] .toolbar .resume { padding-inline: 10px }
+}
+@media (max-width: 465px) {
+  .composer[data-mode=stage] .author { font-size: 15px }
+}
+@media (max-width: 360px) {
+  .composer[data-mode=stage][data-has-retry] .toolbar { gap: 1px }
+  .composer[data-mode=stage][data-has-retry] .author { margin-right: 0 }
+  .composer[data-mode=stage][data-has-retry] .toolbar button { min-width: 40px }
+}
+@media (max-height: 300px) {
+  .composer[data-mode=stage] { line-height: var(--adv-copy) }
+}

@@ -5,15 +5,15 @@ import { createServer } from 'node:http'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
+import { installPortraits } from '../web/adv/portraits.ts'
 import { readPortraitManifest } from './adv-portraits.ts'
-import { readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
+import { readStory } from '../web/adv/story.ts'
 import { bundle } from './build-web.ts'
 import { bindBackgrounds, requirePng, type BackgroundChange } from './adv-backgrounds.ts'
-import { catalogId } from '../src/cli/repl/web/frontend/adv/background.ts'
+import { catalogId } from '../web/adv/background.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const web = join(root, 'src/cli/repl/web/frontend/adv')
+const web = join(root, 'web/adv')
 const content = join(root, 'content/nekopara')
 const backgrounds = join(content, 'assets/backgrounds')
 const json = async (file: string) => JSON.parse(await readFile(file, 'utf8'))

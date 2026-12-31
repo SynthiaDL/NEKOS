@@ -9,7 +9,7 @@ license = "Apache-2.0"
 
 [[bin]]
 name = "nekos"
-path = "src/main.rs"
+path = "src/bin/nekos/main.rs"
 
 [[bin]]
 name = "nekos-acp-helper"

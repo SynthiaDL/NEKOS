@@ -15,7 +15,7 @@ flowchart BT
     storage["nekos-storage\n原子提交 / 分支链 / 前台锁 / 通用文档"]
     winiso["nekos-windows-isolation\nWindows Job Object & DACL（隔离 unsafe）"]
     inference["nekos-inference\nStructuredClient / 物理会话 / 缓存 / 后端隔离"]
-    nekos["nekos（主包）\nconfig / orchestrator / components / cli"]
+    nekos["nekos（主包）\nconfig / orchestrator / components / bin/nekos"]
     migrate["nekos-storage-migrate\n离线显式旧库升级"]
     tools["nekos-tools\n离线探测 / db_audit / evidence"]
     fakes["nekos-test-fakes\n离线假 CLI 夹具"]
@@ -120,7 +120,7 @@ flowchart TD
 | [src/components/options/](../../src/components/options) | 按需建议选项（严格只读视野与有界协议纠错） | [写作、审校与辅助生成](behavior/writing-and-review.md) |
 | [src/components/scenes.rs](../../src/components/scenes.rs) / [turns/](../../src/components/turns) | 场景文件边界校验；回合完成、时间合法性校验与历史查询 | [运行时与配置架构](architecture/runtime.md) |
 | [src/config/](../../src/config) | 启动和作品配置解析、跨组件一致性校验与客户端 transport 准备 | [运行时与配置架构](architecture/runtime.md) |
-| [src/cli/](../../src/cli) | 启动装配、`backend inspect/auth`、四层解耦 REPL（`command`/`execute`/`terminal`/`selector`） | [CLI 契约与交互架构](architecture/cli.md) |
+| [src/bin/nekos/](../../src/bin/nekos) · [web/](../../web) | 二进制应用壳（`startup` 启动装配、共享交互层 `session/`、`cli/` 参数/backend/终端、`web/` HTTPS 服务）与独立浏览器前端 `web/` | [CLI 契约与交互架构](architecture/cli.md) · [Web 服务](architecture/web.md) |
 | [inference/src/](../../inference/src) | 统一推理契约、CLI 后端（`antigravity`/`codex-app-server`/`claude-code`）、两类 `CacheStrategy`、Compaction 状态机、`PrefixGroup`、物理会话所有权与隔离环境 | [模型后端](architecture/backends.md) |
 | [storage/src/](../../storage/src) | SQLite 持久化引擎、分支链读取、乐观并发提交、前台会话锁与非事实表 | [持久化与分支边界](architecture/persistence.md) |
 | [storage-migrate/](../../storage-migrate/README.md) | 离线显式数据库与业务文档升级工具 | [迁移工具说明](../../storage-migrate/README.md) |
@@ -135,7 +135,7 @@ flowchart TD
 | **新增一项业务能力 / 规划子阶段** | 对应 `src/components/<owner>/` + `src/orchestrator/` + `src/config/` | 在跟踪 TOML 补齐显式配置与独立 prompt；接入 `AttemptTrace` / `TurnProgress` / `:debug config` / `:debug` 视图；若改动模型视野，更新 [tests/projection_matrix.rs](../../tests/projection_matrix.rs) |
 | **新增或调整审校项（Audit）** | [review.toml](../../content/nekopara/review.toml) + [runtime.toml](../../runtime.toml) + `prompts/review/`（如需新任务语义再改 `components/review/`） | 确认全局恰好存在一项 `continuity` 审校；核对 `world` 可见性、`history` 策略与 `prefix_scope` 前缀分组（同共享组须保持一致的 `history` 策略） |
 | **修改持久化文档格式或 SQL 布局** | 组件持久化边界 / `storage-schema/` + [storage-migrate/](../../storage-migrate/README.md) | 递增对应版本号；主程序严格拒绝旧格式；在 `storage-migrate` 新增步进式迁移（如 `migrate_vN_to_vM`）及回归测试 |
-| **新增或改动模型后端** | `inference/src/backends/` + `src/config/backends.rs` + `src/config/client.rs` + `src/cli/backend.rs` | 在 `runtime.toml` 显式声明 backend 段；CLI 后端须接入统一受管环境、进程树隔离、`backend inspect/auth` 与 `version.rs` 版本探测；不引入任何业务分支判断 |
+| **新增或改动模型后端** | `inference/src/backends/` + `src/config/backends.rs` + `src/config/client.rs` + `src/bin/nekos/cli/backend.rs` | 在 `runtime.toml` 显式声明 backend 段；CLI 后端须接入统一受管环境、进程树隔离、`backend inspect/auth` 与 `version.rs` 版本探测；不引入任何业务分支判断 |
 | **修改内置 Nekopara 人物指南/目录** | `prompts/` + [docs/reference/characterization-evidence.json](../reference/characterization-evidence.json) | 遵循[人物指南、事实与来源](content/characters.md)，运行 `cargo run -p nekos-tools --bin evidence -- check` |
 
 ---

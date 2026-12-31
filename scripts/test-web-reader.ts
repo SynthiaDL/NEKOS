@@ -2,14 +2,14 @@ import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import manifestFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with { type: 'json' }
 import { readPortraitManifest } from './adv-portraits.ts'
-import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
-import { formatTime, dialogue, formatLine, playerAction } from '../src/cli/repl/web/frontend/format.ts'
-import { pageId } from '../src/cli/repl/web/frontend/adv/paragraphs.ts'
-import { replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
-import { createPlayback } from '../src/cli/repl/web/frontend/adv/playback.ts'
-import { readStory, type Page } from '../src/cli/repl/web/frontend/adv/story.ts'
-import type { Move, PoseState } from '../src/cli/repl/web/frontend/adv/staging.ts'
-import { positionText, textPosition } from '../src/cli/repl/web/frontend/reading-position.ts'
+import { installPortraits } from '../web/adv/portraits.ts'
+import { formatTime, dialogue, formatLine, playerAction } from '../web/format.ts'
+import { pageId } from '../web/adv/paragraphs.ts'
+import { replayPages } from '../web/adv/pages.ts'
+import { createPlayback } from '../web/adv/playback.ts'
+import { readStory, type Page } from '../web/adv/story.ts'
+import type { Move, PoseState } from '../web/adv/staging.ts'
+import { positionText, textPosition } from '../web/reading-position.ts'
 
 installPortraits(readPortraitManifest(manifestFixture).portraits)
 

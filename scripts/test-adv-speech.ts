@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import manifest from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
 import { readPortraitManifest } from './adv-portraits.ts'
-import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
-import { graphemeEnds, inputLine, pageText, reactionText } from '../src/cli/repl/web/frontend/adv/line.ts'
-import { replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
-import { readStory, type Page } from '../src/cli/repl/web/frontend/adv/story.ts'
-import { mouthAt, pageSpeech, phraseTime, plan } from '../src/cli/repl/web/frontend/adv/speech.ts'
+import { installPortraits } from '../web/adv/portraits.ts'
+import { graphemeEnds, inputLine, pageText, reactionText } from '../web/adv/line.ts'
+import { replayPages } from '../web/adv/pages.ts'
+import { readStory, type Page } from '../web/adv/story.ts'
+import { mouthAt, pageSpeech, phraseTime, plan } from '../web/adv/speech.ts'
 
 function curve(text: string) {
   return plan(text).spans.map(({ends: _, ...span}) => span)

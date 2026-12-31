@@ -38,7 +38,7 @@ NEKOS_CONFIG=runtime.toml cargo run -p nekos-tools --bin adv_probe -- --fixture 
 - **离线回放与校验（`--results <RECORDS_DIR>`）**：从已保存的 `records/` 离线验证并重放多轮结果。分镜会收到窗口内的已提交原文，表情纠错后的记录保留原构图与微动作。逐轮核对输入与记录的 `*.input.json` 一致，并执行生产 `Selection::accept` / `Direction::accept` 与 `Timeline` 连续性校验，不启动后端。
 - **在线模式（默认）**：执行判景（除非传入 `--no-direction`，同时并发执行立绘分镜）与生产有界 `Protocol` 协议纠错（除非传入 `--no-repair`），支持显式覆写判景与分镜的 backend/model/effort 与指令；完整命令行参数见 `--help` 或 [adv_probe.rs](src/bin/adv_probe.rs)。
 
-配合在线模式或 `--results` 传入 `--emit-story`（要求夹具提供非空 `title`）时，工具会在 `--output-dir` 下生成 `story.json` 与 `assets/*.png`，可直接交给[独立 ADV 预览](../../src/cli/repl/web/frontend/adv/README.md)检查：
+配合在线模式或 `--results` 传入 `--emit-story`（要求夹具提供非空 `title`）时，工具会在 `--output-dir` 下生成 `story.json` 与 `assets/*.png`，可直接交给[独立 ADV 预览](../../web/adv/README.md)检查：
 
 ```sh
 node scripts/adv-preview.ts --story <output-dir>/story.json

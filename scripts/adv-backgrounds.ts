@@ -1,4 +1,4 @@
-import { matchesTransition, type Transition } from '../src/cli/repl/web/frontend/adv/background.ts'
+import { matchesTransition, type Transition } from '../web/adv/background.ts'
 
 export function requirePng(bytes: Buffer) {
   if (!bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))) throw new Error('无效的 PNG')

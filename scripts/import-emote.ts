@@ -15,7 +15,7 @@ import { planEars, readEarDonors, validateEarRules, type EarDonor, type EarRule 
 import { readPsb } from './emote-psb.ts'
 import { planExpressions } from './emote-retime.ts'
 import { readPortraitManifest } from './adv-portraits.ts'
-import { isCurveLift, isTimelineName, MAX_FRAME_HEADER_BYTES, type Lift } from '../src/cli/repl/web/frontend/adv/idle-format.ts'
+import { isCurveLift, isTimelineName, MAX_FRAME_HEADER_BYTES, type Lift } from '../web/adv/idle-format.ts'
 
 const pack = 'nekopara'
 const root = resolve(import.meta.dirname, '..')

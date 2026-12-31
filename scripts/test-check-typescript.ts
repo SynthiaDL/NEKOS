@@ -25,10 +25,10 @@ function fixture(t: TestContext) {
 
 test('唯一的 JavaScript 例外按完整路径匹配，跳过依赖、产物和实验目录', t => {
   const { write, check } = fixture(t)
-  for (const file of ['src/cli/repl/web/frontend/sw.js', 'worklog/demo.js', 'target/web/app.js',
+  for (const file of ['web/sw.js', 'worklog/demo.js', 'target/web/app.js',
     'dist/output.mjs', 'node_modules/lib/bin.cjs', 'tools/node_modules/sample/index.jsx']) write(file)
   assert.deepEqual(check(), [])
-  const invalid = ['web/sw.js', 'tool.mjs', 'scripts/run.cjs', 'ui/view.jsx', 'src/other.JS', 'tools/dist/source.js']
+  const invalid = ['src/cli/repl/web/frontend/sw.js', 'tool.mjs', 'scripts/run.cjs', 'ui/view.jsx', 'src/other.JS', 'tools/dist/source.js']
   for (const name of invalid) write(name)
   assert.deepEqual(check(), invalid.map(name => name + ': 请使用 TypeScript').sort())
 })

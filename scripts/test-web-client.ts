@@ -1,11 +1,12 @@
-import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
+import { installPortraits } from '../web/adv/portraits.ts'
 import manifestFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
 import { readPortraitManifest } from './adv-portraits.ts'
 import test, {type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
 import { createEffect, createRoot, flush } from 'solid-js'
 import { isServer } from '@solidjs/web'
-import { createClient, type Change } from '../src/cli/repl/web/frontend/client.ts'
+import { createClient, type Change } from '../web/client.ts'
+import { createDraftEditor, createSyncSlot } from '../web/drafts.ts'
 
 installPortraits(readPortraitManifest(manifestFixture).portraits)
 
@@ -665,4 +666,58 @@ test('回看开场时提交附带零回合，要求确认不会消费草稿或�
   await c.sync()
   assert.equal(c.draft(),'')
   assert.equal(c.hint(),'先吃饭')
+})
+
+test('同步槽立即更新并仅在值变化时通知，草稿编辑器区分编辑身份与存档/角色作用域', () => {
+  const seen: number[] = []
+  let dispose: (() => void) | undefined
+  const [read, write] = createRoot(stop => {
+    dispose = stop
+    const slot = createSyncSlot(1)
+    createEffect(slot[0], value => { seen.push(value) })
+    return slot
+  })
+  try {
+    flush()
+    assert.deepEqual(seen, [1])
+    write(1)
+    write(2)
+    assert.equal(read(), 2)
+    write(3)
+    assert.equal(read(), 3)
+    flush()
+    assert.deepEqual(seen, [1, 3])
+  } finally {
+    dispose?.()
+  }
+
+  const sessionDraft = createDraftEditor('session')
+  const playerHint = createDraftEditor('player')
+  const a1 = { id: 'A', player: '店长' }
+  const a2 = { id: 'A', player: '客人' }
+  const b1 = { id: 'B', player: '店长' }
+
+  sessionDraft.write('早安')
+  const captured = sessionDraft.capture('早安')
+  assert(captured)
+  assert.equal(sessionDraft.capture('晚安'), undefined)
+  sessionDraft.write('修改')
+  sessionDraft.write('早安')
+  assert.notEqual(sessionDraft.capture('早安'), captured)
+  sessionDraft.complete(captured, 'A')
+  assert.equal(sessionDraft.read(), '早安')
+
+  const kept = sessionDraft.capture('早安')
+  sessionDraft.switchTo(a1, b1)
+  assert.equal(sessionDraft.read(), '')
+  assert.equal(sessionDraft.dirty(), true)
+  sessionDraft.complete(kept, 'A')
+  assert.equal(sessionDraft.dirty(), false)
+
+  playerHint.write('去书店')
+  playerHint.switchTo(a1, b1)
+  assert.equal(playerHint.read(), '')
+  playerHint.switchTo(b1, a2)
+  assert.equal(playerHint.read(), '')
+  assert.equal(playerHint.dirty(), false)
 })

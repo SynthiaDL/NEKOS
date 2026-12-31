@@ -9,7 +9,7 @@ NEKOS 将业务演进集中在 workflow、业务组件与 CLI；模型调用（`
 | Workflow 编排 | [src/orchestrator/](../../../src/orchestrator) | 阶段依赖、并发、超时、业务返修预算、诊断收集与原子提交 |
 | 业务组件 | [src/components/](../../../src/components) | 领域模型、输入/历史选择、prompt/schema、语义校验、局部协议纠错与业务持久化编解码 |
 | 配置装配 | [src/config/](../../../src/config) | 启动配置解析、跨组件一致性校验与客户端准备 |
-| 命令行交互 | [src/cli/](../../../src/cli) | 启动入口、REPL、命令解析与终端渲染 |
+| 二进制应用与前端 | [src/bin/nekos/](../../../src/bin/nekos)、[web/](../../../web) | 启动装配、共享交互层（`session/`）、命令行与终端（`cli/`）、HTTPS 服务（`web/`）及独立浏览器前端 |
 | 通用推理 | [inference/](../../../inference/src) | 结构化请求、provider 协议、原生消息、物理会话与前缀缓存 |
 | 中立存储 | [storage/](../../../storage/src) | 原子提交、分支链、版本化不透明文档、诊断、准备结果与后端状态 |
 | 共享契约与布局 | [contracts/](../../../contracts/src)、[storage-schema/](../../../storage-schema) | 跨包中立契约与当前 SQLite 布局 |

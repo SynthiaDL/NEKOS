@@ -14,14 +14,14 @@ import type {JSHandle, Page, Route} from 'playwright-core';
 import {withBrowser, type BrowserSession} from './browser.ts';
 import {checkWorkspaceChange} from './test-web-workspace.ts';
 
-import type {HistoryPage, Snapshot} from '../src/cli/repl/web/frontend/boundary.ts';
-import {phraseTime, plan as speechPlan} from '../src/cli/repl/web/frontend/adv/speech.ts';
+import type {HistoryPage, Snapshot} from '../web/protocol/boundary.ts';
+import {phraseTime, plan as speechPlan} from '../web/adv/speech.ts';
 
 type Command = {input:string; id:string; version:string}
 type State = Pick<Snapshot,'version'|'active'|'last'|'readyBackgrounds'|'pendingBackgrounds'> & {
  session:(Pick<NonNullable<Snapshot['session']>,'id'|'count'> & {options:unknown[]|null}) | null
 }
-type Replay = typeof import('../src/cli/repl/web/frontend/adv/replay.ts')
+type Replay = typeof import('../web/adv/replay.ts')
 
 // Playwright holds this object in the document. Getters follow DOM replacements
 // without relying on window properties implicitly generated from element IDs.
@@ -402,7 +402,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   assert.equal(await page.locator('.adv-line').isVisible(),true);
   assert.deepEqual(await page.locator('.adv-box').boundingBox(),band);
   assert.equal(await page.locator('#composer').isVisible(),false);
-  await page.locator('#panel [data-action=close]').click();
+  await page.locator('#stage-choices [data-action=close]').click();
   await page.locator('#resume').click();
   assert.equal(await web.evaluate(({button})=>document.querySelector('.adv-tools nav')!.getBoundingClientRect().right <= button('reply').getBoundingClientRect().left
     && document.querySelector('.adv-head div')!.getBoundingClientRect().left >= button('menu').getBoundingClientRect().right
@@ -674,10 +674,10 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   await until(c=>c.panel.open&&!c.element('home').hidden)
   await expectFrozen('menu pauses idle even over the composer')
   await page.locator('#home [data-page=ideas]').click()
-  await until(c=>!c.element('ideas').hidden)
+  await until(c=>!c.panel.open&&!!document.getElementById('stage-choices')&&!c.element('ideas').hidden)
   await expectMotion('idle resumes when switching from menu to suggestions')
-  await page.locator('#panel [data-action=return]').click()
-  await until(c=>!c.element('home').hidden)
+  await page.locator('#stage-choices [data-action=return]').click()
+  await until(c=>c.panel.open&&!c.element('home').hidden)
   await expectFrozen('returning to menu pauses idle again')
   await page.locator('#panel [data-action=close]').click()
   await until(c=>!c.panel.open)
@@ -787,13 +787,13 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
   c.button('resume').click();
   c.openPage('settings');
   c.select('size','22');
-  c.panel.close();
  });
  assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector<HTMLElement>('#adv .adv-line')!).fontSize),'22px');
  await web.evaluate(c=>c.select('theme','dark'));
  const dark=await web.evaluate(c=>getComputedStyle(c.adv).backgroundColor);
  await web.evaluate(c=>c.select('theme','light'));
  assert.notEqual(dark,await web.evaluate(c=>getComputedStyle(c.adv).backgroundColor));
+ await web.evaluate(c=>c.panel.close());
  await page.evaluate(()=>document.querySelector<HTMLButtonElement>('#adv [data-action=hide]')!.click());
  assert.equal(await web.evaluate(c=>c.adv.classList.contains('adv-hidden')),true);
  await page.evaluate(()=>document.querySelector<HTMLButtonElement>('#adv [data-action=advance]')!.click());
@@ -861,8 +861,10 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await poll(async()=>fixedRequests.length>=expectedImages.length,'mobile pack preload')
  assert.deepEqual([...fixedRequests].sort(),expectedImages)
  page.off('request',trackModels)
- assert.equal(await page.locator('#size').inputValue(),'22');
- assert.equal(await page.locator('#theme').inputValue(),'light');
+ assert.deepEqual(await page.evaluate(()=>({
+  size:document.documentElement.style.getPropertyValue('--size'),
+  theme:document.documentElement.style.colorScheme
+ })),{size:'22px',theme:'light'});
  await until(c=>c.adv.dataset.ready==='yes'&&c.story.hidden);
  await web.evaluate(c=>c.element('cancel').click());
  await until(c=>c.state().then(state=>state.last.status==='cancelled'&&!state.active&&state.session?.count===1&&!c.draft.disabled));
@@ -898,7 +900,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  if(dynamic) await expectFrozen('confirm dialog pauses idle even over the composer');
  await page.locator('#accept').click();
  await until(c=>c.state().then(state=>state.session?.options?.length===1&&!state.active&&!c.draft.disabled));
- assert.equal(await web.evaluate(c=>c.panel.open&&!c.element('ideas').hidden),true);
+ assert.equal(await web.evaluate(c=>!c.panel.open&&!!document.getElementById('stage-choices')&&!c.element('ideas').hidden),true);
  await until(()=>!!document.querySelector<HTMLElement>('#options button:not(:disabled)'));
  assert.equal(await page.locator('#options button').first().innerText(),'嘉祥：看看茶具。');
  if(dynamic){
@@ -918,12 +920,12 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await until(c=>!c.draft.disabled&&!!document.querySelector<HTMLElement>('#options button:enabled'));
  assert.equal(await page.locator('#hint').inputValue(),'先保留这个方向');
  // Exercise an overflowing list without sending extra commands or changing the saved options.
- const headerTop=await web.evaluate(({panel,element})=>{
+ const headerTop=await web.evaluate(({element})=>{
   const options=element('options');
   for(let i=0;i<8;i++)options.append(options.firstElementChild!.cloneNode(true));
-  return panel.querySelector('header')!.getBoundingClientRect().top;
+  return element('stage-choices').querySelector('header')!.getBoundingClientRect().top;
  });
- const scroller=page.locator('#panel [data-scroll-area]');
+ const scroller=page.locator('#stage-choices [data-scroll-area]');
  assert.equal(await scroller.evaluate(node=>node.scrollHeight>node.clientHeight&&node.scrollWidth===node.clientWidth),true);
  const touch=(type:'touchStart'|'touchMove'|'touchEnd',y?:number)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:y?[{x:300,y}]:[]});
  const list=await scroller.boundingBox();
@@ -931,41 +933,49 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await touch('touchStart',list.y+list.height-10);
  for(const fraction of [.8,.65,.5,.35,.2])await touch('touchMove',list.y+fraction*list.height);
  await touch('touchEnd');
- await until(c=>c.panel.querySelector('[data-scroll-area]')!.scrollTop>0);
+ await until(c=>c.element('stage-choices').querySelector('[data-scroll-area]')!.scrollTop>0);
  await scroller.evaluate(node=>{node.scrollTop=node.scrollHeight});
- assert.equal(await web.evaluate(({panel,element},top)=>panel.scrollTop===0&&panel.querySelector('header')!.getBoundingClientRect().top===top
-  &&element('options').lastElementChild!.getBoundingClientRect().bottom<=panel.querySelector('[data-scroll-area]')!.getBoundingClientRect().bottom+1,headerTop),true);
+ assert.equal(await web.evaluate(({element},top)=>{
+  const overlay=element('stage-choices');
+  return overlay.scrollTop===0&&overlay.querySelector('header')!.getBoundingClientRect().top===top
+   &&element('options').lastElementChild!.getBoundingClientRect().bottom<=overlay.querySelector('[data-scroll-area]')!.getBoundingClientRect().bottom+1;
+ },headerTop),true);
  // Shrink the open list while the overflow arrow is visible. It must not
  // create scrollable space of its own or obscure the last short choice.
  await web.evaluate(c=>{
-  c.panel.querySelector('[data-scroll-area]')!.scrollTop=0;
-  document.getElementById('dismiss')?.click();
+  c.element('stage-choices').querySelector<HTMLButtonElement>('[data-action=close]')!.click();
+  c.openPage('settings');
   c.select('size','18');
+  c.panel.close();
+  c.openPage('ideas');
+  document.getElementById('dismiss')?.click();
+  const options=c.element('options');
+  for(let i=0;i<8;i++)options.append(options.firstElementChild!.cloneNode(true));
  });
  await touchViewport(568,320);
- await until(c=>c.panel.querySelector('[data-scroll-area]')!.hasAttribute('data-more'));
+ await until(c=>c.element('stage-choices').querySelector('[data-scroll-area]')!.hasAttribute('data-more'));
  await web.evaluate(({element})=>{
   const options=element('options');
   while(options.childElementCount>3)options.lastElementChild!.remove();
  });
- await until(({panel})=>{
-  const area=panel.querySelector('[data-scroll-area]')!;
+ await until(({element})=>{
+  const area=element('stage-choices').querySelector('[data-scroll-area]')!;
   return !area.hasAttribute('data-more')&&area.scrollHeight===area.clientHeight;
  });
- assert.equal(await web.evaluate(({element,panel})=>{
+ assert.equal(await web.evaluate(({element})=>{
    const rows=Array.from(element('options').children,el=>el.getBoundingClientRect());
-   return rows[2].bottom<=panel.querySelector('header')!.getBoundingClientRect().top
+   return rows[2].bottom<=element('stage-choices').querySelector('header')!.getBoundingClientRect().top
      &&rows[0].top>=document.querySelector('[data-choice-tip]')!.getBoundingClientRect().bottom
      &&rows[1].top>rows[0].bottom&&rows[2].top>rows[1].bottom;
  }),true);
  await touchViewport(844,390);
- await web.evaluate(c=>c.select('size','22'));
- await web.evaluate(({element,panel})=>{
-  const options=element('options');
-  while(options.childElementCount>1)options.lastElementChild!.remove();
-  panel.querySelector<HTMLButtonElement>('[data-action=close]')!.click();
+ await web.evaluate(c=>{
+  c.element('stage-choices').querySelector<HTMLButtonElement>('[data-action=close]')!.click();
+  c.openPage('settings');
+  c.select('size','22');
+  c.panel.close();
  });
- await until(c=>!c.panel.open);
+ await until(c=>!c.panel.open&&!document.getElementById('stage-choices'));
  await web.evaluate(c=>c.openPage('ideas'));
  assert.equal(await scroller.evaluate(node=>node.scrollTop===0&&node.scrollHeight===node.clientHeight),true);
  await page.getByRole('button',{name:'编辑第 1 条建议'}).click();
@@ -1272,7 +1282,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await web.evaluate(c=>{c.button('reply').click();c.typeDraft('分叉草稿');c.openPage('player')});
  await page.locator('#character').fill('香草');
  await page.locator('#switch').click();
- await until(c=>c.element('current').textContent.endsWith('香草')&&!c.panel.open&&!c.draft.disabled);
+ await until(c=>c.element('identity').textContent?.trim()==='香草'&&!c.panel.open&&!c.draft.disabled);
  await web.evaluate(c=>c.openPage('saves'));
  await until(()=>!!document.querySelector<HTMLElement>('#list button:not(:disabled)'));
  await page.evaluate(suffix=>Array.from(document.querySelectorAll<HTMLElement>('#list > *')).find(b=>b.textContent?.endsWith(suffix))!.click(),original.slice(-8));
@@ -1291,7 +1301,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  await page.route('**/api/command',route=>choice.resolve(route),{times:1});
  await page.locator('#options button').first().click();
  const choiceRoute=await choice.promise;
- assert.equal(await web.evaluate(c=>!c.panel.open&&c.composer.hidden&&c.draft.disabled&&document.activeElement===c.adv),true);
+ assert.equal(await web.evaluate(c=>!c.panel.open&&!document.getElementById('stage-choices')&&c.composer.hidden&&c.draft.disabled&&document.activeElement===c.adv),true);
  assert.equal((await choiceRoute.fetch()).status(),202);
  await until(c=>c.adv.dataset.page==='4-input-0'&&c.draft.disabled);
  await choiceRoute.abort('failed');
@@ -1350,7 +1360,7 @@ async function exercise(url:string,{page,cdp,setViewport,errors}:BrowserSession)
  assert.ok((await page.locator('#confirm-text').innerText()).includes('第 16 回合'));
  await page.locator('#confirm [data-variant=quiet]').click();
  await page.getByRole('button',{name:'自由回复'}).click();
- await until(c=>!c.panel.open&&document.activeElement===c.draft);
+ await until(c=>!c.panel.open&&!document.getElementById('stage-choices')&&document.activeElement===c.draft);
  assert.equal(await page.locator('#reviewing').isVisible(),true);
  assert.deepEqual(await page.locator('#composer').boundingBox(),await page.locator('.adv-box').boundingBox());
  await page.locator('#draft').fill(':help');
@@ -1496,9 +1506,15 @@ async function checkSubmissionAndTarget(page: Page,web:Web,until: WaitForState,d
   await other.locator('#scenes button').last().click();
   await page.bringToFront();
   await until(c=>!c.panel.open&&c.element('subtitle').textContent.endsWith('第 0 回合')&&!c.draft.disabled);
+  await web.evaluate(c=>c.openPage('player'));
   assert.equal(await page.locator('#character').inputValue(),'');
-  assert.equal(await page.locator('#hint').inputValue(),'');
   assert.equal(await page.locator('#switch').isDisabled(),true);
+  await page.locator('#panel [data-action=close]').click();
+  await until(c=>!c.panel.open);
+  await web.evaluate(c=>c.openPage('ideas'));
+  assert.equal(await page.locator('#hint').inputValue(),'');
+  await page.locator('#panel [data-action=close]').click();
+  await until(c=>!c.panel.open);
  } finally { await other.close() }
 }
 

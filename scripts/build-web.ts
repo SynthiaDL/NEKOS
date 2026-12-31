@@ -1,11 +1,15 @@
 import { build } from 'vite'
 import solid from '@solidjs/vite-plugin'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
-const web = fileURLToPath(new URL('../src/cli/repl/web/frontend/', import.meta.url))
+const web = fileURLToPath(new URL('../web/', import.meta.url))
+const staticFiles = [
+  'index.html', 'sw.js', 'app.css', 'adv/adv.css',
+  'manifest.webmanifest', '192.png', '512.png'
+]
 type Entry = { input: string; main: string; chunks: string[]; root?: string }
 const entries = new Map<unknown, Entry>([
   [false, { input: 'app.tsx', main: 'app.js', chunks: ['adv/replay.js'] }],
@@ -61,4 +65,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const assets = await bundle(false, { dev: values.dev })
   await mkdir(join(out, 'adv'), { recursive: true })
   for (const [name, content] of assets) await writeFile(join(out, name), content)
+  for (const name of staticFiles) await copyFile(join(web, name), join(out, name))
 }

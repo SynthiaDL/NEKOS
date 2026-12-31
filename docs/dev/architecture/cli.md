@@ -1,6 +1,6 @@
 # CLI 契约与交互架构
 
-本文维护命令行入口、REPL 交互契约、标准流隔离、中断语义与交互代码分层（面向玩家的日常命令指南见[游玩手册](../../user/playing.md)）。入口参数位于 [src/cli/args.rs](../../../src/cli/args.rs)，启动装配位于 [src/cli/startup.rs](../../../src/cli/startup.rs)，REPL 实现位于 [src/cli/repl/](../../../src/cli/repl)。
+本文维护命令行入口、REPL 交互契约、标准流隔离、中断语义与交互代码分层（面向玩家的日常命令指南见[游玩手册](../../user/playing.md)）。应用入口位于 [src/bin/nekos/main.rs](../../../src/bin/nekos/main.rs)，命令行参数与终端实现位于 [src/bin/nekos/cli/](../../../src/bin/nekos/cli)（入口参数见 [args.rs](../../../src/bin/nekos/cli/args.rs)），启动装配位于 [src/bin/nekos/startup.rs](../../../src/bin/nekos/startup.rs)，终端与 Web 共用的界面无关交互内核位于 [src/bin/nekos/session/](../../../src/bin/nekos/session)。
 
 [Web 服务](web.md)与终端共用命令解析、执行结果、前台独占和预热流程。
 
@@ -37,7 +37,8 @@
 
 | 模块 | 职责与禁区 |
 | --- | --- |
-| [command.rs](../../../src/cli/repl/command.rs) | 纯冒号命令分词与 `clap` 解码，不接触 runtime、持久化或终端。 |
-| [execute.rs](../../../src/cli/repl/execute.rs) | 维护选中会话并调用持久化与 workflow，返回结构化事件与错误，不直接打印或调用 `process::exit`。 |
-| [terminal.rs](../../../src/cli/repl/terminal.rs) | 负责终端渲染、`rustyline` 内存态 `ReplHelper` 补全与 `stdout`/`stderr` 控制。 |
-| [selector.rs](../../../src/cli/repl/selector.rs) | 统一 UUIDv7 短 ID 与实体选择器解析。 |
+| [command.rs](../../../src/bin/nekos/session/command.rs) | 纯冒号命令分词与 `clap` 解码，不接触 runtime、持久化或终端。 |
+| [execute.rs](../../../src/bin/nekos/session/execute.rs) | 维护选中会话并调用持久化与 workflow，返回结构化事件与错误，不直接打印或调用 `process::exit`。 |
+| [render.rs](../../../src/bin/nekos/session/render.rs) | 终端与 Web 共用的纯 `Write` 文本/调试渲染，不依赖 `rustyline` 或 TTY。 |
+| [terminal.rs](../../../src/bin/nekos/cli/terminal.rs) | 负责终端循环、`rustyline` 内存态 `ReplHelper` 补全与 `stdout`/`stderr` 控制。 |
+| [selector.rs](../../../src/bin/nekos/session/selector.rs) | 统一 UUIDv7 短 ID 与实体选择器解析。 |

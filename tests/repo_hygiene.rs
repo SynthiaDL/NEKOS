@@ -719,7 +719,7 @@ fn maintained_markdown_relative_links_resolve() {
         root.join("tools/character/README.md"),
         root.join("tools/character/DECISIONS.md"),
         root.join("tools/character/specs/prepare-commission.md"),
-        root.join("src/cli/repl/web/frontend/adv/README.md"),
+        root.join("web/adv/README.md"),
         root.join("storage-migrate/README.md"),
         root.join("content/nekopara/scenes/README.md"),
         root.join("content/nekopara/README.md"),

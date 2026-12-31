@@ -2,7 +2,7 @@ use std::{env, process::Command};
 
 fn main() {
     for input in [
-        "src/cli/repl/web/frontend",
+        "web",
         "scripts/build-web.ts",
         "package.json",
         "package-lock.json",

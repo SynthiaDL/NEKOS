@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
 
-const worker = 'src/cli/repl/web/frontend/sw.js'
+const worker = 'web/sw.js'
 const localDirs = new Set(['target', 'dist', 'worklog', 'raw_transcripts', '.nekos'])
 const strictOptions = [
   'alwaysStrict', 'noImplicitAny', 'noImplicitThis', 'strictBindCallApply',

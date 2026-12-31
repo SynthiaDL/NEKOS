@@ -52,7 +52,7 @@ cargo clippy --workspace --all-targets
 
 ## 独立 ADV 预览
 
-安装前端依赖后，在仓库根目录运行 `node scripts/adv-preview.ts`，打开终端显示的本机地址。可预览两个日常开局共用的[背景包](content/nekopara/assets/backgrounds/manifest.json)，也可以离线回放已有分页。操作与数据入口见 [ADV 视图](src/cli/repl/web/frontend/adv/README.md)。当前预览不会启动模型或修改游戏存档。
+安装前端依赖后，在仓库根目录运行 `node scripts/adv-preview.ts`，打开终端显示的本机地址。可预览两个日常开局共用的[背景包](content/nekopara/assets/backgrounds/manifest.json)，也可以离线回放已有分页。操作与数据入口见 [ADV 视图](web/adv/README.md)。当前预览不会启动模型或修改游戏存档。
 
 ## 打包与分发
 

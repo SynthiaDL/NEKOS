@@ -15,5 +15,5 @@
     "noUnusedParameters": true,
     "types": ["vite/client"]
   },
-  "include": ["src/cli/repl/web/frontend"]
+  "include": ["web"]
 }

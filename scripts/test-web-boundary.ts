@@ -1,13 +1,14 @@
-import { installPortraits } from '../src/cli/repl/web/frontend/adv/portraits.ts'
+import { installPortraits } from '../web/adv/portraits.ts'
 import manifestFixture from '../tests/fixtures/config/assets/characters/v1-internal/manifest.json' with {type:'json'}
 import { readPortraitManifest } from './adv-portraits.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { commandResult, historyPage, snapshot } from '../src/cli/repl/web/frontend/boundary.ts'
-import { readExpression } from '../src/cli/repl/web/frontend/adv/direction.ts'
-import { bodyLine, inputLine, reactionText } from '../src/cli/repl/web/frontend/adv/line.ts'
-import { replayPages } from '../src/cli/repl/web/frontend/adv/pages.ts'
-import { readStory } from '../src/cli/repl/web/frontend/adv/story.ts'
+import { commandResult, historyPage, snapshot } from '../web/protocol/boundary.ts'
+import { commands, quote } from '../web/protocol/commands.ts'
+import { readExpression } from '../web/adv/direction.ts'
+import { bodyLine, inputLine, reactionText } from '../web/adv/line.ts'
+import { replayPages } from '../web/adv/pages.ts'
+import { readStory } from '../web/adv/story.ts'
 
 installPortraits(readPortraitManifest(manifestFixture).portraits)
 
@@ -242,7 +243,7 @@ test('历史窗口仅接受连续且止于请求位置的回合', () => {
 
 test('判景和 Web 对空行、换行、跨段旁白与未闭合方括号使用同一页序', async () => {
   const {readFile} = await import('node:fs/promises')
-  const {paragraphs} = await import('../src/cli/repl/web/frontend/adv/paragraphs.ts')
+  const {paragraphs} = await import('../web/adv/paragraphs.ts')
   const cases = JSON.parse(await readFile(new URL('../tests/fixtures/adv-pages.json',import.meta.url),'utf8'))
   for (const [raw, pages] of cases) assert.deepEqual(paragraphs(raw), pages)
 })
@@ -293,7 +294,7 @@ test('立绘表情与 Web 读者对署名和短语锚点使用同一跨语言边
 })
 
 test('跨历史窗口逐页取图，未知地点清空背景，拒绝路径越界和错位', async () => {
-  const {replayPages} = await import('../src/cli/repl/web/frontend/adv/pages.ts')
+  const {replayPages} = await import('../web/adv/pages.ts')
   const row = {turn:17,time:'09:00',input:'甲：走吧。',body:'[出门。\n\n到达。]\n乙：*回头*走吧。'}
   const history = (backgrounds: unknown) => historyPage({before:16,opening:null,openingTime:null,openingBackground:null,assets:{backgrounds:[],portraits:false},turns:[{...row, backgrounds, transitions:[null,null,null]}]},17)
   const frames = ['/adv/shop-day.png', null, '/adv/street-day.png']
@@ -426,4 +427,26 @@ test('历史边界校验 enter_toward、带朝向的 leaning 以及空镜清空�
   assert.throws(()=>read([f1,{...f2,staging:{...f2.staging,state:{...nearPose,leaning:['vanilla']}}},f3]),TypeError)
   assert.throws(()=>read([f1,f2,{...f3,staging:{...f3.staging,state:leanPose}}]),TypeError)
   assert.throws(()=>read([{actors:[actor],cue:'enter',camera:'normal',action:null},f2,f3]),TypeError)
+})
+
+test('命令构造器正确转义单引号并生成协议约定的命令串', () => {
+  assert.equal(quote("it's ok"), "'it'\\''s ok'")
+  assert.equal(commands.continueTurn(), ':continue')
+  assert.equal(commands.retry(), ':retry')
+  assert.equal(commands.advRetry(3), ':adv-retry 3')
+  assert.equal(commands.options(), ':options')
+  assert.equal(commands.options('   '), ':options')
+  assert.equal(commands.options("go to 'shop'"), ":options -- 'go to '\\''shop'\\'''")
+  assert.equal(commands.choose(2), ':choose 2')
+  assert.equal(commands.choose(2, true), ':choose --edit 2')
+  assert.equal(commands.list('session'), ':session list')
+  assert.equal(commands.list('scene'), ':scene list')
+  assert.equal(commands.loadSession('s-1'), ":session load -- 's-1'")
+  assert.equal(commands.newSession(), ':session new')
+  assert.equal(commands.newSession('la-soleil'), ":session new -- 'la-soleil'")
+  assert.equal(commands.fork(0), ":fork '#0'")
+  assert.equal(commands.fork(4), ":fork '#4'")
+  assert.equal(commands.switchPlayer("水无月'嘉祥"), ":player -- '水无月'\\''嘉祥'")
+  assert.equal(commands.debug('attempt --input'), ':debug attempt --input')
+  assert.equal(commands.help(), ':help')
 })
