@@ -1,12 +1,16 @@
 #![cfg_attr(not(windows), forbid(unsafe_code))]
 
-//! Windows-only process and filesystem isolation primitives for NEKOS.
+//! Windows-only `unsafe` Win32 FFI primitives for NEKOS (process/filesystem
+//! isolation and network interface queries).
 //!
-//! This crate isolates all `unsafe` Win32 FFI calls behind a safe Rust API so
-//! that all other crates in the workspace can keep `unsafe_code = "forbid"`.
+//! This crate encapsulates all `unsafe` Win32 FFI calls behind a safe Rust API
+//! so that all other crates in the workspace keep `unsafe_code = "forbid"`.
 
 #[cfg(windows)]
 mod windows {
+    mod wifi;
+    pub use wifi::wifi_ipv4_addresses;
+
     use std::ffi::c_void;
     use std::fs::Metadata;
     use std::io;

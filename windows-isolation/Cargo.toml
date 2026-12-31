@@ -4,13 +4,16 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.98"
 publish = false
-description = "Windows-only process and filesystem isolation primitives for NEKOS"
+description = "Windows-only unsafe Win32 FFI primitives (process/filesystem isolation and network interface queries) for NEKOS"
 license = "Apache-2.0"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Wdk_System_Threading",
     "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
     "Win32_System_Diagnostics_Debug",
     "Win32_Security",
     "Win32_Security_Authorization",

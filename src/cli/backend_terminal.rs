@@ -65,7 +65,7 @@ async fn authenticate_with_timeout(
     #[cfg(unix)]
     use std::io::IsTerminal;
     let mut child =
-        nekos_inference::backends::environment::spawn_backend_command(command, interactive)?;
+        nekos_inference::backends::environment::spawn_managed_command(command, interactive)?;
     #[cfg(unix)]
     let _foreground = if std::io::stdin().is_terminal() {
         let pid = child

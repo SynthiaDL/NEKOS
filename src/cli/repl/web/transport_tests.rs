@@ -42,19 +42,64 @@ fn transient_accept_errors_are_classified() {
     assert!(!is_transient_accept_error(ErrorKind::PermissionDenied));
 }
 
+#[test]
+fn bounded_stderr_snippet_trims_and_truncates_on_utf8_boundary() {
+    assert_eq!(bounded_stderr_snippet(b"  \r\n\t ", 16), "");
+    assert_eq!(
+        bounded_stderr_snippet(b" \n openssl: error \r\n ", 64),
+        "openssl: error"
+    );
+    assert_eq!(bounded_stderr_snippet("错误日志".as_bytes(), 5), "错");
+    assert_eq!(bounded_stderr_snippet("错误日志".as_bytes(), 6), "错误");
+    assert_eq!(bounded_stderr_snippet("错误日志".as_bytes(), 2), "");
+    assert_eq!(bounded_stderr_snippet(b"abc   def", 5), "abc");
+    let lossy = bounded_stderr_snippet(b"err:\xff\xfe detail", 8);
+    assert_eq!(lossy, "err:\u{FFFD}");
+}
+
+#[test]
+fn find_tool_in_path_skips_relative_dirs_and_non_runnable_entries() {
+    assert!(find_tool_in_path("Cargo.toml", OsStr::new(".")).is_err());
+
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first");
+    let second = dir.path().join("second");
+    std::fs::create_dir(&first).unwrap();
+    std::fs::create_dir(&second).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let non_exec = first.join("fake-tool");
+        std::fs::write(&non_exec, b"not executable").unwrap();
+        std::fs::set_permissions(&non_exec, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let exec = second.join("fake-tool");
+        std::fs::write(&exec, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&exec, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(find_tool_in_path("fake-tool", first.as_os_str()).is_err());
+        let joined = std::env::join_paths([&first, &second]).unwrap();
+        assert_eq!(find_tool_in_path("fake-tool", &joined).unwrap(), exec);
+    }
+
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir(first.join("fake-tool.exe")).unwrap();
+        let file = second.join("fake-tool.exe");
+        std::fs::write(&file, b"binary").unwrap();
+
+        let joined = std::env::join_paths([&first, &second]).unwrap();
+        assert_eq!(find_tool_in_path("fake-tool.exe", &joined).unwrap(), file);
+    }
+}
+
 #[tokio::test]
 async fn bind_rejects_public_ip_zero_port_and_missing_certs() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(
-        Service::bind("8.8.8.8:8443".parse().unwrap(), dir.path())
-            .await
-            .is_err()
-    );
-    assert!(
-        Service::bind("127.0.0.1:0".parse().unwrap(), dir.path())
-            .await
-            .is_err()
-    );
+    assert!("8.8.8.8:8443".parse::<Bind>().is_err());
+    assert!("127.0.0.1:0".parse::<Bind>().is_err());
     assert!(
         Service::bind("127.0.0.1:18444".parse().unwrap(), dir.path())
             .await

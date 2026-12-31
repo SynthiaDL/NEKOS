@@ -1,4 +1,8 @@
+mod tls;
+mod wifi;
+
 use super::{Message, Service, boundary};
+use crate::cli::args::Bind;
 use anyhow::{Context, Result, ensure};
 use axum::{
     Router,
@@ -12,21 +16,20 @@ use hyper_util::{
     rt::{TokioExecutor, TokioIo, TokioTimer},
     service::TowerToHyperService,
 };
-use std::{net::SocketAddrV4, path::Path, sync::Arc, time::Duration};
+use std::{
+    ffi::OsStr,
+    net::SocketAddrV4,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::{Notify, mpsc, oneshot},
     task::JoinSet,
 };
-use tokio_rustls::{
-    TlsAcceptor,
-    rustls::{
-        self,
-        crypto::ring,
-        pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
-    },
-    server::TlsStream,
-};
+use tokio_rustls::server::TlsStream;
 
 type WebAssets = Arc<nekos::components::adv::Catalog>;
 
@@ -55,31 +58,107 @@ fn apply_security_headers(mut response: Response) -> Response {
     response
 }
 
+const TOOL_STDERR_LOG_LIMIT: usize = 512;
+
+fn is_executable_file(file: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        file.is_file() && nix::unistd::access(file, nix::unistd::AccessFlags::X_OK).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        file.is_file()
+    }
+}
+
+fn find_tool_in_path(name: &str, path: &OsStr) -> Result<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|file| is_executable_file(file))
+        .with_context(|| format!("在 PATH 中找不到 {name}"))
+}
+
+fn tool_on_path(name: &str) -> Result<tokio::process::Command> {
+    let path = std::env::var_os("PATH").context("找不到 PATH")?;
+    Ok(tokio::process::Command::new(find_tool_in_path(name, &path)?))
+}
+
+fn bounded_stderr_snippet(stderr: &[u8], max_bytes: usize) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let trimmed = text.trim();
+    if trimmed.len() <= max_bytes {
+        return trimmed.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    trimmed[..end].trim_end().to_owned()
+}
+
+async fn run_tool(command: &mut tokio::process::Command) -> Result<std::process::Output> {
+    command
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    command.env(
+        "SystemRoot",
+        std::env::var_os("SystemRoot").context("缺少 SystemRoot")?,
+    );
+    let child = nekos_inference::backends::environment::spawn_managed_command(command, false)?;
+    let output = match tokio::time::timeout(Duration::from_secs(15), child.wait_with_output()).await
+    {
+        Ok(result) => result?,
+        Err(elapsed) => {
+            tracing::debug!(
+                program = %Path::new(command.as_std().get_program()).display(),
+                "Web 启动工具超时"
+            );
+            return Err(elapsed).context("Web 启动工具超时");
+        }
+    };
+    let program = Path::new(command.as_std().get_program());
+    if output.status.success() {
+        tracing::debug!(
+            program = %program.display(),
+            status = %output.status,
+            code = output.status.code(),
+            "Web 启动工具执行完成"
+        );
+    } else {
+        let stderr = bounded_stderr_snippet(&output.stderr, TOOL_STDERR_LOG_LIMIT);
+        tracing::debug!(
+            program = %program.display(),
+            status = %output.status,
+            code = output.status.code(),
+            %stderr,
+            "Web 启动工具返回非零状态"
+        );
+    }
+    Ok(output)
+}
+
 impl Service {
-    pub(in crate::cli) async fn bind(address: SocketAddrV4, dir: &Path) -> Result<Self> {
+    pub(in crate::cli) async fn bind(bind: Bind, dir: &Path) -> Result<Self> {
+        let address = match bind {
+            Bind::Address(address) => address.get(),
+            Bind::Wifi(port) => SocketAddrV4::new(wifi::select().await?, port.get()),
+        };
         ensure!(
             (address.ip().is_private() || address.ip().is_loopback()) && address.port() != 0,
             "请指定回环或私网 IPv4 地址和非零端口"
         );
-        let certs = CertificateDer::pem_file_iter(dir.join("server.pem"))
-            .context("请先生成 Web 服务证书")?
-            .collect::<Result<Vec<_>, _>>()?;
-        let key = PrivateKeyDer::from_pem_file(dir.join("server-key.pem"))
-            .context("无法读取 Web 服务私钥")?;
-        // This LAN profile explicitly selects the classical ring suite.
-        #[allow(deprecated)]
-        let provider = rustls::crypto::CryptoProvider {
-            cipher_suites: vec![ring::cipher_suite::TLS13_AES_256_GCM_SHA384],
-            ..ring::default_provider()
-        };
-        let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
-            .with_protocol_versions(&[&rustls::version::TLS13])?
-            .with_no_client_auth()
-            .with_single_cert(certs, key)?;
-        config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         let listener = TcpListener::bind(address)
             .await
-            .context("无法监听指定地址")?;
+            .with_context(|| format!("无法监听 {address}"))?;
+        let tls = match bind {
+            Bind::Address(_) => tls::load(dir, &dir.join("server.pem"))?,
+            Bind::Wifi(_) => tls::for_wifi(dir, *address.ip()).await?,
+        };
         let host = if address.port() == 443 {
             address.ip().to_string()
         } else {
@@ -87,7 +166,7 @@ impl Service {
         };
         Ok(Self {
             listener,
-            tls: TlsAcceptor::from(Arc::new(config)),
+            tls,
             host,
         })
     }

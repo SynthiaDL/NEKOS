@@ -622,8 +622,8 @@ fn spawn_windows_in_job(
     Ok((child, job))
 }
 
-/// Launch a configured backend command with a guard for its entire process tree.
-pub fn spawn_backend_command(
+/// Launch a configured command with a guard for its entire process tree.
+pub fn spawn_managed_command(
     command: &mut Command,
     interactive: bool,
 ) -> std::io::Result<ManagedChild> {
@@ -640,7 +640,7 @@ pub fn spawn_backend_command(
         let pid = child
             .id()
             .and_then(|id| i32::try_from(id).ok())
-            .ok_or_else(|| std::io::Error::other("invalid backend process group"))?;
+            .ok_or_else(|| std::io::Error::other("invalid child process group"))?;
         Ok(ManagedChild {
             child,
             group: UnixProcessGroup(Some(nix::unistd::Pid::from_raw(pid))),
@@ -668,13 +668,13 @@ impl UnixProcessGroup {
 impl Drop for UnixProcessGroup {
     fn drop(&mut self) {
         if let Err(error) = self.terminate() {
-            tracing::warn!(%error, "backend process group cleanup failed");
+            tracing::warn!(%error, "child process group cleanup failed");
         }
     }
 }
 
 /// Child process handle that keeps platform process-tree isolation (e.g. a
-/// Windows Job Object) alive for the lifetime of the spawned backend process.
+/// Windows Job Object or Unix process group) alive for the lifetime of the spawned child process.
 pub struct ManagedChild {
     child: tokio::process::Child,
     #[cfg(windows)]
@@ -698,8 +698,8 @@ impl std::ops::DerefMut for ManagedChild {
 }
 
 impl ManagedChild {
-    /// Signal the group, reap the direct child, and on Windows wait for the job
-    /// accounting to reach zero before reporting authentication cleanup complete.
+    /// Signal the process tree, reap the direct child, and on Windows wait for the job
+    /// accounting to reach zero before reporting cleanup complete.
     pub async fn terminate_tree(&mut self) -> std::io::Result<()> {
         #[cfg(unix)]
         self.group.terminate()?;
@@ -717,7 +717,7 @@ impl ManagedChild {
         .map_err(|_| {
             std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                "backend tree cleanup timed out",
+                "child process tree cleanup timed out",
             )
         })?
     }
@@ -981,7 +981,7 @@ impl PreparedEnvironment {
             Error::InvalidConfiguration("missing backend working directory".into())
         })?;
         let _directories = self.ensure_managed_subdir(cwd)?;
-        Ok(spawn_backend_command(&mut command, false)?)
+        Ok(spawn_managed_command(&mut command, false)?)
     }
     fn build_command_with_authentication_policy(
         &self,

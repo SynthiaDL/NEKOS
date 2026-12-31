@@ -1,4 +1,11 @@
 use super::*;
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211,
+};
+use windows_sys::Win32::NetworkManagement::Ndis::{IfOperStatusDown, IfOperStatusUp};
+use windows_sys::Win32::Networking::WinSock::{
+    AF_INET, AF_INET6, IpDadStateDeprecated, IpDadStatePreferred,
+};
 use windows_sys::Win32::Security::Authorization::SetNamedSecurityInfoW;
 use windows_sys::Win32::Security::PROTECTED_DACL_SECURITY_INFORMATION;
 
@@ -99,4 +106,72 @@ fn empty_dacl_is_rejected_safely() {
     // Restore permissions so cleanup succeeds.
     ensure_private_directory_acl(&target).unwrap();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn wifi_ipv4_addresses_succeeds() {
+    let result = wifi_ipv4_addresses();
+    assert!(result.is_ok(), "wifi_ipv4_addresses failed: {result:?}");
+}
+
+#[test]
+fn preferred_ipv4_source_filters_skip_dad_and_family() {
+    assert!(wifi::is_preferred_ipv4_source(
+        false,
+        IpDadStatePreferred,
+        AF_INET,
+    ));
+    assert!(!wifi::is_preferred_ipv4_source(
+        true,
+        IpDadStatePreferred,
+        AF_INET,
+    ));
+    assert!(!wifi::is_preferred_ipv4_source(
+        false,
+        IpDadStateDeprecated,
+        AF_INET,
+    ));
+    assert!(!wifi::is_preferred_ipv4_source(
+        false,
+        IpDadStatePreferred,
+        AF_INET6,
+    ));
+}
+
+#[test]
+fn operational_hardware_wlan_filters_type_status_and_hardware_flag() {
+    const HARDWARE_INTERFACE_BIT: u8 = 0x01;
+    const FILTER_INTERFACE_BIT: u8 = 0x02;
+    const CONNECTOR_PRESENT_BIT: u8 = 0x04;
+
+    assert!(wifi::is_operational_hardware_wlan(
+        IF_TYPE_IEEE80211,
+        IfOperStatusUp,
+        HARDWARE_INTERFACE_BIT,
+    ));
+    assert!(wifi::is_operational_hardware_wlan(
+        IF_TYPE_IEEE80211,
+        IfOperStatusUp,
+        HARDWARE_INTERFACE_BIT | CONNECTOR_PRESENT_BIT,
+    ));
+    assert!(!wifi::is_operational_hardware_wlan(
+        IF_TYPE_ETHERNET_CSMACD,
+        IfOperStatusUp,
+        HARDWARE_INTERFACE_BIT,
+    ));
+    assert!(!wifi::is_operational_hardware_wlan(
+        IF_TYPE_IEEE80211,
+        IfOperStatusDown,
+        HARDWARE_INTERFACE_BIT,
+    ));
+    assert!(!wifi::is_operational_hardware_wlan(
+        IF_TYPE_IEEE80211,
+        IfOperStatusUp,
+        0,
+    ));
+    assert!(!wifi::is_operational_hardware_wlan(
+        IF_TYPE_IEEE80211,
+        IfOperStatusUp,
+        FILTER_INTERFACE_BIT,
+    ));
 }

@@ -1,6 +1,12 @@
 # Web 服务
 
-[服务入口](../../../src/cli/repl/web/mod.rs)沿用[终端前台生命周期](cli.md)。监听前检查显式私网或回环地址，HTTPS 使用 [rustls 的 TLS 1.3 套件](https://docs.rs/rustls/latest/rustls/crypto/ring/cipher_suite/static.TLS13_AES_256_GCM_SHA384.html)。证书签发与信任步骤见[浏览器游玩指南](../../user/web.md)。网页随二进制嵌入，安装条件见 [MDN](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable)。
+[服务入口](../../../src/cli/repl/web/mod.rs)沿用[终端前台生命周期](cli.md)。HTTPS 使用 [rustls 的 TLS 1.3 套件](https://docs.rs/rustls/latest/rustls/crypto/ring/cipher_suite/static.TLS13_AES_256_GCM_SHA384.html)。证书签发与信任步骤见[浏览器游玩指南](../../user/web.md)。网页随二进制嵌入，安装条件见 [MDN](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable)。
+
+## 监听地址和证书
+
+[启动参数](../../../src/cli/args.rs)区分显式地址与 [Wi-Fi 自动选址](../../../src/cli/repl/web/transport/wifi.rs)。显式地址沿用回环或私网 IPv4 限制，只读加载证书。自动模式在启动时取一次快照，Windows 用 [IP Helper](../../../windows-isolation/src/windows/wifi.rs) 关联地址和硬件接口，Linux 用 iproute2 和 sysfs 识别无线接口。私网地址去重后有多项时仅交互终端允许按序号选择。选定地址同时用于监听、证书验证、同源检查和配对链接。
+
+自动模式成功绑定端口后，在打开存档前[检查证书](../../../src/cli/repl/web/transport/tls.rs)。OpenSSL 仅信任指定目录的根证书；重新签发时传入一份最小临时配置，不依赖宿主环境的 `OPENSSL_CONF` 或系统 `openssl.cnf`。需要签发时复用原有密钥，临时证书通过服务端用途、有效期、IP、信任链和 rustls 密钥匹配检查后，才在同目录一次替换服务端证书。失败即退出，不创建根信任或改写私钥。可用 `cargo test --bin nekos wifi -- --include-ignored` 在临时目录验证与平台签发脚本的互通和失败保护。
 
 ## 请求和并发
 
